@@ -366,7 +366,7 @@ span.mobile-only {
 @media (max-width: 768px) {
   .app-header {
     padding: 0.5rem 0.65rem;
-    overflow: hidden !important;
+    overflow: visible !important;
     width: 100% !important;
     box-sizing: border-box !important;
   }
@@ -376,7 +376,7 @@ span.mobile-only {
     gap: 0.45rem;
     width: 100% !important;
     max-width: 100% !important;
-    overflow: hidden !important;
+    overflow: visible !important;
   }
   .header-brand {
     justify-content: center;
@@ -397,7 +397,7 @@ span.mobile-only {
     align-items: center !important;
     width: 100% !important;
     max-width: 100% !important;
-    overflow: hidden !important;
+    overflow: visible !important;
     flex-wrap: nowrap !important;
     gap: 0.3rem !important;
     padding: 0 !important;
