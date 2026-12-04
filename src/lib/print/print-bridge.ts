@@ -120,7 +120,7 @@ class PrintBridge {
   printLedgerReport(
     rows: DailySummaryRow[],
     periodTitle: string,
-    totals: { purchase: number; sale: number; stock: number; customers: number },
+    totals: { opening: number; purchase: number; totalStock: number; sale: number; stock: number; customers: number },
     profile?: ReceiptProfile
   ) {
     if (typeof document === "undefined") return;
@@ -147,7 +147,9 @@ class PrintBridge {
           return `
       <tr style="border-bottom: 1px solid #e2e8f0;">
         <td style="padding: 6px 8px; text-align: center; font-family: 'Hind Siliguri', sans-serif; font-weight: 600;">${dmy}</td>
+        <td style="padding: 6px 8px; text-align: right; color: #475569; font-weight: 600;">${formatBnMoney(r.opening_stock || 0)}</td>
         <td style="padding: 6px 8px; text-align: right; color: #1e40af; font-weight: 600;">${formatBnMoney(r.total_purchase)}</td>
+        <td style="padding: 6px 8px; text-align: right; color: #6d28d9; font-weight: 700;">${formatBnMoney(r.total_stock || 0)}</td>
         <td style="padding: 6px 8px; text-align: right; color: #047857; font-weight: 600;">${formatBnMoney(r.total_sale)}</td>
         <td style="padding: 6px 8px; text-align: right; font-weight: 700; color: ${r.remaining_stock < 0 ? '#dc2626' : '#b45309'};">${formatBnMoney(r.remaining_stock)}</td>
         <td style="padding: 6px 8px; text-align: center;">${r.sales_count} জন</td>
@@ -168,45 +170,53 @@ class PrintBridge {
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px;">
-          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; text-align: center; background: #f8fafc;">
-            <div style="font-size: 11px; color: #64748b; font-weight: 600;">মোট মাল ক্রয়</div>
-            <div style="font-size: 15px; font-weight: 800; color: #1e40af; margin-top: 2px;">${formatBnMoney(totals.purchase)}</div>
+        <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 16px;">
+          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 6px; text-align: center; background: #f8fafc;">
+            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">মাসের শুরুর স্টক</div>
+            <div style="font-size: 13.5px; font-weight: 800; color: #475569; margin-top: 2px;">${formatBnMoney(totals.opening)}</div>
           </div>
-          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; text-align: center; background: #f8fafc;">
-            <div style="font-size: 11px; color: #64748b; font-weight: 600;">মোট মাল বিক্রি</div>
-            <div style="font-size: 15px; font-weight: 800; color: #047857; margin-top: 2px;">${formatBnMoney(totals.sale)}</div>
+          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 6px; text-align: center; background: #f8fafc;">
+            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">মোট মাল ক্রয়</div>
+            <div style="font-size: 13.5px; font-weight: 800; color: #1e40af; margin-top: 2px;">${formatBnMoney(totals.purchase)}</div>
           </div>
-          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; text-align: center; background: #f8fafc;">
-            <div style="font-size: 11px; color: #64748b; font-weight: 600;">অবশিষ্ট স্টক / ব্যালেন্স</div>
-            <div style="font-size: 15px; font-weight: 800; color: ${totals.stock < 0 ? '#dc2626' : '#b45309'}; margin-top: 2px;">${formatBnMoney(totals.stock)}</div>
+          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 6px; text-align: center; background: #f8fafc;">
+            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">সর্বমোট স্টক</div>
+            <div style="font-size: 13.5px; font-weight: 800; color: #6d28d9; margin-top: 2px;">${formatBnMoney(totals.totalStock)}</div>
           </div>
-          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; text-align: center; background: #f8fafc;">
-            <div style="font-size: 11px; color: #64748b; font-weight: 600;">মোট কাস্টমার সংখ্যা</div>
-            <div style="font-size: 15px; font-weight: 800; color: #334155; margin-top: 2px;">${totals.customers} জন</div>
+          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 6px; text-align: center; background: #f8fafc;">
+            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">মোট মাল বিক্রি</div>
+            <div style="font-size: 13.5px; font-weight: 800; color: #047857; margin-top: 2px;">${formatBnMoney(totals.sale)}</div>
+          </div>
+          <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 6px; text-align: center; background: #f8fafc;">
+            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">অবশিষ্ট স্টক</div>
+            <div style="font-size: 13.5px; font-weight: 800; color: ${totals.stock < 0 ? '#dc2626' : '#b45309'}; margin-top: 2px;">${formatBnMoney(totals.stock)}</div>
           </div>
         </div>
 
-        <table style="width: 100%; border-collapse: collapse; font-size: 11px; border: 1px solid #cbd5e1; margin-bottom: 30px;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 10.5px; border: 1px solid #cbd5e1; margin-bottom: 30px;">
           <thead>
             <tr style="background: #0f172a; color: #ffffff;">
-              <th style="padding: 7px 8px; border: 1px solid #cbd5e1; text-align: center;">তারিখ</th>
-              <th style="padding: 7px 8px; border: 1px solid #cbd5e1; text-align: right;">মাল ক্রয় (৳)</th>
-              <th style="padding: 7px 8px; border: 1px solid #cbd5e1; text-align: right;">মাল বিক্রি (৳)</th>
-              <th style="padding: 7px 8px; border: 1px solid #cbd5e1; text-align: right;">অবশিষ্ট স্টক / ব্যালেন্স (৳)</th>
-              <th style="padding: 7px 8px; border: 1px solid #cbd5e1; text-align: center;">মোট কাস্টমার</th>
+              <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: center;">তারিখ</th>
+              <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: right;">শুরুর স্টক (৳)</th>
+              <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: right;">মাল ক্রয় (৳)</th>
+              <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: right;">মোট স্টক (৳)</th>
+              <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: right;">মাল বিক্রি (৳)</th>
+              <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: right;">অবশিষ্ট স্টক (৳)</th>
+              <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: center;">কাস্টমার</th>
             </tr>
           </thead>
           <tbody>
-            ${rowsHtml || `<tr><td colspan="5" style="text-align: center; padding: 15px; color: #94a3b8;">কোনো তথ্য পাওয়া যায়নি</td></tr>`}
+            ${rowsHtml || `<tr><td colspan="7" style="text-align: center; padding: 15px; color: #94a3b8;">কোনো তথ্য পাওয়া যায়নি</td></tr>`}
           </tbody>
           <tfoot>
-            <tr style="background: #e2e8f0; font-weight: 800; font-size: 11.5px; border-top: 2px solid #0f172a;">
-              <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: center;">মোট সর্বমোট হিসাব</td>
-              <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; color: #1e40af;">৳${totals.purchase.toLocaleString("bn-BD")}</td>
-              <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; color: #047857;">৳${totals.sale.toLocaleString("bn-BD")}</td>
-              <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: right; color: #b45309;">৳${totals.stock.toLocaleString("bn-BD")}</td>
-              <td style="padding: 8px; border: 1px solid #cbd5e1; text-align: center;">${totals.customers} জন</td>
+            <tr style="background: #e2e8f0; font-weight: 800; font-size: 11px; border-top: 2px solid #0f172a;">
+              <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: center;">সর্বমোট হিসাব</td>
+              <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: right; color: #475569;">${formatBnMoney(totals.opening)}</td>
+              <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: right; color: #1e40af;">${formatBnMoney(totals.purchase)}</td>
+              <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: right; color: #6d28d9;">${formatBnMoney(totals.totalStock)}</td>
+              <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: right; color: #047857;">${formatBnMoney(totals.sale)}</td>
+              <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: right; color: #b45309;">${formatBnMoney(totals.stock)}</td>
+              <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: center;">${totals.customers} জন</td>
             </tr>
           </tfoot>
         </table>

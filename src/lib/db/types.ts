@@ -14,7 +14,9 @@ export interface TransactionRecord {
 
 export interface DailySummaryRow {
   date: string;
+  opening_stock: number;
   total_purchase: number;
+  total_stock: number;
   total_sale: number;
   remaining_stock: number;
   sales_count: number;

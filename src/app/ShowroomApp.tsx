@@ -91,8 +91,16 @@ export default function ShowroomApp() {
   const rawMonthlySummariesRef = useRef<DailySummaryRow[]>([]);
   const filteredMonthlySummariesRef = useRef<DailySummaryRow[]>([]);
 
+  // Month's Opening Stock (মাসের শুরুর স্টক)
+  const [openingStock, setOpeningStock] = useState<number>(0);
+  const openingStockRef = useRef<number>(0);
+  const openingStockInputRef = useRef<HTMLInputElement>(null);
+  const [openingStockSaved, setOpeningStockSaved] = useState(false);
+
   // Monthly Table Footer Grand Totals
+  const monthlyGrandTotalOpeningRef = useRef<HTMLTableCellElement>(null);
   const monthlyGrandTotalPurchaseRef = useRef<HTMLTableCellElement>(null);
+  const monthlyGrandTotalStockAllRef = useRef<HTMLTableCellElement>(null);
   const monthlyGrandTotalSaleRef = useRef<HTMLTableCellElement>(null);
   const monthlyGrandTotalStockRef = useRef<HTMLTableCellElement>(null);
   const monthlyGrandTotalCustRef = useRef<HTMLTableCellElement>(null);
@@ -116,6 +124,7 @@ export default function ShowroomApp() {
 
   // Monthly Overview Badge Display Refs
   const monthlyTotalPurchaseRef = useRef<HTMLDivElement>(null);
+  const monthlyTotalStockRef = useRef<HTMLDivElement>(null);
   const monthlyTotalSaleRef = useRef<HTMLDivElement>(null);
   const monthlyRemainingStockRef = useRef<HTMLDivElement>(null);
 
@@ -193,6 +202,12 @@ export default function ShowroomApp() {
       const savedPin = localStorage.getItem("dsp_admin_pin");
       if (savedPin) {
         setAdminPin(savedPin);
+      }
+
+      const savedOpeningStock = parseFloat(localStorage.getItem("dsp_opening_stock") || "0");
+      if (!isNaN(savedOpeningStock) && savedOpeningStock >= 0) {
+        setOpeningStock(savedOpeningStock);
+        openingStockRef.current = savedOpeningStock;
       }
 
       // Dynamic domain/host detection for custom domain support
@@ -507,8 +522,8 @@ export default function ShowroomApp() {
       if (liveTodayPurchaseRef.current) liveTodayPurchaseRef.current.textContent = formatCurrency(todayPurchaseTotal, curDigits);
       if (liveCustomerCountRef.current) liveCustomerCountRef.current.textContent = formatCustomerCount(sales.length, curDigits, curLang);
 
-      // 4. Load Combined Monthly Sheet Table
-      const summaries = await dbManager.getDailySummaries();
+      // 4. Load Combined Monthly Sheet Table (with Month's Opening Stock)
+      const summaries = await dbManager.getDailySummaries(openingStockRef.current);
       renderMonthlySummaries(summaries);
     } catch (e) {
       console.error("[ePOS] Failed to refresh data:", e);
@@ -655,7 +670,7 @@ export default function ShowroomApp() {
     if (filtered.length === 0) {
       monthlyTableBodyRef.current.innerHTML = `
         <tr>
-          <td colspan="5" class="text-center py-10">
+          <td colspan="7" class="text-center py-10">
             <div class="empty-state-box">
               <div class="empty-state-icon">📊</div>
               <div class="empty-state-title">${tCur.noLedgerData}</div>
@@ -675,14 +690,18 @@ export default function ShowroomApp() {
         const isPositive = row.remaining_stock >= 0;
 
         const dateStr = formatLedgerDate(row.date, curDigits);
+        const openingStr = formatCurrency(row.opening_stock || 0, curDigits, { decimals: 2 });
         const purchaseStr = formatCurrency(row.total_purchase, curDigits, { decimals: 2 });
+        const totalStockStr = formatCurrency(row.total_stock || 0, curDigits, { decimals: 2 });
         const saleStr = formatCurrency(row.total_sale, curDigits, { decimals: 2 });
         const stockStr = formatCurrency(row.remaining_stock, curDigits, { decimals: 2 });
         const custStr = formatCustomerCount(row.sales_count, curDigits, curLang);
 
         tr.innerHTML = `
           <td class="ledger-cell-date">${dateStr}</td>
+          <td class="ledger-cell-opening">${openingStr}</td>
           <td class="ledger-cell-purchase">${purchaseStr}</td>
+          <td class="ledger-cell-total-stock">${totalStockStr}</td>
           <td class="ledger-cell-sale">${saleStr}</td>
           <td class="${isPositive ? 'ledger-cell-stock-pos' : 'ledger-cell-stock-neg'}">
             ${stockStr}
@@ -694,18 +713,41 @@ export default function ShowroomApp() {
       monthlyTableBodyRef.current.replaceChildren(fragment);
     }
 
-    const netBalance = totalFilteredPurchase - totalFilteredSale;
+    const periodOpeningStock = filtered.length > 0
+      ? (filtered[filtered.length - 1].opening_stock || 0)
+      : openingStockRef.current;
+    const periodTotalStock = periodOpeningStock + totalFilteredPurchase;
+    const netBalance = periodTotalStock - totalFilteredSale;
+
     if (monthlyTotalPurchaseRef.current) monthlyTotalPurchaseRef.current.textContent = formatCurrency(totalFilteredPurchase, curDigits);
+    if (monthlyTotalStockRef.current) monthlyTotalStockRef.current.textContent = formatCurrency(periodTotalStock, curDigits);
     if (monthlyTotalSaleRef.current) monthlyTotalSaleRef.current.textContent = formatCurrency(totalFilteredSale, curDigits);
     if (monthlyRemainingStockRef.current) monthlyRemainingStockRef.current.textContent = formatCurrency(netBalance, curDigits);
 
+    if (monthlyGrandTotalOpeningRef.current) monthlyGrandTotalOpeningRef.current.textContent = formatCurrency(periodOpeningStock, curDigits, { decimals: 2 });
     if (monthlyGrandTotalPurchaseRef.current) monthlyGrandTotalPurchaseRef.current.textContent = formatCurrency(totalFilteredPurchase, curDigits, { decimals: 2 });
+    if (monthlyGrandTotalStockAllRef.current) monthlyGrandTotalStockAllRef.current.textContent = formatCurrency(periodTotalStock, curDigits, { decimals: 2 });
     if (monthlyGrandTotalSaleRef.current) monthlyGrandTotalSaleRef.current.textContent = formatCurrency(totalFilteredSale, curDigits, { decimals: 2 });
     if (monthlyGrandTotalStockRef.current) monthlyGrandTotalStockRef.current.textContent = formatCurrency(netBalance, curDigits, { decimals: 2 });
     if (monthlyGrandTotalCustRef.current) monthlyGrandTotalCustRef.current.textContent = formatCustomerCount(totalFilteredCust, curDigits, curLang);
   };
 
-  // Render Monthly Combined Table (ক্রয় | বিক্রি | অবশিষ্ট স্টক)
+  // Save Month's Opening Stock (মাসের শুরুর স্টক)
+  const handleSaveOpeningStock = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const raw = openingStockInputRef.current?.value ?? "0";
+    const parsed = Math.max(0, parseFloat(toEnglishDigits(raw)) || 0);
+    setOpeningStock(parsed);
+    openingStockRef.current = parsed;
+    try {
+      localStorage.setItem("dsp_opening_stock", String(parsed));
+    } catch {}
+    await refreshAllData();
+    setOpeningStockSaved(true);
+    setTimeout(() => setOpeningStockSaved(false), 2500);
+  };
+
+  // Render Monthly Combined Table (শুরুর স্টক | ক্রয় | মোট স্টক | বিক্রি | অবশিষ্ট স্টক)
   const renderMonthlySummaries = (summaries: DailySummaryRow[]) => {
     rawMonthlySummariesRef.current = summaries;
     applyMonthlyFilterAndRender();
@@ -725,19 +767,21 @@ export default function ShowroomApp() {
     let totalCust = 0;
 
     let csv = curLang === "en"
-      ? "Date,Purchases (BDT),Sales (BDT),Closing Stock (BDT),Customer Count\r\n"
-      : "তারিখ,মাল ক্রয় (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক / ব্যালেন্স (টাকা),মোট কাস্টমার সংখ্যা\r\n";
+      ? "Date,Opening Stock (BDT),Purchases (BDT),Total Stock (BDT),Sales (BDT),Remaining Stock (BDT),Customer Count\r\n"
+      : "তারিখ,শুরুর স্টক (টাকা),মাল ক্রয় (টাকা),মোট স্টক (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা\r\n";
 
     rows.forEach((r) => {
       totalPurch += r.total_purchase;
       totalSale += r.total_sale;
       totalCust += r.sales_count;
-      csv += `"${r.date}",${r.total_purchase.toFixed(2)},${r.total_sale.toFixed(2)},${r.remaining_stock.toFixed(2)},${r.sales_count}\r\n`;
+      csv += `"${r.date}",${(r.opening_stock || 0).toFixed(2)},${r.total_purchase.toFixed(2)},${(r.total_stock || 0).toFixed(2)},${r.total_sale.toFixed(2)},${r.remaining_stock.toFixed(2)},${r.sales_count}\r\n`;
     });
 
-    const netBal = totalPurch - totalSale;
+    const periodOpen = rows[rows.length - 1]?.opening_stock || 0;
+    const periodTotStock = periodOpen + totalPurch;
+    const netBal = periodTotStock - totalSale;
     const totalLabel = curLang === "en" ? "Grand Total Summary" : "মোট সর্বমোট হিসাব";
-    csv += `"${totalLabel}",${totalPurch.toFixed(2)},${totalSale.toFixed(2)},${netBal.toFixed(2)},${totalCust}\r\n`;
+    csv += `"${totalLabel}",${periodOpen.toFixed(2)},${totalPurch.toFixed(2)},${periodTotStock.toFixed(2)},${totalSale.toFixed(2)},${netBal.toFixed(2)},${totalCust}\r\n`;
 
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -764,6 +808,10 @@ export default function ShowroomApp() {
       totalCust += r.sales_count;
     });
 
+    const periodOpen = rows.length > 0 ? (rows[rows.length - 1].opening_stock || 0) : openingStockRef.current;
+    const periodTotStock = periodOpen + totalPurch;
+    const periodRemaining = periodTotStock - totalSale;
+
     const curLang = uiLangRef.current;
     let periodTitle = curLang === "en" ? "All Time" : "সব দিন";
     if (dateFilterPreset === "today") periodTitle = curLang === "en" ? "Today's Ledger" : "আজকের হিসাব";
@@ -777,9 +825,11 @@ export default function ShowroomApp() {
       rows,
       periodTitle,
       {
+        opening: periodOpen,
         purchase: totalPurch,
+        totalStock: periodTotStock,
         sale: totalSale,
-        stock: totalPurch - totalSale,
+        stock: periodRemaining,
         customers: totalCust,
       },
       { shopName, subtitle: shopSubtitle, phone: shopPhone }
@@ -1733,10 +1783,55 @@ export default function ShowroomApp() {
         {/* TAB 2: MONTHLY COMBINED STOCK & SALES SHEET */}
         {activeTab === "monthly" && (
           <div className="space-y-6 w-full">
+            {/* Month's Opening Stock Input Bar (মাসের শুরুর স্টক) */}
+            <div className="opening-stock-card">
+              <div className="opening-stock-left">
+                <div className="opening-stock-title">
+                  <span>🏁</span>
+                  <span>{uiLang === "en" ? "Month's Opening Stock (Starting Inventory)" : "মাসের শুরুর স্টক (Opening Stock)"}</span>
+                </div>
+                <div className="opening-stock-formula">
+                  {uiLang === "en"
+                    ? "Total Stock = Opening Stock + Purchases  |  Remaining Stock = Total Stock − Sales"
+                    : "সর্বমোট স্টক = মাসের শুরুর স্টক + মাল ক্রয়  |  অবশিষ্ট স্টক = সর্বমোট স্টক − বিক্রি"}
+                </div>
+              </div>
+              <form onSubmit={handleSaveOpeningStock} className="opening-stock-form">
+                <div className="opening-stock-input-wrap">
+                  <span style={{ color: "#a78bfa", fontWeight: 800, marginRight: "0.35rem" }}>৳</span>
+                  <input
+                    ref={openingStockInputRef}
+                    type="number"
+                    step="any"
+                    min="0"
+                    defaultValue={openingStock}
+                    key={`opening-${openingStock}`}
+                    placeholder="যেমন: 50000"
+                    className="opening-stock-input"
+                  />
+                </div>
+                <button type="submit" className="btn-opening-save cursor-pointer">
+                  💾 {uiLang === "en" ? "Save Opening Stock" : "শুরুর স্টক সেভ"}
+                </button>
+                {openingStockSaved && (
+                  <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#34d399" }}>
+                    ✓ {uiLang === "en" ? "Saved!" : "সেভ হয়েছে!"}
+                  </span>
+                )}
+              </form>
+            </div>
+
             <div className="monthly-kpi-grid">
               <div className="monthly-kpi-card monthly-kpi-card-blue">
                 <div className="monthly-kpi-title">📦 {t.monthlyPurchaseTitle}</div>
                 <div ref={monthlyTotalPurchaseRef} className="monthly-kpi-val text-blue-400">
+                  {formatCurrency(0, digitMode)}
+                </div>
+              </div>
+
+              <div className="monthly-kpi-card monthly-kpi-card-purple">
+                <div className="monthly-kpi-title">📈 {t.monthlyTotalStockTitle}</div>
+                <div ref={monthlyTotalStockRef} className="monthly-kpi-val text-purple-400">
                   {formatCurrency(0, digitMode)}
                 </div>
               </div>
@@ -1865,7 +1960,9 @@ export default function ShowroomApp() {
                   <thead>
                     <tr>
                       <th>{t.colDate}</th>
+                      <th>{t.colOpeningStock}</th>
                       <th>{t.colTotalPurchase}</th>
+                      <th>{t.colTotalStock}</th>
                       <th>{t.colTotalSale}</th>
                       <th>{t.colRemainingStock}</th>
                       <th>{t.colTotalCust}</th>
@@ -1877,7 +1974,9 @@ export default function ShowroomApp() {
                   <tfoot>
                     <tr className="ledger-footer-total">
                       <td className="text-white font-bold">{t.grandTotalLabel}</td>
+                      <td ref={monthlyGrandTotalOpeningRef} className="font-bold text-slate-300">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       <td ref={monthlyGrandTotalPurchaseRef} className="font-bold text-blue-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      <td ref={monthlyGrandTotalStockAllRef} className="font-bold text-purple-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       <td ref={monthlyGrandTotalSaleRef} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       <td ref={monthlyGrandTotalStockRef} className="font-bold text-amber-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       <td ref={monthlyGrandTotalCustRef} className="font-bold text-slate-300">{formatCustomerCount(0, digitMode, uiLang)}</td>
@@ -2327,7 +2426,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.8.9
+                        v2.9.0
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>

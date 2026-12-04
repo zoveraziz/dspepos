@@ -486,8 +486,8 @@ class DatabaseManager {
   }
 
   // Google Sheets Style Combined Daily/Monthly Table:
-  // [তারিখ, মাল ক্রয় (৳), মাল বিক্রি (৳), অবশিষ্ট স্টক (৳)]
-  async getDailySummaries(): Promise<DailySummaryRow[]> {
+  // [তারিখ, শুরুর স্টক (৳), মাল ক্রয় (৳), মোট স্টক (৳), মাল বিক্রি (৳), অবশিষ্ট স্টক (৳)]
+  async getDailySummaries(openingStock: number = 0): Promise<DailySummaryRow[]> {
     const all = await this.query<TransactionRecord>(
       "SELECT * FROM transactions WHERE is_deleted = 0 ORDER BY date ASC, created_at ASC"
     );
@@ -517,19 +517,24 @@ class DatabaseManager {
       dateMap.set(todayStr, { purchase: 0, sale: 0, count: 0 });
     }
 
-    // Sort Dates Ascending to calculate running cumulative stock
+    // Sort Dates Ascending to calculate running cumulative stock starting from Month's Opening Stock
     const sortedDates = Array.from(dateMap.keys()).sort();
-    let cumulativeStock = 0;
+    let cumulativeStock = Math.max(0, Number(openingStock) || 0);
     const result: DailySummaryRow[] = [];
 
     sortedDates.forEach((date) => {
       const data = dateMap.get(date)!;
-      cumulativeStock += data.purchase - data.sale;
+      const dayOpening = cumulativeStock;
+      const dayTotalStock = dayOpening + data.purchase;
+      const dayRemaining = dayTotalStock - data.sale;
+      cumulativeStock = dayRemaining;
       result.push({
         date,
+        opening_stock: dayOpening,
         total_purchase: data.purchase,
+        total_stock: dayTotalStock,
         total_sale: data.sale,
-        remaining_stock: cumulativeStock,
+        remaining_stock: dayRemaining,
         sales_count: data.count,
       });
     });

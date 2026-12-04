@@ -3079,6 +3079,136 @@ span.mobile-only {
   }
 }
 
+/* =========================================================================
+   MONTH OPENING STOCK CONTROL BAR & 4-CARD MONTHLY LEDGER GRID
+   ========================================================================= */
+.opening-stock-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 1rem 1.25rem;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  border-left: 4px solid #8b5cf6;
+  box-shadow: 0 4px 15px -2px rgba(0, 0, 0, 0.25);
+}
+
+[data-theme="light"] .opening-stock-card {
+  background: #ffffff;
+  border-color: #ddd6fe;
+  border-left: 4px solid #7c3aed;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+}
+
+.opening-stock-left {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.opening-stock-title {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.opening-stock-formula {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.opening-stock-form {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.opening-stock-input-wrap {
+  display: flex;
+  align-items: center;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  padding: 0 0.65rem;
+  height: 38px;
+}
+
+.opening-stock-input-wrap:focus-within {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.22);
+}
+
+.opening-stock-input {
+  width: 140px;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #c4b5fd;
+  font-size: 0.98rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="light"] .opening-stock-input {
+  color: #5b21b6;
+}
+
+.btn-opening-save {
+  height: 38px;
+  padding: 0 1rem;
+  border-radius: 8px;
+  border: none;
+  background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 140ms ease;
+}
+
+.btn-opening-save:hover {
+  background: linear-gradient(135deg, #a78bfa 0%, #7c3aed 100%);
+  transform: translateY(-1px);
+}
+
+.monthly-kpi-card-purple {
+  border-top: 3px solid #8b5cf6;
+}
+
+.ledger-cell-opening {
+  color: #94a3b8;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="light"] .ledger-cell-opening {
+  color: #475569;
+}
+
+.ledger-cell-total-stock {
+  color: #c4b5fd;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="light"] .ledger-cell-total-stock {
+  color: #6d28d9;
+}
+
+@media (min-width: 1024px) {
+  .monthly-kpi-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+  }
+}
+
 [data-theme="light"] .app-footer {
   background-color: #ffffff;
   border-color: #e2e8f0;
