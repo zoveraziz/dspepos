@@ -117,6 +117,7 @@ export default function ShowroomApp() {
 
   // In-memory cache for fast search & offline access
   const todaySalesCacheRef = useRef<TransactionRecord[]>([]);
+  const todayPurchasesCacheRef = useRef<TransactionRecord[]>([]);
 
   // Theme Mode (Dark / Light)
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -270,12 +271,14 @@ export default function ShowroomApp() {
     try {
       localStorage.setItem("dsp_user_role", "manager");
     } catch {}
-    setActiveTab("counter");
+    if (activeTab === "monthly" || activeTab === "sync") {
+      setActiveTab("counter");
+    }
   };
 
   const handleTabClick = (tab: "counter" | "monthly" | "purchase" | "sync") => {
-    if (tab === "counter") {
-      setActiveTab("counter");
+    if (tab === "counter" || tab === "purchase") {
+      setActiveTab(tab);
       return;
     }
     if (userRole === "admin") {
@@ -291,6 +294,7 @@ export default function ShowroomApp() {
   useEffect(() => {
     userRoleRef.current = userRole;
     renderTodaySales(todaySalesCacheRef.current);
+    renderTodayPurchases(todayPurchasesCacheRef.current);
   }, [userRole]);
 
   useEffect(() => {
@@ -395,6 +399,7 @@ export default function ShowroomApp() {
 
       // 2. Load Today's Purchases
       const purchases = await dbManager.getTodayPurchases();
+      todayPurchasesCacheRef.current = purchases;
       renderTodayPurchases(purchases);
 
       // 3. Compute Today's Totals
@@ -712,6 +717,7 @@ export default function ShowroomApp() {
     }
 
     const fragment = document.createDocumentFragment();
+    const canDelete = userRoleRef.current === "admin";
     purchases.forEach((p) => {
       const tr = document.createElement("tr");
       const timeDisplay = formatDigitString(p.time, curDigits);
@@ -723,7 +729,9 @@ export default function ShowroomApp() {
         <td class="font-medium text-white">${notesDisplay}</td>
         <td class="amount-purchase">${amountDisplay}</td>
         <td class="text-right">
-          <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="মুছুন">🗑️</button>
+          ${canDelete ? `
+            <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="মুছুন">🗑️</button>
+          ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
         </td>
       `;
       fragment.appendChild(tr);
@@ -1253,7 +1261,7 @@ export default function ShowroomApp() {
               className="sync-status-pill cursor-pointer"
               data-status={syncEngine.hasEndpoint() ? "idle" : "offline"}
               title={syncEngine.hasEndpoint() ? "গুগল শিট সিঙ্ক স্ট্যাটাস" : "গুগল শিট সেট করুন"}
-              onClick={() => setActiveTab("sync")}
+              onClick={() => handleTabClick("sync")}
             >
               <span className="inline-block w-2 h-2 rounded-full bg-current flex-shrink-0"></span>
               <span ref={syncMsgRef} className="truncate">
@@ -1313,6 +1321,15 @@ export default function ShowroomApp() {
           </button>
           <button
             type="button"
+            onClick={() => handleTabClick("purchase")}
+            className={`tab-btn ${activeTab === "purchase" ? "tab-btn-active" : ""}`}
+          >
+            <span className="tab-icon">📦</span>
+            <span className="desktop-only">{t.tabPurchase}</span>
+            <span className="mobile-only">{t.tabPurchaseShort}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => handleTabClick("monthly")}
             className={`tab-btn ${activeTab === "monthly" ? "tab-btn-active" : ""}`}
             title={userRole === "manager" ? "লক করা (অ্যাডমিন পিন প্রয়োজন)" : ""}
@@ -1320,17 +1337,6 @@ export default function ShowroomApp() {
             <span className="tab-icon">📊</span>
             <span className="desktop-only">{t.tabMonthly}</span>
             <span className="mobile-only">{t.tabMonthlyShort}</span>
-            {userRole === "manager" && <span className="tab-lock-icon">🔒</span>}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTabClick("purchase")}
-            className={`tab-btn ${activeTab === "purchase" ? "tab-btn-active" : ""}`}
-            title={userRole === "manager" ? "লক করা (অ্যাডমিন পিন প্রয়োজন)" : ""}
-          >
-            <span className="tab-icon">📦</span>
-            <span className="desktop-only">{t.tabPurchase}</span>
-            <span className="mobile-only">{t.tabPurchaseShort}</span>
             {userRole === "manager" && <span className="tab-lock-icon">🔒</span>}
           </button>
           <button
@@ -1990,7 +1996,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.8.1
+                        v2.8.2
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2194,8 +2200,8 @@ export default function ShowroomApp() {
                   </h3>
                   <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
                     {uiLang === "en"
-                      ? "Enter 4-digit admin PIN to unlock restricted features"
-                      : "মাসের হিসাব, মাল ক্রয় ও সেটিংস আনলক করতে অ্যাডমিন পিন দিন"}
+                      ? "Enter 4-digit admin PIN to unlock monthly ledger, settings & delete access"
+                      : "মাসের হিসাব, সেটিংস ও ডিলিট পারমিশন আনলক করতে অ্যাডমিন পিন দিন"}
                   </p>
                 </div>
               </div>

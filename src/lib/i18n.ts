@@ -87,7 +87,7 @@ export const translations = {
     // Tabs
     tabCounter: "ম্যানেজারের সেলস কাউন্টার (আজকের বিক্রি)",
     tabMonthly: "মাসের হিসাব ও স্টক শিট (গুগল শিট ফরম্যাট)",
-    tabPurchase: "মাল ক্রয় এন্ট্রি (মালিকের ডেস্ক)",
+    tabPurchase: "মাল ক্রয় এন্ট্রি (ম্যানেজারের ডেস্ক)",
     tabSync: "গুগল শিট সিঙ্ক",
     tabCounterShort: "কাউন্টার",
     tabMonthlyShort: "মাসিক হিসাব",
@@ -138,8 +138,8 @@ export const translations = {
     grandTotalLabel: "মোট সর্বমোট হিসাব:",
     noLedgerData: "এই ফিল্টারে কোনো হিসাব পাওয়া যায়নি।",
 
-    // Tab 3: Purchase Desk
-    purchaseCardTitle: "মাল ক্রয় এন্ট্রি (মালিকের হিসাব)",
+    // Tab 2: Purchase Desk
+    purchaseCardTitle: "মাল ক্রয় এন্ট্রি (ম্যানেজারের ডেস্ক)",
     purchaseCardSubtitle: "শোরুমের জন্য আজ কত টাকার মাল ক্রয় করেছেন তা এখানে যোগ করুন। এটি স্বয়ংক্রিয়ভাবে স্টক শিটে যোগ হবে।",
     purchaseAmountLabel: "আজকের মাল ক্রয়ের টাকা (৳) *",
     purchaseAmountPlaceholder: "যেমন: ২৫০০০",
@@ -230,7 +230,7 @@ export const translations = {
     // Tabs
     tabCounter: "Sales Counter (Today's Sales)",
     tabMonthly: "Monthly Ledger & Stock Sheet",
-    tabPurchase: "Purchase Entry (Owner Desk)",
+    tabPurchase: "Purchase Entry (Manager Desk)",
     tabSync: "Google Sheets Sync",
     tabCounterShort: "Counter",
     tabMonthlyShort: "Monthly",
@@ -281,8 +281,8 @@ export const translations = {
     grandTotalLabel: "Grand Total Summary:",
     noLedgerData: "No records found matching this filter.",
 
-    // Tab 3: Purchase Desk
-    purchaseCardTitle: "Purchase Entry (Owner Desk)",
+    // Tab 2: Purchase Desk
+    purchaseCardTitle: "Purchase Entry (Manager Desk)",
     purchaseCardSubtitle: "Enter showroom stock purchase amount here. It automatically updates the monthly stock ledger.",
     purchaseAmountLabel: "Today's Purchase Amount (৳) *",
     purchaseAmountPlaceholder: "e.g. 25000",
