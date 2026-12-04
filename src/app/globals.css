@@ -2944,6 +2944,141 @@ span.mobile-only {
   }
 }
 
+/* =========================================================================
+   DEDICATED HEADER ROLE TABS (MANAGER / ADMIN + LOGOUT)
+   ========================================================================= */
+.header-role-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  padding: 3px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+[data-theme="light"] .header-role-tabs {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.header-role-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.65rem;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap !important;
+  transition: all 140ms ease;
+}
+
+.header-role-tab:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="light"] .header-role-tab:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.header-role-tab.active-manager {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff !important;
+  border-color: #3b82f6;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+}
+
+.header-role-tab.active-admin {
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff !important;
+  border-color: #34d399;
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.35);
+}
+
+.header-role-logout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.3rem 0.6rem;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap !important;
+  transition: all 140ms ease;
+}
+
+.header-role-logout:hover {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #ef4444;
+}
+
+[data-theme="light"] .header-role-logout {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fca5a5;
+}
+
+[data-theme="light"] .header-role-logout:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.header-role-status-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.25rem 0.5rem;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  white-space: nowrap !important;
+}
+
+[data-theme="light"] .header-role-status-locked {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+@media (max-width: 768px) {
+  .header-role-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 0.3rem;
+    padding: 3px;
+    box-sizing: border-box;
+  }
+  .header-role-tab,
+  .header-role-logout,
+  .header-role-status-locked {
+    font-size: 0.75rem;
+    padding: 0 0.45rem;
+    height: 30px;
+  }
+}
+
 [data-theme="light"] .app-footer {
   background-color: #ffffff;
   border-color: #e2e8f0;

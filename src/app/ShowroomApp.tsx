@@ -1199,6 +1199,7 @@ export default function ShowroomApp() {
         }
       }
       localStorage.removeItem("madhuban_last_sync_time");
+      sessionStorage.removeItem("dsp_session_role");
       window.location.href = window.location.origin + "/?v=" + Date.now();
     } catch {
       window.location.reload();
@@ -1229,14 +1230,53 @@ export default function ShowroomApp() {
             <span className="brand-badge">DSP</span>
             <h1 className="text-xl font-bold tracking-tight text-white">{shopName}</h1>
             <span className="text-xs text-amber-300 font-semibold desktop-only">{shopSubtitle}</span>
+          </div>
+
+          {/* Dedicated Two Separate Role Tabs (Manager & Admin) + Logout */}
+          <div className="header-role-tabs">
             <button
               type="button"
-              onClick={() => handleTabClick("sync")}
-              className="trial-header-badge cursor-pointer"
-              title={uiLang === "en" ? "15-Day Free Trial Active. Click for license info" : "১৫ দিনের ফ্রি ট্রায়াল সক্রিয়। লাইসেন্স বিস্তারিত দেখতে ক্লিক করুন"}
+              onClick={() => {
+                if (userRole !== "manager") {
+                  openLoginModal("manager");
+                }
+              }}
+              className={`header-role-tab ${userRole === "manager" ? "active-manager" : ""}`}
+              title={userRole === "manager" ? (uiLang === "en" ? "Manager Logged In" : "ম্যানেজার লগইন করা আছে") : (uiLang === "en" ? "Click to login as Manager" : "ম্যানেজার পাসওয়ার্ড দিয়ে লগইন করুন")}
             >
-              <span>🎁</span> <span><span className="desktop-only">{uiLang === "en" ? "15-Day " : "১৫ দিনের "}</span>{t.trialBadgeShort}</span>
+              <span>👤</span>
+              <span>{uiLang === "en" ? "Manager" : "ম্যানেজার"}</span>
+              {userRole === "manager" && <span style={{ fontSize: "10px" }}>✓</span>}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (userRole !== "admin") {
+                  openLoginModal("admin");
+                }
+              }}
+              className={`header-role-tab ${userRole === "admin" ? "active-admin" : ""}`}
+              title={userRole === "admin" ? (uiLang === "en" ? "Admin Logged In" : "অ্যাডমিন লগইন করা আছে") : (uiLang === "en" ? "Click to login as Admin" : "অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন করুন")}
+            >
+              <span>👑</span>
+              <span>{uiLang === "en" ? "Admin" : "অ্যাডমিন"}</span>
+              {userRole === "admin" && <span style={{ fontSize: "10px" }}>✓</span>}
+            </button>
+            {userRole !== "guest" ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="header-role-logout"
+                title={uiLang === "en" ? "Logout and lock all entry fields" : "লগআউট করুন ও সব হিসাবের ঘর লক করুন"}
+              >
+                <span>🚪</span>
+                <span>{uiLang === "en" ? "Logout" : "লগআউট"}</span>
+              </button>
+            ) : (
+              <span className="header-role-status-locked" title={uiLang === "en" ? "Not logged in — entries locked" : "লগইন করা নেই — সব ঘর লক"}>
+                🔒 {uiLang === "en" ? "Locked" : "লক"}
+              </span>
+            )}
           </div>
 
           <div className="header-actions">
@@ -1458,46 +1498,6 @@ export default function ShowroomApp() {
                 </div>
               )}
             </div>
-
-            {/* Role Switcher: Guest (Login) / Manager / Admin */}
-            {userRole === "guest" ? (
-              <button
-                type="button"
-                onClick={() => openLoginModal("manager")}
-                className="btn-header-pill cursor-pointer"
-                style={{ borderColor: "#f59e0b", color: "#fbbf24", background: "rgba(245,158,11,0.15)" }}
-                title={uiLang === "en" ? "Login as Manager or Admin" : "ম্যানেজার বা অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন করুন"}
-              >
-                <span>🔐</span>
-                <span style={{ fontWeight: 700 }}>{uiLang === "en" ? "Login" : "লগইন"}</span>
-              </button>
-            ) : userRole === "manager" ? (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="btn-header-pill cursor-pointer"
-                style={{ borderColor: "#3b82f6", color: "#93c5fd", background: "rgba(59,130,246,0.15)" }}
-                title={uiLang === "en" ? "Manager Logged In (Click to Logout & Lock)" : "ম্যানেজার লগইন আছে (ক্লিক করে লগআউট ও লক করুন)"}
-              >
-                <span>👤<span className="desktop-only"> {uiLang === "en" ? "Manager" : "ম্যানেজার"}</span></span>
-                <span style={{ fontSize: "11px", padding: "2px 5px", background: "rgba(239,68,68,0.25)", color: "#f87171", borderRadius: "5px", marginLeft: "2px", fontWeight: 700 }}>
-                  🚪<span className="desktop-only"> {uiLang === "en" ? "Logout" : "লগআউট"}</span>
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="btn-header-pill cursor-pointer"
-                style={{ borderColor: "#10b981", color: "#34d399", background: "rgba(16,185,129,0.15)" }}
-                title={uiLang === "en" ? "Admin Logged In (Click to Logout & Lock)" : "অ্যাডমিন লগইন আছে (ক্লিক করে লগআউট ও লক করুন)"}
-              >
-                <span>👑<span className="desktop-only"> {uiLang === "en" ? "Admin" : "অ্যাডমিন"}</span></span>
-                <span style={{ fontSize: "11px", padding: "2px 5px", background: "rgba(239,68,68,0.25)", color: "#f87171", borderRadius: "5px", marginLeft: "2px", fontWeight: 700 }}>
-                  🚪<span className="desktop-only"> {uiLang === "en" ? "Logout" : "লগআউট"}</span>
-                </span>
-              </button>
-            )}
 
             <div
               ref={syncPillRef}
@@ -2327,7 +2327,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.8.8
+                        v2.8.9
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2396,6 +2396,16 @@ export default function ShowroomApp() {
             </div>
           </div>
           <div className="footer-links">
+            <button
+              type="button"
+              onClick={() => handleTabClick("sync")}
+              className="trial-header-badge cursor-pointer"
+              style={{ padding: "0.42rem 0.85rem", fontSize: "0.78rem" }}
+              title={uiLang === "en" ? "15-Day Free Trial Active. Click for license details" : "১৫ দিনের ফ্রি ট্রায়াল সক্রিয়। লাইসেন্স বিস্তারিত দেখতে ক্লিক করুন"}
+            >
+              <span>🎁</span>
+              <span>{t.trialBadge}</span>
+            </button>
             <button
               type="button"
               onClick={handleInstallClick}
