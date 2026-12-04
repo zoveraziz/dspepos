@@ -129,19 +129,38 @@ export default function ShowroomApp() {
   const todaySalesCacheRef = useRef<TransactionRecord[]>([]);
   const todayPurchasesCacheRef = useRef<TransactionRecord[]>([]);
 
-  // Theme Mode (Dark / Light)
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  // Multi-Theme Engine (4 International Themes: Neon Dark, Fintech Obsidian, Square Daylight, Royal Gold)
+  const [theme, setTheme] = useState<"dark" | "obsidian" | "light" | "royal">("dark");
+
+  const applyAppTheme = (next: "dark" | "obsidian" | "light" | "royal") => {
+    setTheme(next);
+    document.documentElement.setAttribute("data-theme", next);
+    if (next === "light") {
+      document.documentElement.classList.remove("dark");
+    } else {
+      document.documentElement.classList.add("dark");
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      const colorMap = { dark: "#0a0f1d", obsidian: "#090b10", light: "#ffffff", royal: "#070b17" };
+      metaTheme.setAttribute("content", colorMap[next]);
+    }
+    try {
+      localStorage.setItem("dsp_epos_theme", next);
+      if (next !== "light") {
+        localStorage.setItem("dsp_last_dark_theme", next);
+      }
+    } catch {}
+  };
 
   useEffect(() => {
     try {
-      const saved = (localStorage.getItem("dsp_epos_theme") as "dark" | "light") || "dark";
-      setTheme(saved);
-      document.documentElement.setAttribute("data-theme", saved);
-      if (saved === "dark") {
-        document.documentElement.classList.add("dark");
-      } else {
-        document.documentElement.classList.remove("dark");
-      }
+      const rawTheme = localStorage.getItem("dsp_epos_theme");
+      const saved: "dark" | "obsidian" | "light" | "royal" =
+        rawTheme === "obsidian" || rawTheme === "light" || rawTheme === "royal" || rawTheme === "dark"
+          ? rawTheme
+          : "dark";
+      applyAppTheme(saved);
 
       const savedDigit = localStorage.getItem("dsp_digit_mode");
       if (savedDigit === "bn" || savedDigit === "en") {
@@ -224,17 +243,18 @@ export default function ShowroomApp() {
   }, []);
 
   const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    document.documentElement.setAttribute("data-theme", next);
-    if (next === "dark") {
-      document.documentElement.classList.add("dark");
+    if (theme === "light") {
+      let lastDark: "dark" | "obsidian" | "royal" = "dark";
+      try {
+        const stored = localStorage.getItem("dsp_last_dark_theme");
+        if (stored === "obsidian" || stored === "royal" || stored === "dark") {
+          lastDark = stored;
+        }
+      } catch {}
+      applyAppTheme(lastDark);
     } else {
-      document.documentElement.classList.remove("dark");
+      applyAppTheme("light");
     }
-    try {
-      localStorage.setItem("dsp_epos_theme", next);
-    } catch {}
   };
 
   // PWA App Install Handler
@@ -1226,7 +1246,7 @@ export default function ShowroomApp() {
               className="btn-theme-toggle cursor-pointer"
               title="মোড পরিবর্তন করুন (লাইট / ডার্ক)"
             >
-              {theme === "dark" ? (
+              {theme !== "light" ? (
                 <span>☀️ <span className="theme-toggle-text">{t.lightMode}</span></span>
               ) : (
                 <span>🌙 <span className="theme-toggle-text">{t.darkMode}</span></span>
@@ -1272,6 +1292,57 @@ export default function ShowroomApp() {
                     </div>
                     <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", lineHeight: 1.35 }}>
                       {uiLang === "en" ? "Full access unlocked. Test all features risk-free." : "সব ফিচার আনলক করা। ১৫ দিন সম্পূর্ণ ফ্রিতে পরখ করে দেখুন।"}
+                    </div>
+                  </div>
+
+                  {/* Theme Picker (4 International Themes) */}
+                  <div className="pref-item">
+                    <span className="pref-item-label">🎨 {uiLang === "en" ? "App Theme" : "অ্যাপের থিম পছন্দ করুন"}</span>
+                    <div className="pref-theme-grid">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyAppTheme("dark");
+                          setIsPrefMenuOpen(false);
+                        }}
+                        className={`pref-theme-card ${theme === "dark" ? "active" : ""}`}
+                      >
+                        <span className="theme-dot" style={{ background: "linear-gradient(135deg, #10b981, #3b82f6)" }}></span>
+                        <span>{uiLang === "en" ? "DSP Neon" : "নিওন ডার্ক"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyAppTheme("obsidian");
+                          setIsPrefMenuOpen(false);
+                        }}
+                        className={`pref-theme-card ${theme === "obsidian" ? "active" : ""}`}
+                      >
+                        <span className="theme-dot" style={{ background: "#090b10", borderColor: "#10b981" }}></span>
+                        <span>{uiLang === "en" ? "Fintech Pro" : "ফিনটেক প্রো"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyAppTheme("light");
+                          setIsPrefMenuOpen(false);
+                        }}
+                        className={`pref-theme-card ${theme === "light" ? "active" : ""}`}
+                      >
+                        <span className="theme-dot" style={{ background: "#ffffff", borderColor: "#0f172a" }}></span>
+                        <span>{uiLang === "en" ? "Daylight" : "ডে-লাইট"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyAppTheme("royal");
+                          setIsPrefMenuOpen(false);
+                        }}
+                        className={`pref-theme-card ${theme === "royal" ? "active" : ""}`}
+                      >
+                        <span className="theme-dot" style={{ background: "linear-gradient(135deg, #070b17, #eab308)" }}></span>
+                        <span>{uiLang === "en" ? "Royal Gold" : "রয়্যাল গোল্ড"}</span>
+                      </button>
                     </div>
                   </div>
 
@@ -2256,7 +2327,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.8.6
+                        v2.8.7
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
