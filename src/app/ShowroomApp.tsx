@@ -47,6 +47,13 @@ export default function ShowroomApp() {
   const [isAdminModalOpen, setIsAdminModalOpen] = useState<boolean>(false);
   const [pinInput, setPinInput] = useState<string>("");
   const [pinError, setPinError] = useState<string>("");
+  const [pendingDeleteAction, setPendingDeleteAction] = useState<{
+    type: "sale" | "purchase" | "clear_all";
+    recordId?: string;
+    summary: string;
+  } | null>(null);
+  const [deletePinInput, setDeletePinInput] = useState<string>("");
+  const [deletePinError, setDeletePinError] = useState<string>("");
   const userRoleRef = useRef<"manager" | "admin">(userRole);
   userRoleRef.current = userRole;
   const pendingTabRef = useRef<"counter" | "monthly" | "purchase" | "sync" | null>(null);
@@ -268,6 +275,9 @@ export default function ShowroomApp() {
   const handleSwitchToManager = () => {
     setUserRole("manager");
     userRoleRef.current = "manager";
+    setPendingDeleteAction(null);
+    setDeletePinInput("");
+    setDeletePinError("");
     try {
       localStorage.setItem("dsp_user_role", "manager");
     } catch {}
@@ -891,11 +901,14 @@ export default function ShowroomApp() {
         alert(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "বিক্রি মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে। অনুগ্রহ করে অ্যাডমিন মোডে লগইন করুন।");
         return;
       }
-      if (confirm("এই বিক্রির এন্ট্রিটি কি মুছে ফেলতে চান?")) {
-        await dbManager.deleteTransaction(recordId);
-        await refreshAllData();
-        syncEngine.triggerSync();
-      }
+      const serialDisplay = record ? formatDigitString(record.serial_no, digitModeRef.current) : "";
+      const amtDisplay = record ? formatCurrency(record.amount, digitModeRef.current, { decimals: 2 }) : "";
+      const summary = record
+        ? (uiLang === "en" ? `Sale: Customer #${serialDisplay} (${amtDisplay})` : `বিক্রি এন্ট্রি: কাস্টমার #${serialDisplay} (${amtDisplay})`)
+        : (uiLang === "en" ? "Selected sale entry" : "নির্বাচিত বিক্রির এন্ট্রি");
+      setDeletePinInput("");
+      setDeletePinError("");
+      setPendingDeleteAction({ type: "sale", recordId, summary });
     }
   };
 
@@ -912,11 +925,57 @@ export default function ShowroomApp() {
         alert(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "মাল ক্রয় মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে।");
         return;
       }
-      if (confirm("এই মাল ক্রয়ের এন্ট্রিটি কি মুছে ফেলতে চান?")) {
-        await dbManager.deleteTransaction(recordId);
+      const pRecord = todayPurchasesCacheRef.current.find((r) => r.id === recordId);
+      const amtDisplay = pRecord ? formatCurrency(pRecord.amount, digitModeRef.current, { decimals: 2 }) : "";
+      const noteText = pRecord?.notes || translations[uiLang].defaultPurchaseNote;
+      const summary = pRecord
+        ? (uiLang === "en" ? `Purchase: ${noteText} (${amtDisplay})` : `মাল ক্রয় এন্ট্রি: ${noteText} (${amtDisplay})`)
+        : (uiLang === "en" ? "Selected purchase entry" : "নির্বাচিত মাল ক্রয়ের এন্ট্রি");
+      setDeletePinInput("");
+      setDeletePinError("");
+      setPendingDeleteAction({ type: "purchase", recordId, summary });
+    }
+  };
+
+  const handleConfirmDeleteWithPassword = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!pendingDeleteAction) return;
+
+    if (userRoleRef.current !== "admin") {
+      setDeletePinError(uiLang === "en" ? "Admin mode required!" : "কেবল অ্যাডমিন ডিলিট করতে পারবেন!");
+      return;
+    }
+
+    if (!deletePinInput.trim()) {
+      setDeletePinError(uiLang === "en" ? "Please enter Admin password to delete." : "ডিলিট করতে অ্যাডমিন পাসওয়ার্ড দিন।");
+      return;
+    }
+
+    if (deletePinInput.trim() !== adminPin.trim()) {
+      setDeletePinError(uiLang === "en" ? "Incorrect Admin password! Delete denied." : "ভুল অ্যাডমিন পাসওয়ার্ড! পাসওয়ার্ড ছাড়া ডিলিট করা যাবে না।");
+      setDeletePinInput("");
+      return;
+    }
+
+    const actionToRun = pendingDeleteAction;
+    setPendingDeleteAction(null);
+    setDeletePinInput("");
+    setDeletePinError("");
+
+    try {
+      if (actionToRun.type === "clear_all") {
+        await syncEngine.clearRemoteAndLocalData();
+        todaySalesCacheRef.current = [];
+        todayPurchasesCacheRef.current = [];
+        await refreshAllData();
+        alert("✓ সমস্ত ডাটা সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।");
+      } else if (actionToRun.recordId) {
+        await dbManager.deleteTransaction(actionToRun.recordId);
         await refreshAllData();
         syncEngine.triggerSync();
       }
+    } catch (err: any) {
+      alert("ডিলিট করতে সমস্যা হয়েছে: " + err.message);
     }
   };
 
@@ -1021,17 +1080,18 @@ export default function ShowroomApp() {
   };
 
   const handleClearAllData = async () => {
-    const ok = confirm("⚠️ আপনি কি নিশ্চিত যে সমস্ত পরীক্ষামূলক বিক্রি ও ক্রয়ের হিসাব মুছে ফেলে সিস্টেম একদম ফ্রেশ ও নতুন করতে চান?");
-    if (!ok) return;
-
-    try {
-      await syncEngine.clearRemoteAndLocalData();
-      todaySalesCacheRef.current = [];
-      await refreshAllData();
-      alert("✓ সমস্ত ডাটা সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।");
-    } catch (err: any) {
-      alert("ডাটা মুছতে সমস্যা হয়েছে: " + err.message);
+    if (userRoleRef.current !== "admin") {
+      alert(uiLang === "en" ? "Only Admin can reset system data." : "সমস্ত ডাটা মোছার অনুমতি কেবল অ্যাডমিনের রয়েছে।");
+      return;
     }
+    setDeletePinInput("");
+    setDeletePinError("");
+    setPendingDeleteAction({
+      type: "clear_all",
+      summary: uiLang === "en"
+        ? "ALL sales, purchases & Google Sheet data (Full System Reset)"
+        : "সমস্ত বিক্রি, মাল ক্রয় ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট)",
+    });
   };
 
   return (
@@ -1842,12 +1902,12 @@ export default function ShowroomApp() {
                     </div>
                     <div className="form-group">
                       <label style={{ fontWeight: 600, color: "var(--text-main)", fontSize: "0.85rem" }}>
-                        🔐 {uiLang === "en" ? "Admin Master PIN (4 Digits)" : "অ্যাডমিন মাস্টার পিন (৪ ডিজিট)"}
+                        🔐 {uiLang === "en" ? "Admin Password / Master PIN" : "অ্যাডমিন পাসওয়ার্ড / মাস্টার পিন"}
                       </label>
                       <input
                         ref={adminPinInputRef}
                         type="password"
-                        maxLength={8}
+                        maxLength={16}
                         defaultValue={adminPin}
                         placeholder="যেমন: 7788"
                         className="sync-input-field"
@@ -1996,7 +2056,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.8.2
+                        v2.8.3
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2187,6 +2247,134 @@ export default function ShowroomApp() {
         </div>
       )}
 
+      {/* DELETE CONFIRMATION WITH ADMIN PASSWORD MODAL */}
+      {pendingDeleteAction && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setPendingDeleteAction(null);
+            setDeletePinInput("");
+            setDeletePinError("");
+          }}
+        >
+          <div className="modal-card" style={{ borderColor: "rgba(239, 68, 68, 0.55)" }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                <span style={{ fontSize: "1.5rem" }}>🗑️</span>
+                <div>
+                  <h3 style={{ fontSize: "1.08rem", fontWeight: 700, color: "#f87171" }}>
+                    {uiLang === "en" ? "Admin Password Required to Delete" : "ডিলিট করতে অ্যাডমিন পাসওয়ার্ড দিন"}
+                  </h3>
+                  <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                    {uiLang === "en"
+                      ? "Nothing can be deleted without entering the Admin password"
+                      : "অ্যাডমিন পাসওয়ার্ড ছাড়া কোনো হিসাব ডিলিট করা যাবে না"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingDeleteAction(null);
+                  setDeletePinInput("");
+                  setDeletePinError("");
+                }}
+                className="modal-close-btn"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                marginTop: "0.9rem",
+                padding: "0.7rem 0.9rem",
+                borderRadius: "8px",
+                backgroundColor: "rgba(239, 68, 68, 0.12)",
+                border: "1px solid rgba(239, 68, 68, 0.35)",
+                color: "#fca5a5",
+                fontSize: "0.85rem",
+                fontWeight: 600,
+                textAlign: "center",
+              }}
+            >
+              ⚠️ {pendingDeleteAction.summary}
+            </div>
+
+            <form onSubmit={handleConfirmDeleteWithPassword} style={{ marginTop: "1rem" }}>
+              <div style={{ textAlign: "center", marginBottom: "0.9rem" }}>
+                <input
+                  type="password"
+                  maxLength={16}
+                  autoFocus
+                  value={deletePinInput}
+                  onChange={(e) => {
+                    setDeletePinInput(e.target.value);
+                    setDeletePinError("");
+                  }}
+                  placeholder={uiLang === "en" ? "Admin Password" : "অ্যাডমিন পাসওয়ার্ড"}
+                  className="pin-display-input"
+                  style={{ borderColor: "#ef4444", color: "#f87171", fontSize: "1.5rem", letterSpacing: "0.3rem" }}
+                />
+                {deletePinError && (
+                  <p style={{ color: "#f87171", fontSize: "0.84rem", marginTop: "0.5rem", fontWeight: 600 }}>
+                    ⚠️ {deletePinError}
+                  </p>
+                )}
+              </div>
+
+              {/* Touch Keypad for POS / Mobile */}
+              <div className="pin-keypad-grid">
+                {["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"].map((btn) => (
+                  <button
+                    key={btn}
+                    type="button"
+                    onClick={() => {
+                      if (btn === "C") {
+                        setDeletePinInput("");
+                        setDeletePinError("");
+                      } else if (btn === "⌫") {
+                        setDeletePinInput((prev) => prev.slice(0, -1));
+                      } else {
+                        if (deletePinInput.length < 16) {
+                          setDeletePinInput((prev) => prev + btn);
+                          setDeletePinError("");
+                        }
+                      }
+                    }}
+                    className="pin-key-btn"
+                  >
+                    {btn}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.15rem" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingDeleteAction(null);
+                    setDeletePinInput("");
+                    setDeletePinError("");
+                  }}
+                  className="btn-secondary"
+                  style={{ flex: 1, padding: "0.65rem" }}
+                >
+                  {uiLang === "en" ? "Cancel" : "বাতিল"}
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  style={{ flex: 1, padding: "0.65rem", backgroundColor: "#dc2626", color: "#fff", fontWeight: 700 }}
+                >
+                  🗑️ {uiLang === "en" ? "Verify & Delete" : "পাসওয়ার্ড দিয়ে ডিলিট করুন"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* ADMIN PIN UNLOCK MODAL */}
       {isAdminModalOpen && (
         <div className="modal-backdrop" onClick={() => setIsAdminModalOpen(false)}>
@@ -2221,7 +2409,7 @@ export default function ShowroomApp() {
               <div style={{ textAlign: "center", marginBottom: "1rem" }}>
                 <input
                   type="password"
-                  maxLength={8}
+                  maxLength={16}
                   autoFocus
                   value={pinInput}
                   onChange={(e) => {
@@ -2254,7 +2442,7 @@ export default function ShowroomApp() {
                       } else if (btn === "⌫") {
                         setPinInput((prev) => prev.slice(0, -1));
                       } else {
-                        if (pinInput.length < 8) {
+                        if (pinInput.length < 16) {
                           setPinInput((prev) => prev + btn);
                           setPinError("");
                         }
