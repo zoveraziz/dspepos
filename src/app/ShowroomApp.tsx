@@ -41,10 +41,12 @@ export default function ShowroomApp() {
   const shopSubtitleInputRef = useRef<HTMLInputElement>(null);
   const shopPhoneInputRef = useRef<HTMLInputElement>(null);
 
-  // Role-Based Access Control (Manager vs Admin)
-  const [userRole, setUserRole] = useState<"manager" | "admin">("manager");
+  // Role-Based Access Control (Guest / Locked -> Manager / Admin Password Login)
+  const [userRole, setUserRole] = useState<"guest" | "manager" | "admin">("guest");
+  const [managerPin, setManagerPin] = useState<string>("1122");
   const [adminPin, setAdminPin] = useState<string>("7788");
   const [isAdminModalOpen, setIsAdminModalOpen] = useState<boolean>(false);
+  const [loginModalRole, setLoginModalRole] = useState<"manager" | "admin">("manager");
   const [pinInput, setPinInput] = useState<string>("");
   const [pinError, setPinError] = useState<string>("");
   const [pendingDeleteAction, setPendingDeleteAction] = useState<{
@@ -54,9 +56,10 @@ export default function ShowroomApp() {
   } | null>(null);
   const [deletePinInput, setDeletePinInput] = useState<string>("");
   const [deletePinError, setDeletePinError] = useState<string>("");
-  const userRoleRef = useRef<"manager" | "admin">(userRole);
+  const userRoleRef = useRef<"guest" | "manager" | "admin">(userRole);
   userRoleRef.current = userRole;
   const pendingTabRef = useRef<"counter" | "monthly" | "purchase" | "sync" | null>(null);
+  const managerPinInputRef = useRef<HTMLInputElement>(null);
   const adminPinInputRef = useRef<HTMLInputElement>(null);
 
   // Active Tab State (Explicit and reliable)
@@ -158,10 +161,15 @@ export default function ShowroomApp() {
       const savedPhone = localStorage.getItem("dsp_shop_phone");
       if (savedPhone) setShopPhone(savedPhone);
 
-      const savedRole = localStorage.getItem("dsp_user_role");
-      if (savedRole === "admin" || savedRole === "manager") {
-        setUserRole(savedRole);
-        userRoleRef.current = savedRole;
+      // Restore active tab-session login only (fresh app open always requires Manager or Admin password)
+      const savedSessionRole = sessionStorage.getItem("dsp_session_role");
+      if (savedSessionRole === "admin" || savedSessionRole === "manager") {
+        setUserRole(savedSessionRole);
+        userRoleRef.current = savedSessionRole;
+      }
+      const savedManagerPin = localStorage.getItem("dsp_manager_pin");
+      if (savedManagerPin) {
+        setManagerPin(savedManagerPin);
       }
       const savedPin = localStorage.getItem("dsp_admin_pin");
       if (savedPin) {
@@ -251,35 +259,77 @@ export default function ShowroomApp() {
     } catch {}
   };
 
-  const handleUnlockAdmin = (e?: React.FormEvent) => {
+  const openLoginModal = (role: "manager" | "admin", pendingTab: "counter" | "monthly" | "purchase" | "sync" | null = null) => {
+    pendingTabRef.current = pendingTab;
+    setLoginModalRole(role);
+    setPinError("");
+    setPinInput("");
+    setIsAdminModalOpen(true);
+  };
+
+  const handleRoleLogin = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (pinInput.trim() === adminPin.trim()) {
-      setUserRole("admin");
-      userRoleRef.current = "admin";
-      try {
-        localStorage.setItem("dsp_user_role", "admin");
-      } catch {}
-      setIsAdminModalOpen(false);
-      setPinInput("");
-      setPinError("");
-      if (pendingTabRef.current) {
-        setActiveTab(pendingTabRef.current);
-        pendingTabRef.current = null;
+    const entered = pinInput.trim();
+    if (!entered) {
+      setPinError(uiLang === "en" ? "Please enter password / PIN." : "অনুগ্রহ করে পাসওয়ার্ড / পিন দিন।");
+      return;
+    }
+
+    if (loginModalRole === "admin") {
+      if (entered === adminPin.trim()) {
+        setUserRole("admin");
+        userRoleRef.current = "admin";
+        try {
+          sessionStorage.setItem("dsp_session_role", "admin");
+        } catch {}
+        setIsAdminModalOpen(false);
+        setPinInput("");
+        setPinError("");
+        if (pendingTabRef.current) {
+          setActiveTab(pendingTabRef.current);
+          pendingTabRef.current = null;
+        }
+      } else {
+        setPinError(uiLang === "en" ? "Incorrect Admin password!" : "ভুল অ্যাডমিন পাসওয়ার্ড!");
+        setPinInput("");
       }
     } else {
-      setPinError(uiLang === "en" ? "Incorrect PIN! Default is 7788." : "ভুল পিন কোড! ডিফল্ট পিন: 7788");
-      setPinInput("");
+      if (entered === managerPin.trim()) {
+        setUserRole("manager");
+        userRoleRef.current = "manager";
+        try {
+          sessionStorage.setItem("dsp_session_role", "manager");
+        } catch {}
+        setIsAdminModalOpen(false);
+        setPinInput("");
+        setPinError("");
+        if (pendingTabRef.current === "counter" || pendingTabRef.current === "purchase") {
+          setActiveTab(pendingTabRef.current);
+        }
+        pendingTabRef.current = null;
+        setTimeout(() => {
+          if (activeTab === "counter") saleAmountInputRef.current?.focus();
+          if (activeTab === "purchase") purchaseAmountInputRef.current?.focus();
+        }, 80);
+      } else {
+        setPinError(uiLang === "en" ? "Incorrect Manager password!" : "ভুল ম্যানেজার পাসওয়ার্ড!");
+        setPinInput("");
+      }
     }
   };
 
-  const handleSwitchToManager = () => {
-    setUserRole("manager");
-    userRoleRef.current = "manager";
+  const handleLogout = () => {
+    setUserRole("guest");
+    userRoleRef.current = "guest";
     setPendingDeleteAction(null);
     setDeletePinInput("");
     setDeletePinError("");
+    if (saleAmountInputRef.current) saleAmountInputRef.current.value = "";
+    if (purchaseAmountInputRef.current) purchaseAmountInputRef.current.value = "";
+    if (purchaseNotesInputRef.current) purchaseNotesInputRef.current.value = "";
     try {
-      localStorage.setItem("dsp_user_role", "manager");
+      sessionStorage.removeItem("dsp_session_role");
+      localStorage.removeItem("dsp_user_role");
     } catch {}
     if (activeTab === "monthly" || activeTab === "sync") {
       setActiveTab("counter");
@@ -294,10 +344,7 @@ export default function ShowroomApp() {
     if (userRole === "admin") {
       setActiveTab(tab);
     } else {
-      pendingTabRef.current = tab;
-      setPinError("");
-      setPinInput("");
-      setIsAdminModalOpen(true);
+      openLoginModal("admin", tab);
     }
   };
 
@@ -383,18 +430,20 @@ export default function ShowroomApp() {
 
     window.addEventListener("madhuban-sync-event", handleSyncEvent);
 
-    // Auto-focus the sale amount input on load
-    saleAmountInputRef.current?.focus();
+    // Auto-focus the sale amount input on load only if logged in
+    if (userRoleRef.current !== "guest") {
+      saleAmountInputRef.current?.focus();
+    }
 
     return () => {
       window.removeEventListener("madhuban-sync-event", handleSyncEvent);
     };
   }, []);
 
-  // When active tab changes, refresh relevant DOM data and auto-focus
+  // When active tab changes, refresh relevant DOM data and auto-focus if logged in
   useEffect(() => {
     refreshAllData();
-    if (activeTab === "counter") {
+    if (activeTab === "counter" && userRoleRef.current !== "guest") {
       setTimeout(() => saleAmountInputRef.current?.focus(), 50);
     }
   }, [activeTab]);
@@ -817,9 +866,13 @@ export default function ShowroomApp() {
     }
   };
 
-  // Handle Quick Sale Entry (Manager types amount & hits Enter)
+  // Handle Quick Sale Entry (Requires Manager or Admin login)
   const handleQuickSaleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
     if (!saleAmountInputRef.current) return;
 
     const val = parseFloat(saleAmountInputRef.current.value);
@@ -854,9 +907,13 @@ export default function ShowroomApp() {
     }
   };
 
-  // Handle Quick Purchase Entry (Owner adds purchase amount)
+  // Handle Quick Purchase Entry (Requires Manager or Admin login)
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
     if (!purchaseAmountInputRef.current) return;
 
     const amt = parseFloat(purchaseAmountInputRef.current.value);
@@ -878,6 +935,10 @@ export default function ShowroomApp() {
   };
 
   const addQuickAmount = (amt: number) => {
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
     if (!saleAmountInputRef.current) return;
     const current = parseFloat(saleAmountInputRef.current.value) || 0;
     saleAmountInputRef.current.value = String(current + amt);
@@ -1001,13 +1062,23 @@ export default function ShowroomApp() {
       setShopPhone(phone);
       localStorage.setItem("dsp_shop_phone", phone);
     }
+    if (managerPinInputRef.current) {
+      const mPin = managerPinInputRef.current.value.trim();
+      if (mPin.length >= 4) {
+        setManagerPin(mPin);
+        localStorage.setItem("dsp_manager_pin", mPin);
+      } else if (mPin.length > 0) {
+        alert(uiLang === "en" ? "Manager password must be at least 4 characters." : "ম্যানেজার পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।");
+        return;
+      }
+    }
     if (adminPinInputRef.current) {
       const pin = adminPinInputRef.current.value.trim();
       if (pin.length >= 4) {
         setAdminPin(pin);
         localStorage.setItem("dsp_admin_pin", pin);
       } else if (pin.length > 0) {
-        alert(uiLang === "en" ? "PIN must be at least 4 digits." : "পিন অন্তত ৪ ডিজিটের হতে হবে।");
+        alert(uiLang === "en" ? "Admin password must be at least 4 characters." : "অ্যাডমিন পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।");
         return;
       }
     }
@@ -1035,6 +1106,13 @@ export default function ShowroomApp() {
       const phone = shopPhoneInputRef.current.value.trim();
       setShopPhone(phone);
       localStorage.setItem("dsp_shop_phone", phone);
+    }
+    if (managerPinInputRef.current) {
+      const mPin = managerPinInputRef.current.value.trim();
+      if (mPin.length >= 4) {
+        setManagerPin(mPin);
+        localStorage.setItem("dsp_manager_pin", mPin);
+      }
     }
     if (adminPinInputRef.current) {
       const pin = adminPinInputRef.current.value.trim();
@@ -1282,36 +1360,42 @@ export default function ShowroomApp() {
               )}
             </div>
 
-            {/* Role Switcher: Manager vs Admin */}
-            {userRole === "manager" ? (
+            {/* Role Switcher: Guest (Login) / Manager / Admin */}
+            {userRole === "guest" ? (
               <button
                 type="button"
-                onClick={() => {
-                  pendingTabRef.current = null;
-                  setPinError("");
-                  setPinInput("");
-                  setIsAdminModalOpen(true);
-                }}
+                onClick={() => openLoginModal("manager")}
                 className="btn-header-pill cursor-pointer"
-                style={{ borderColor: "#64748b", color: "#e2e8f0" }}
-                title={uiLang === "en" ? "Manager Mode Active (Click to unlock Admin)" : "ম্যানেজার মোড সক্রিয় (ক্লিক করে অ্যাডমিন মোডে যান)"}
+                style={{ borderColor: "#f59e0b", color: "#fbbf24", background: "rgba(245,158,11,0.15)" }}
+                title={uiLang === "en" ? "Login as Manager or Admin" : "ম্যানেজার বা অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন করুন"}
+              >
+                <span>🔐</span>
+                <span style={{ fontWeight: 700 }}>{uiLang === "en" ? "Login" : "লগইন"}</span>
+              </button>
+            ) : userRole === "manager" ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="btn-header-pill cursor-pointer"
+                style={{ borderColor: "#3b82f6", color: "#93c5fd", background: "rgba(59,130,246,0.15)" }}
+                title={uiLang === "en" ? "Manager Logged In (Click to Logout & Lock)" : "ম্যানেজার লগইন আছে (ক্লিক করে লগআউট ও লক করুন)"}
               >
                 <span>👤<span className="desktop-only"> {uiLang === "en" ? "Manager" : "ম্যানেজার"}</span></span>
-                <span style={{ fontSize: "11px", padding: "2px 5px", background: "rgba(245,158,11,0.25)", color: "#fbbf24", borderRadius: "5px", marginLeft: "2px", fontWeight: 700 }}>
-                  🔑<span className="desktop-only"> {uiLang === "en" ? "Admin" : "অ্যাডমিন"}</span>
+                <span style={{ fontSize: "11px", padding: "2px 5px", background: "rgba(239,68,68,0.25)", color: "#f87171", borderRadius: "5px", marginLeft: "2px", fontWeight: 700 }}>
+                  🚪<span className="desktop-only"> {uiLang === "en" ? "Logout" : "লগআউট"}</span>
                 </span>
               </button>
             ) : (
               <button
                 type="button"
-                onClick={handleSwitchToManager}
+                onClick={handleLogout}
                 className="btn-header-pill cursor-pointer"
                 style={{ borderColor: "#10b981", color: "#34d399", background: "rgba(16,185,129,0.15)" }}
-                title={uiLang === "en" ? "Admin Mode Active (Click to lock to Manager)" : "অ্যাডমিন মোড সক্রিয় (ক্লিক করে ম্যানেজার মোডে ফিরুন)"}
+                title={uiLang === "en" ? "Admin Logged In (Click to Logout & Lock)" : "অ্যাডমিন লগইন আছে (ক্লিক করে লগআউট ও লক করুন)"}
               >
                 <span>👑<span className="desktop-only"> {uiLang === "en" ? "Admin" : "অ্যাডমিন"}</span></span>
                 <span style={{ fontSize: "11px", padding: "2px 5px", background: "rgba(239,68,68,0.25)", color: "#f87171", borderRadius: "5px", marginLeft: "2px", fontWeight: 700 }}>
-                  🔒<span className="desktop-only"> {uiLang === "en" ? "Lock" : "লক"}</span>
+                  🚪<span className="desktop-only"> {uiLang === "en" ? "Logout" : "লগআউট"}</span>
                 </span>
               </button>
             )}
@@ -1392,23 +1476,23 @@ export default function ShowroomApp() {
             type="button"
             onClick={() => handleTabClick("monthly")}
             className={`tab-btn ${activeTab === "monthly" ? "tab-btn-active" : ""}`}
-            title={userRole === "manager" ? "লক করা (অ্যাডমিন পিন প্রয়োজন)" : ""}
+            title={userRole !== "admin" ? "লক করা (অ্যাডমিন পাসওয়ার্ড প্রয়োজন)" : ""}
           >
             <span className="tab-icon">📊</span>
             <span className="desktop-only">{t.tabMonthly}</span>
             <span className="mobile-only">{t.tabMonthlyShort}</span>
-            {userRole === "manager" && <span className="tab-lock-icon">🔒</span>}
+            {userRole !== "admin" && <span className="tab-lock-icon">🔒</span>}
           </button>
           <button
             type="button"
             onClick={() => handleTabClick("sync")}
             className={`tab-btn ${activeTab === "sync" ? "tab-btn-active" : ""}`}
-            title={userRole === "manager" ? "লক করা (অ্যাডমিন পিন প্রয়োজন)" : ""}
+            title={userRole !== "admin" ? "লক করা (অ্যাডমিন পাসওয়ার্ড প্রয়োজন)" : ""}
           >
             <span className="tab-icon">⚙️</span>
             <span className="desktop-only">{t.tabSync}</span>
             <span className="mobile-only">{t.tabSyncShort}</span>
-            {userRole === "manager" && <span className="tab-lock-icon">🔒</span>}
+            {userRole !== "admin" && <span className="tab-lock-icon">🔒</span>}
           </button>
         </div>
       </nav>
@@ -1429,6 +1513,35 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
+              {userRole === "guest" && (
+                <div className="login-lock-banner">
+                  <div className="login-lock-text">
+                    <span>🔒</span>
+                    <span>
+                      {uiLang === "en"
+                        ? "Sales Counter Locked! Login as Manager or Admin to enter any amount."
+                        : "হিসাবের ঘর লক করা আছে! কোনো ডিজিট বসাতে ম্যানেজার বা অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন করুন।"}
+                    </span>
+                  </div>
+                  <div className="login-lock-actions">
+                    <button
+                      type="button"
+                      onClick={() => openLoginModal("manager")}
+                      className="btn-lock-manager cursor-pointer"
+                    >
+                      👤 {uiLang === "en" ? "Manager Login" : "ম্যানেজার লগইন"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openLoginModal("admin")}
+                      className="btn-lock-admin cursor-pointer"
+                    >
+                      👑 {uiLang === "en" ? "Admin Login" : "অ্যাডমিন লগইন"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <form onSubmit={handleQuickSaleSubmit} className="space-y-2.5">
                 <div className="pos-input-container">
                   <div className="pos-input-wrapper">
@@ -1438,7 +1551,9 @@ export default function ShowroomApp() {
                       type="number"
                       step="any"
                       min="1"
-                      placeholder={t.counterPlaceholder}
+                      disabled={userRole === "guest"}
+                      readOnly={userRole === "guest"}
+                      placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.counterPlaceholder}
                       className="pos-amount-input"
                       required
                       autoComplete="off"
@@ -1446,9 +1561,10 @@ export default function ShowroomApp() {
                   </div>
                   <button
                     type="submit"
+                    disabled={userRole === "guest"}
                     className="pos-submit-button"
                   >
-                    <span>✓ {t.counterAddBtn}</span>
+                    <span>{userRole === "guest" ? "🔒" : "✓"} {t.counterAddBtn}</span>
                     <kbd className="pos-key-badge">Enter ↵</kbd>
                   </button>
                 </div>
@@ -1462,6 +1578,7 @@ export default function ShowroomApp() {
                     <input
                       ref={autoPrintCheckboxRef}
                       type="checkbox"
+                      disabled={userRole === "guest"}
                     />
                     <span>{t.counterAutoPrint}</span>
                   </label>
@@ -1682,6 +1799,35 @@ export default function ShowroomApp() {
                 {t.purchaseCardSubtitle}
               </p>
 
+              {userRole === "guest" && (
+                <div className="login-lock-banner">
+                  <div className="login-lock-text">
+                    <span>🔒</span>
+                    <span>
+                      {uiLang === "en"
+                        ? "Purchase Entry Locked! Login as Manager or Admin to enter any amount."
+                        : "মাল ক্রয়ের ঘর লক করা আছে! কোনো ডিজিট বসাতে ম্যানেজার বা অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন করুন।"}
+                    </span>
+                  </div>
+                  <div className="login-lock-actions">
+                    <button
+                      type="button"
+                      onClick={() => openLoginModal("manager")}
+                      className="btn-lock-manager cursor-pointer"
+                    >
+                      👤 {uiLang === "en" ? "Manager Login" : "ম্যানেজার লগইন"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openLoginModal("admin")}
+                      className="btn-lock-admin cursor-pointer"
+                    >
+                      👑 {uiLang === "en" ? "Admin Login" : "অ্যাডমিন লগইন"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <form onSubmit={handlePurchaseSubmit} className="space-y-4">
                 <div className="form-group">
                   <label>{t.purchaseAmountLabel}</label>
@@ -1690,7 +1836,9 @@ export default function ShowroomApp() {
                     type="number"
                     step="any"
                     min="1"
-                    placeholder={t.purchaseAmountPlaceholder}
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
                     className="form-input text-lg font-bold text-blue-400"
                     required
                   />
@@ -1700,13 +1848,19 @@ export default function ShowroomApp() {
                   <label>{t.purchaseNotesLabel}</label>
                   <input
                     ref={purchaseNotesInputRef}
-                    placeholder={t.purchaseNotesPlaceholder}
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : t.purchaseNotesPlaceholder}
                     className="form-input"
                   />
                 </div>
 
-                <button type="submit" className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
-                  {t.purchaseAddBtn}
+                <button
+                  type="submit"
+                  disabled={userRole === "guest"}
+                  className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
+                >
+                  {userRole === "guest" ? "🔒 " : ""}{t.purchaseAddBtn}
                 </button>
               </form>
             </div>
@@ -1902,6 +2056,19 @@ export default function ShowroomApp() {
                     </div>
                     <div className="form-group">
                       <label style={{ fontWeight: 600, color: "var(--text-main)", fontSize: "0.85rem" }}>
+                        👤 {uiLang === "en" ? "Manager Password / PIN" : "ম্যানেজার পাসওয়ার্ড / পিন"}
+                      </label>
+                      <input
+                        ref={managerPinInputRef}
+                        type="password"
+                        maxLength={16}
+                        defaultValue={managerPin}
+                        placeholder="যেমন: 1122"
+                        className="sync-input-field"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label style={{ fontWeight: 600, color: "var(--text-main)", fontSize: "0.85rem" }}>
                         🔐 {uiLang === "en" ? "Admin Password / Master PIN" : "অ্যাডমিন পাসওয়ার্ড / মাস্টার পিন"}
                       </label>
                       <input
@@ -2056,7 +2223,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.8.3
+                        v2.8.4
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2375,21 +2542,27 @@ export default function ShowroomApp() {
         </div>
       )}
 
-      {/* ADMIN PIN UNLOCK MODAL */}
+      {/* UNIFIED MANAGER / ADMIN PASSWORD LOGIN MODAL */}
       {isAdminModalOpen && (
         <div className="modal-backdrop" onClick={() => setIsAdminModalOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span style={{ fontSize: "1.5rem" }}>🔐</span>
+                <span style={{ fontSize: "1.5rem" }}>{loginModalRole === "admin" ? "👑" : "👤"}</span>
                 <div>
                   <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#fff" }}>
-                    {uiLang === "en" ? "Admin PIN Verification" : "অ্যাডমিন মাস্টার পিন দিন"}
+                    {loginModalRole === "admin"
+                      ? (uiLang === "en" ? "Admin Password Login" : "অ্যাডমিন পাসওয়ার্ড লগইন")
+                      : (uiLang === "en" ? "Manager Password Login" : "ম্যানেজার পাসওয়ার্ড লগইন")}
                   </h3>
                   <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                    {uiLang === "en"
-                      ? "Enter 4-digit admin PIN to unlock monthly ledger, settings & delete access"
-                      : "মাসের হিসাব, সেটিংস ও ডিলিট পারমিশন আনলক করতে অ্যাডমিন পিন দিন"}
+                    {loginModalRole === "admin"
+                      ? (uiLang === "en"
+                          ? "Enter Admin password for full access (Ledger, Settings & Delete)"
+                          : "মাসের হিসাব, সেটিংস ও ডিলিট পারমিশনসহ পূর্ণ অ্যাক্সেস পেতে অ্যাডমিন পাসওয়ার্ড দিন")
+                      : (uiLang === "en"
+                          ? "Enter Manager password to unlock Sales Counter & Purchase Entry"
+                          : "সেলস কাউন্টার ও মাল ক্রয় এন্ট্রি চালু করতে ম্যানেজার পাসওয়ার্ড দিন")}
                   </p>
                 </div>
               </div>
@@ -2405,7 +2578,35 @@ export default function ShowroomApp() {
               </button>
             </div>
 
-            <form onSubmit={handleUnlockAdmin} style={{ marginTop: "1.25rem" }}>
+            {/* Role Selector Tabs (Manager vs Admin) */}
+            <div className="role-switch-tabs">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginModalRole("manager");
+                  setPinInput("");
+                  setPinError("");
+                }}
+                className={`role-switch-tab ${loginModalRole === "manager" ? "active-manager" : ""}`}
+              >
+                <span>👤</span>
+                <span>{uiLang === "en" ? "Manager" : "ম্যানেজার"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginModalRole("admin");
+                  setPinInput("");
+                  setPinError("");
+                }}
+                className={`role-switch-tab ${loginModalRole === "admin" ? "active-admin" : ""}`}
+              >
+                <span>👑</span>
+                <span>{uiLang === "en" ? "Admin" : "অ্যাডমিন"}</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleRoleLogin} style={{ marginTop: "1rem" }}>
               <div style={{ textAlign: "center", marginBottom: "1rem" }}>
                 <input
                   type="password"
@@ -2416,16 +2617,24 @@ export default function ShowroomApp() {
                     setPinInput(e.target.value);
                     setPinError("");
                   }}
-                  placeholder="••••"
+                  placeholder={loginModalRole === "admin" ? (uiLang === "en" ? "Admin Password" : "অ্যাডমিন পাসওয়ার্ড") : (uiLang === "en" ? "Manager Password" : "ম্যানেজার পাসওয়ার্ড")}
                   className="pin-display-input"
+                  style={{
+                    borderColor: loginModalRole === "admin" ? "#10b981" : "#3b82f6",
+                    color: loginModalRole === "admin" ? "#34d399" : "#38bdf8",
+                    fontSize: "1.5rem",
+                    letterSpacing: "0.3rem",
+                  }}
                 />
                 {pinError && (
                   <p style={{ color: "#f87171", fontSize: "0.85rem", marginTop: "0.5rem", fontWeight: 600 }}>
                     ⚠️ {pinError}
                   </p>
                 )}
-                <p style={{ fontSize: "0.78rem", color: "#94a3b8", marginTop: "0.4rem" }}>
-                  {uiLang === "en" ? "Default master PIN: 7788" : "ডিফল্ট মাস্টার পিন: 7788 (সেটিংস থেকে পরিবর্তনযোগ্য)"}
+                <p style={{ fontSize: "0.76rem", color: "#94a3b8", marginTop: "0.45rem" }}>
+                  {loginModalRole === "admin"
+                    ? (uiLang === "en" ? "Default Admin PIN: 7788 (changeable in Settings)" : "ডিফল্ট অ্যাডমিন পিন: 7788 (সেটিংস থেকে পরিবর্তনযোগ্য)")
+                    : (uiLang === "en" ? "Default Manager PIN: 1122 (changeable by Admin)" : "ডিফল্ট ম্যানেজার পিন: 1122 (অ্যাডমিন সেটিংস থেকে পরিবর্তনযোগ্য)")}
                 </p>
               </div>
 
@@ -2470,9 +2679,17 @@ export default function ShowroomApp() {
                 <button
                   type="submit"
                   className="btn-primary"
-                  style={{ flex: 1, padding: "0.65rem", backgroundColor: "#10b981", color: "#fff", fontWeight: 700 }}
+                  style={{
+                    flex: 1,
+                    padding: "0.65rem",
+                    backgroundColor: loginModalRole === "admin" ? "#10b981" : "#2563eb",
+                    color: "#fff",
+                    fontWeight: 700,
+                  }}
                 >
-                  🔓 {uiLang === "en" ? "Unlock Admin" : "আনলক করুন"}
+                  🔓 {loginModalRole === "admin"
+                    ? (uiLang === "en" ? "Login as Admin" : "অ্যাডমিন লগইন")
+                    : (uiLang === "en" ? "Login as Manager" : "ম্যানেজার লগইন")}
                 </button>
               </div>
             </form>
