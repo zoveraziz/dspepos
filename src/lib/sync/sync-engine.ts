@@ -5,6 +5,9 @@ export type SyncState = "idle" | "syncing" | "offline" | "synced" | "error";
 
 class SyncEngine {
   private isRunning = false;
+  private isClearing = false;
+  private pendingResync = false;
+  private syncEpoch = 0;
   private endpointUrl: string = "";
   private listeners: Set<(state: SyncState, message?: string) => void> = new Set();
   private lastSyncTime: string = "";
@@ -75,7 +78,11 @@ class SyncEngine {
   }
 
   async triggerSync(): Promise<boolean> {
-    if (this.isRunning) return false;
+    if (this.isClearing) return false;
+    if (this.isRunning) {
+      this.pendingResync = true;
+      return false;
+    }
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       this.emit("offline", "অফলাইন মোড");
       return false;
@@ -87,6 +94,7 @@ class SyncEngine {
     }
 
     this.isRunning = true;
+    const myEpoch = this.syncEpoch;
     this.emit("syncing", "গুগল শিটে সিঙ্ক হচ্ছে...");
 
     try {
@@ -169,12 +177,38 @@ class SyncEngine {
       }
 
       if (data && data.success) {
+        // If a CLEAR_ALL_DATA happened while this sync was in flight, discard stale results!
+        if (myEpoch !== this.syncEpoch || this.isClearing) {
+          return false;
+        }
+
         if (mutationIds.length > 0) {
           await dbManager.markMutationsSynced(mutationIds);
         }
 
-        if (data.serverChanges && data.serverChanges.length > 0) {
-          await dbManager.applyServerDeltas(data.serverChanges as TransactionRecord[]);
+        // Check if any new local inserts or deletes occurred while this sync was in flight
+        const remainingPending = await dbManager.getPendingMutations(200);
+        const protectedInsertIds = new Set<string>();
+        const protectedDeleteIds = new Set<string>();
+        for (const rem of remainingPending) {
+          const rid = String(rem.record_id || "").trim();
+          if (!rid) continue;
+          if (rem.action === "DELETE") {
+            protectedDeleteIds.add(rid);
+          } else {
+            protectedInsertIds.add(rid);
+          }
+        }
+        if (remainingPending.length > 0) {
+          this.pendingResync = true;
+        }
+
+        if (Array.isArray(data.serverChanges)) {
+          await dbManager.reconcileServerSnapshot(
+            data.serverChanges as TransactionRecord[],
+            protectedInsertIds,
+            protectedDeleteIds
+          );
         }
 
         this.lastSyncTime = data.serverTime || new Date().toISOString();
@@ -195,35 +229,64 @@ class SyncEngine {
       return false;
     } finally {
       this.isRunning = false;
+      if (this.pendingResync && !this.isClearing) {
+        this.pendingResync = false;
+        setTimeout(() => {
+          this.triggerSync();
+        }, 120);
+      }
     }
   }
 
   async clearRemoteAndLocalData(): Promise<boolean> {
+    this.isClearing = true;
+    this.pendingResync = false;
+    this.syncEpoch += 1; // Invalidate any currently in-flight triggerSync()
     this.emit("syncing", "গুগল শিট ও লোকাল ডাটা পরিষ্কার করা হচ্ছে...");
     try {
-      const requestPayload = {
-        action: "CLEAR_ALL_DATA",
-      };
+      // 1. Immediately clear local DB & outbox first (awaiting IndexedDB/SQLite completion)
+      await dbManager.clearAllData();
 
-      try {
-        await fetch("/api/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            endpointUrl: this.endpointUrl,
-            payload: requestPayload,
-          }),
-        });
-      } catch (e) {
-        if (this.endpointUrl) {
-          await fetch(this.endpointUrl, {
+      // 2. Clear remote Google Sheet if endpoint is configured
+      if (this.endpointUrl) {
+        const requestPayload = {
+          action: "CLEAR_ALL_DATA",
+        };
+        let remoteOk = false;
+
+        try {
+          const proxyRes = await fetch("/api/sync", {
             method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify(requestPayload),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              endpointUrl: this.endpointUrl,
+              payload: requestPayload,
+            }),
           });
+          if (proxyRes.ok) {
+            const resJson = await proxyRes.json();
+            remoteOk = Boolean(resJson && resJson.success);
+          }
+        } catch (e) {
+          console.warn("[SyncEngine] Proxy CLEAR_ALL_DATA failed, trying direct:", e);
+        }
+
+        if (!remoteOk) {
+          try {
+            const directRes = await fetch(this.endpointUrl, {
+              method: "POST",
+              headers: { "Content-Type": "text/plain;charset=utf-8" },
+              body: JSON.stringify(requestPayload),
+            });
+            const directJson = await directRes.json();
+            remoteOk = Boolean(directJson && directJson.success);
+          } catch (directErr) {
+            console.warn("[SyncEngine] Direct CLEAR_ALL_DATA failed:", directErr);
+          }
         }
       }
 
+      // 3. Ensure local DB stays completely clean after remote clear completes
       await dbManager.clearAllData();
       this.lastSyncTime = "";
       if (typeof window !== "undefined") {
@@ -235,6 +298,8 @@ class SyncEngine {
       console.warn("[SyncEngine] Clear error:", err);
       this.emit("error", "ডাটা ক্লিয়ার করতে সমস্যা হয়েছে");
       return false;
+    } finally {
+      this.isClearing = false;
     }
   }
 }

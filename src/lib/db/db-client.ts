@@ -228,7 +228,8 @@ class DatabaseManager {
             const dateStr = String(p[1] || "").trim();
             // Protect local store: never overwrite with 0 or missing date
             if (amt > 0 && dateStr.length >= 8) {
-              tx.objectStore("transactions").put({
+              const store = tx.objectStore("transactions");
+              const recObj = {
                 id: p[0],
                 date: p[1],
                 time: p[2],
@@ -239,7 +240,20 @@ class DatabaseManager {
                 created_at: p[7] || new Date().toISOString(),
                 updated_at: p[8] || new Date().toISOString(),
                 is_deleted: 0,
-              });
+              };
+              if (sql.includes("ON CONFLICT(id)")) {
+                // Server delta upsert: never resurrect a locally deleted tombstone
+                const getReq = store.get(p[0]);
+                getReq.onsuccess = () => {
+                  const existing = getReq.result;
+                  if (existing && existing.is_deleted === 1) {
+                    return;
+                  }
+                  store.put(recObj);
+                };
+              } else {
+                store.put(recObj);
+              }
             }
           } else if (sql.startsWith("INSERT INTO sync_outbox")) {
             const p = st.params!;
@@ -587,15 +601,99 @@ class DatabaseManager {
     await this.executeTransaction(statements);
   }
 
+  async reconcileServerSnapshot(
+    serverRecords: TransactionRecord[],
+    protectedInsertIds: Set<string>,
+    protectedDeleteIds: Set<string>
+  ): Promise<void> {
+    await this.init();
+    const statements: DbTransactionStatement[] = [];
+    const serverActiveIds = new Set<string>();
+    const nowIso = new Date().toISOString();
+
+    for (const item of serverRecords || []) {
+      if (!item || !item.id) continue;
+      const itemId = String(item.id).trim();
+      if (!itemId) continue;
+
+      // Never resurrect a record that has a pending local DELETE mutation
+      if (protectedDeleteIds.has(itemId)) {
+        continue;
+      }
+
+      if (item.is_deleted) {
+        statements.push({
+          sql: `UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ?`,
+          params: [item.updated_at || nowIso, itemId],
+        });
+      } else {
+        const amt = Number(item.amount) || 0;
+        const dateStr = normalizeDate(item.date);
+        const timeStr = normalizeTime(item.time);
+        if (amt <= 0 || !dateStr || dateStr.length !== 10) continue;
+
+        serverActiveIds.add(itemId);
+        statements.push({
+          sql: `INSERT INTO transactions (id, date, time, type, amount, serial_no, notes, created_at, updated_at, is_deleted)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                ON CONFLICT(id) DO UPDATE SET
+                  date = excluded.date,
+                  time = excluded.time,
+                  type = excluded.type,
+                  amount = excluded.amount,
+                  serial_no = excluded.serial_no,
+                  notes = excluded.notes,
+                  updated_at = excluded.updated_at
+                WHERE transactions.is_deleted = 0 AND excluded.updated_at >= transactions.updated_at`,
+          params: [
+            itemId,
+            dateStr,
+            timeStr,
+            String(item.type || "SALE"),
+            amt,
+            Number(item.serial_no) || 0,
+            String(item.notes || ""),
+            String(item.created_at || item.updated_at || nowIso),
+            String(item.updated_at || nowIso),
+          ],
+        });
+      }
+    }
+
+    // Reconcile deletions: remove any local active record that is no longer on the server
+    // and is NOT a brand-new unsynced local insert.
+    const localActive = await this.query<TransactionRecord>(
+      `SELECT id FROM transactions WHERE is_deleted = 0`
+    );
+    for (const localRec of localActive) {
+      const localId = String(localRec.id || "").trim();
+      if (!localId) continue;
+      if (!serverActiveIds.has(localId) && !protectedInsertIds.has(localId)) {
+        statements.push({
+          sql: `UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ?`,
+          params: [nowIso, localId],
+        });
+      }
+    }
+
+    if (statements.length > 0) {
+      await this.executeTransaction(statements);
+    }
+  }
+
   async clearAllData(): Promise<void> {
     await this.init();
     if (!this.isFallbackMode && this.worker && this.dbId) {
       await this.post("exec", { sql: "DELETE FROM transactions; DELETE FROM sync_outbox;" });
     }
     if (this.idb) {
-      const tx = this.idb.transaction(["transactions", "sync_outbox"], "readwrite");
-      tx.objectStore("transactions").clear();
-      tx.objectStore("sync_outbox").clear();
+      await new Promise<void>((resolve, reject) => {
+        const tx = this.idb!.transaction(["transactions", "sync_outbox"], "readwrite");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.objectStore("transactions").clear();
+        tx.objectStore("sync_outbox").clear();
+      });
     }
     if (typeof localStorage !== "undefined") {
       localStorage.removeItem("madhuban_last_sync_time");
