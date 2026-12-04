@@ -79,15 +79,15 @@ export const translations = {
     syncError: "সিঙ্ক সমস্যা",
     
     // KPI Cards
-    kpiSales: "সর্বমোট আজকের বিক্রি",
+    kpiSales: "আজকের বিক্রি",
     kpiPurchase: "আজকের মাল ক্রয়",
-    kpiCustomers: "আজকের মোট কাস্টমার",
-    kpiSpeed: "সিস্টেম স্পিড",
+    kpiCustomers: "আজকের কাস্টমার",
+    kpiSpeed: "আজকের নিট ক্যাশ",
 
     // Tabs
-    tabCounter: "ম্যানেজারের সেলস কাউন্টার (আজকের বিক্রি)",
-    tabMonthly: "মাসের হিসাব ও স্টক শিট (গুগল শিট ফরম্যাট)",
-    tabPurchase: "মাল ক্রয় এন্ট্রি (ম্যানেজারের ডেস্ক)",
+    tabCounter: "সেলস কাউন্টার",
+    tabMonthly: "মাসের হিসাব ও স্টক",
+    tabPurchase: "মাল ক্রয় এন্ট্রি",
     tabSync: "গুগল শিট সিঙ্ক",
     tabCounterShort: "কাউন্টার",
     tabMonthlyShort: "মাসিক হিসাব",
@@ -95,14 +95,14 @@ export const translations = {
     tabSyncShort: "শিট সিঙ্ক",
 
     // Tab 1: Sales Counter
-    counterCardTitle: "ক্যাশ কাউন্টার - দ্রুত বিক্রি এন্ট্রি",
-    counterShortcutHint: "টাকার অঙ্ক লিখে কিবোর্ডের Enter চাপলেই বিক্রি সেভ হবে",
-    counterPlaceholder: "টাকার পরিমাণ লিখুন (যেমন: ৫০০)",
+    counterCardTitle: "ক্যাশ কাউন্টার",
+    counterShortcutHint: "",
+    counterPlaceholder: "বিক্রির টাকা লিখুন (যেমন: ৫০০)",
     counterAddBtn: "বিক্রি যোগ করুন",
-    counterHelper: "কোনো নাম লেখার প্রয়োজন নেই, শুধু বিক্রির টাকা লিখে এন্টার দিন",
+    counterHelper: "",
     counterAutoPrint: "এন্ট্রি সাথে সাথে প্রিন্ট স্লিপ দিন",
     tableSalesTitle: "আজকের বিক্রি",
-    tableSalesSubtitle: "প্রতিটি কাস্টমারের বিক্রির টাকা ক্রমানুসারে নিচে যোগ হচ্ছে",
+    tableSalesSubtitle: "",
     tableGrandTotalLabel: "আজকের সর্বমোট বিক্রি:",
     colSerial: "ক্রমিক",
     colTime: "সময়",
@@ -143,12 +143,12 @@ export const translations = {
     noLedgerData: "এই ফিল্টারে কোনো হিসাব পাওয়া যায়নি।",
 
     // Tab 2: Purchase Desk
-    purchaseCardTitle: "মাল ক্রয় এন্ট্রি (ম্যানেজারের ডেস্ক)",
-    purchaseCardSubtitle: "শোরুমের জন্য আজ কত টাকার মাল ক্রয় করেছেন তা এখানে যোগ করুন। এটি স্বয়ংক্রিয়ভাবে স্টক শিটে যোগ হবে।",
+    purchaseCardTitle: "মাল ক্রয় এন্ট্রি",
+    purchaseCardSubtitle: "",
     purchaseAmountLabel: "আজকের মাল ক্রয়ের টাকা (৳) *",
     purchaseAmountPlaceholder: "যেমন: ২৫০০০",
     purchaseNotesLabel: "বিবরণ / চালানের নোট (ঐচ্ছিক)",
-    purchaseNotesPlaceholder: "যেমন: কারখানার মিষ্টি ও কেক চালান",
+    purchaseNotesPlaceholder: "যেমন: পাইকারি মাল চালান / মহাজন পেমেন্ট",
     purchaseAddBtn: "+ আজকের ক্রয় হিসেবে যুক্ত করুন",
     purchaseTableTitle: "আজকের মাল ক্রয়ের তালিকা",
     noPurchasesToday: "আজকে কোনো মাল ক্রয় এন্ট্রি করা হয়নি।",
@@ -181,7 +181,7 @@ export const translations = {
     forceUpdateBtn: "ক্যাশ ক্লিয়ার ও আপডেট",
     syncCard4Title: "সিস্টেম ফ্রেশ রিসেট (নতুন করে শুরু)",
     syncCard4Badge: "বিপদজনক অঞ্চল",
-    syncCard4Desc: "টেস্টিংয়ের সময় যোগ করা সমস্ত বিক্রি ও ক্রয়ের হিসাব গুগল শিট এবং লোকাল ডাটাবেজ থেকে মুছে কাস্টমার সিরিয়াল ও স্টক হিসাব একদম #১ থেকে ফ্রেশ শুরু করতে নিচের বাটনে চাপ দিন।",
+    syncCard4Desc: "সমস্ত বিক্রি ও ক্রয়ের হিসাব গুগল শিট এবং লোকাল ডাটাবেজ থেকে মুছে কাস্টমার সিরিয়াল ও স্টক হিসাব #১ থেকে নতুনভাবে শুরু করতে নিচের বাটনে চাপ দিন।",
     resetBtn: "⚠️ সমস্ত ডাটা মুছে নতুন করে শুরু করুন",
 
     // Trial & License
@@ -189,7 +189,7 @@ export const translations = {
     trialBadgeShort: "ফ্রি ট্রায়াল",
     trialBadgeActive: "১৫ দিনের ট্রায়াল মোড সক্রিয়",
     trialCardTitle: "সফটওয়্যার লাইসেন্স ও ১৫ দিনের ফ্রি ট্রায়াল",
-    trialCardDesc: "আপনি বর্তমানে পূর্ণাঙ্গ ফিচারের ১৫ দিনের ফ্রি ট্রায়াল ব্যবহার করছেন। কোনো প্রকার চার্জ ছাড়াই ক্যাশ কাউন্টার, মেমো প্রিন্টিং, বাকি খাতা ও গুগল শিট ব্যাকআপ পরখ করে দেখুন। সন্তুষ্ট হলে লাইসেন্স ক্রয় করতে পারেন।",
+    trialCardDesc: "আপনি বর্তমানে পূর্ণাঙ্গ ফিচারের ১৫ দিনের ফ্রি ট্রায়াল ব্যবহার করছেন। কোনো প্রকার চার্জ ছাড়াই ক্যাশ কাউন্টার, মেমো প্রিন্টিং, দৈনিক স্টক খতিয়ান ও গুগল শিট ব্যাকআপ পরখ করে দেখুন। সন্তুষ্ট হলে লাইসেন্স ক্রয় করতে পারেন।",
     trialFeature1: "ফুল অফলাইন পিওএস ও হাই-স্পিড লোকাল ডাটাবেজ",
     trialFeature2: "৫৮মিমি/৮০মিমি বাংলা থার্মাল রিসিট প্রিন্ট",
     trialFeature3: "গুগল শিটে ২-মুখী লাইভ ক্লাউড ব্যাকআপ",
@@ -226,30 +226,30 @@ export const translations = {
     syncError: "Sync Error",
     
     // KPI Cards
-    kpiSales: "Today's Total Sales",
+    kpiSales: "Today's Sales",
     kpiPurchase: "Today's Purchases",
-    kpiCustomers: "Today's Total Customers",
-    kpiSpeed: "System Speed",
+    kpiCustomers: "Today's Customers",
+    kpiSpeed: "Today's Net Cash",
 
     // Tabs
-    tabCounter: "Sales Counter (Today's Sales)",
-    tabMonthly: "Monthly Ledger & Stock Sheet",
-    tabPurchase: "Purchase Entry (Manager Desk)",
-    tabSync: "Google Sheets Sync",
+    tabCounter: "Sales Counter",
+    tabMonthly: "Monthly Stock Ledger",
+    tabPurchase: "Purchase Entry",
+    tabSync: "Google Sheet Sync",
     tabCounterShort: "Counter",
     tabMonthlyShort: "Monthly",
     tabPurchaseShort: "Purchase",
     tabSyncShort: "Sync",
 
     // Tab 1: Sales Counter
-    counterCardTitle: "Cash Counter - Quick Sale Entry",
-    counterShortcutHint: "Type amount and press Enter to save sale",
-    counterPlaceholder: "Enter amount (e.g. 500)",
+    counterCardTitle: "Cash Counter",
+    counterShortcutHint: "",
+    counterPlaceholder: "Enter sale amount (e.g. 500)",
     counterAddBtn: "Add Sale",
-    counterHelper: "No customer name required, just enter amount and hit Enter",
+    counterHelper: "",
     counterAutoPrint: "Auto-print receipt slip on entry",
     tableSalesTitle: "Today's Sales",
-    tableSalesSubtitle: "Customer sales records added chronologically below",
+    tableSalesSubtitle: "",
     tableGrandTotalLabel: "Today's Grand Total:",
     colSerial: "SL",
     colTime: "Time",
@@ -290,12 +290,12 @@ export const translations = {
     noLedgerData: "No records found matching this filter.",
 
     // Tab 2: Purchase Desk
-    purchaseCardTitle: "Purchase Entry (Manager Desk)",
-    purchaseCardSubtitle: "Enter showroom stock purchase amount here. It automatically updates the monthly stock ledger.",
+    purchaseCardTitle: "Purchase Entry",
+    purchaseCardSubtitle: "",
     purchaseAmountLabel: "Today's Purchase Amount (৳) *",
     purchaseAmountPlaceholder: "e.g. 25000",
     purchaseNotesLabel: "Description / Invoice Notes (Optional)",
-    purchaseNotesPlaceholder: "e.g. Sweet & cake factory batch",
+    purchaseNotesPlaceholder: "e.g. Wholesale stock invoice / supplier payment",
     purchaseAddBtn: "+ Add to Today's Purchases",
     purchaseTableTitle: "Today's Purchases List",
     noPurchasesToday: "No purchases recorded today.",
@@ -328,7 +328,7 @@ export const translations = {
     forceUpdateBtn: "Clear Cache & Update",
     syncCard4Title: "System Fresh Reset (Start Fresh)",
     syncCard4Badge: "Danger Zone",
-    syncCard4Desc: "Wipe all test sales and purchases from Google Sheets and local storage to start serial numbers and stock from #1.",
+    syncCard4Desc: "Wipe all sales and purchases from Google Sheets and local storage to start serial numbers and stock fresh from #1.",
     resetBtn: "⚠️ Wipe All Data & Start Fresh",
 
     // Trial & License

@@ -120,6 +120,7 @@ export default function ShowroomApp() {
   const liveTodaySaleRef = useRef<HTMLDivElement>(null);
   const liveTodayPurchaseRef = useRef<HTMLDivElement>(null);
   const liveCustomerCountRef = useRef<HTMLDivElement>(null);
+  const liveNetCashRef = useRef<HTMLDivElement>(null);
   const tableTotalSaleRef = useRef<HTMLSpanElement>(null);
 
   // Monthly Overview Badge Display Refs
@@ -521,6 +522,7 @@ export default function ShowroomApp() {
       if (tableTotalSaleRef.current) tableTotalSaleRef.current.textContent = formatCurrency(todaySalesTotal, curDigits);
       if (liveTodayPurchaseRef.current) liveTodayPurchaseRef.current.textContent = formatCurrency(todayPurchaseTotal, curDigits);
       if (liveCustomerCountRef.current) liveCustomerCountRef.current.textContent = formatCustomerCount(sales.length, curDigits, curLang);
+      if (liveNetCashRef.current) liveNetCashRef.current.textContent = formatCurrency(todaySalesTotal - todayPurchaseTotal, curDigits);
 
       // 4. Load Combined Monthly Sheet Table (with Month's Opening Stock)
       const summaries = await dbManager.getDailySummaries(openingStockRef.current);
@@ -1593,8 +1595,8 @@ export default function ShowroomApp() {
 
           <div className="kpi-card kpi-card-purple">
             <div className="kpi-label">{t.kpiSpeed}</div>
-            <div className="kpi-value kpi-value-purple">
-              {formatSpeed(0, digitMode, uiLang)}
+            <div ref={liveNetCashRef} className="kpi-value kpi-value-purple">
+              {formatCurrency(0, digitMode)}
             </div>
           </div>
         </div>
@@ -1657,36 +1659,25 @@ export default function ShowroomApp() {
                 <div className="pos-hero-title">
                   <span>⚡ {t.counterCardTitle}</span>
                 </div>
-                <div className="text-xs text-slate-400 hidden sm:block">
-                  {t.counterShortcutHint}
-                </div>
+                <label className="pos-checkbox-label">
+                  <input
+                    ref={autoPrintCheckboxRef}
+                    type="checkbox"
+                    disabled={userRole === "guest"}
+                  />
+                  <span>{t.counterAutoPrint}</span>
+                </label>
               </div>
 
               {userRole === "guest" && (
-                <div className="login-lock-banner">
+                <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.85rem" }}>
                   <div className="login-lock-text">
                     <span>🔒</span>
                     <span>
                       {uiLang === "en"
-                        ? "Sales Counter Locked! Login as Manager or Admin to enter any amount."
-                        : "হিসাবের ঘর লক করা আছে! কোনো ডিজিট বসাতে ম্যানেজার বা অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন করুন।"}
+                        ? "Counter locked — login via 'Manager' or 'Admin' tab above to enter sales."
+                        : "হিসাবের ঘর লক করা — এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
                     </span>
-                  </div>
-                  <div className="login-lock-actions">
-                    <button
-                      type="button"
-                      onClick={() => openLoginModal("manager")}
-                      className="btn-lock-manager cursor-pointer"
-                    >
-                      👤 {uiLang === "en" ? "Manager Login" : "ম্যানেজার লগইন"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openLoginModal("admin")}
-                      className="btn-lock-admin cursor-pointer"
-                    >
-                      👑 {uiLang === "en" ? "Admin Login" : "অ্যাডমিন লগইন"}
-                    </button>
                   </div>
                 </div>
               )}
@@ -1717,21 +1708,6 @@ export default function ShowroomApp() {
                     <kbd className="pos-key-badge">Enter ↵</kbd>
                   </button>
                 </div>
-
-                {/* Controls Bar */}
-                <div className="pos-controls-row">
-                  <span className="text-xs text-slate-400">
-                    💡 {t.counterHelper}
-                  </span>
-                  <label className="pos-checkbox-label">
-                    <input
-                      ref={autoPrintCheckboxRef}
-                      type="checkbox"
-                      disabled={userRole === "guest"}
-                    />
-                    <span>{t.counterAutoPrint}</span>
-                  </label>
-                </div>
               </form>
             </div>
 
@@ -1740,7 +1716,6 @@ export default function ShowroomApp() {
               <div className="table-header">
                 <div>
                   <h2 className="table-title">{t.tableSalesTitle}</h2>
-                  <p className="table-subtitle">{t.tableSalesSubtitle}</p>
                 </div>
                 <div className="table-header-right">
                   <button
@@ -1992,36 +1967,17 @@ export default function ShowroomApp() {
         {activeTab === "purchase" && (
           <div className="space-y-6 w-full">
             <div className="table-card p-6 border-2 border-blue-500/40">
-              <h2 className="table-title mb-1">📦 {t.purchaseCardTitle}</h2>
-              <p className="table-subtitle mb-4">
-                {t.purchaseCardSubtitle}
-              </p>
+              <h2 className="table-title mb-3">📦 {t.purchaseCardTitle}</h2>
 
               {userRole === "guest" && (
-                <div className="login-lock-banner">
+                <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
                   <div className="login-lock-text">
                     <span>🔒</span>
                     <span>
                       {uiLang === "en"
-                        ? "Purchase Entry Locked! Login as Manager or Admin to enter any amount."
-                        : "মাল ক্রয়ের ঘর লক করা আছে! কোনো ডিজিট বসাতে ম্যানেজার বা অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন করুন।"}
+                        ? "Purchase entry locked — login via 'Manager' or 'Admin' tab above."
+                        : "মাল ক্রয়ের ঘর লক করা — এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
                     </span>
-                  </div>
-                  <div className="login-lock-actions">
-                    <button
-                      type="button"
-                      onClick={() => openLoginModal("manager")}
-                      className="btn-lock-manager cursor-pointer"
-                    >
-                      👤 {uiLang === "en" ? "Manager Login" : "ম্যানেজার লগইন"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openLoginModal("admin")}
-                      className="btn-lock-admin cursor-pointer"
-                    >
-                      👑 {uiLang === "en" ? "Admin Login" : "অ্যাডমিন লগইন"}
-                    </button>
                   </div>
                 </div>
               )}
@@ -2426,7 +2382,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.0
+                        v2.9.1
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2844,11 +2800,6 @@ export default function ShowroomApp() {
                     ⚠️ {pinError}
                   </p>
                 )}
-                <p style={{ fontSize: "0.76rem", color: "#94a3b8", marginTop: "0.45rem" }}>
-                  {loginModalRole === "admin"
-                    ? (uiLang === "en" ? "Default Admin PIN: 7788 (changeable in Settings)" : "ডিফল্ট অ্যাডমিন পিন: 7788 (সেটিংস থেকে পরিবর্তনযোগ্য)")
-                    : (uiLang === "en" ? "Default Manager PIN: 1122 (changeable by Admin)" : "ডিফল্ট ম্যানেজার পিন: 1122 (অ্যাডমিন সেটিংস থেকে পরিবর্তনযোগ্য)")}
-                </p>
               </div>
 
               {/* Touch Keypad for POS / Mobile */}
