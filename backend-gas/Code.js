@@ -1,11 +1,12 @@
 /**
- * ডিজিটাল সার্ভিস পয়েন্ট / মধুবন শোরুম - Google Apps Script Two-Way Sync Backend
+ * ডিজিটাল সার্ভিস পয়েন্ট / শোরুম - Google Apps Script Two-Way Sync Backend
  * Features:
  *  - সম্পূর্ণ নিরাপদ ও নিখুঁত টু-ওয়ে সিঙ্ক (মোবাইল + পিসি + গুগল শিট)
- *  - ০ বা ফাঁকা টাকার কোনো এন্ট্রি শিটে ঢুকবে না (ভুয়া "মাল ক্রয়" ০ রোধ)
+ *  - ইউজার রোল সাপোর্ট (ম্যানেজার vs অ্যাডমিন অডিট লগ)
+ *  - অটোমেটিক "রোল_ও_নিয়মাবলী" গাইডলাইন শিট তৈরি
+ *  - ০ বা ফাঁকা টাকার কোনো এন্ট্রি শিটে ঢুকবে না
  *  - শিট ব্লিংকিং সম্পূর্ণ বন্ধ (Read-only fast path + in-place clearContent)
  *  - "Sorry, it is not possible to delete all non-frozen rows" এরর সম্পূর্ণ মুক্ত
- *  - স্বয়ংক্রিয়ভাবে শিট থেকে পুরনো ভুল/০-টাকার ডাটা পরিষ্কার করে ফেলা
  */
 
 function parseAmount(val) {
@@ -22,8 +23,8 @@ function parseAmount(val) {
 function normalizeDate(d) {
   if (!d) return "";
   var str = String(d).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  var parts = str.split(/[\/\-.]/);
+  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(str)) return str;
+  var parts = str.split(/[\\/\\-.]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) return parts[0] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[2]).slice(-2);
     if (parts[2].length === 4) return parts[2] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[0]).slice(-2);
@@ -40,11 +41,169 @@ function normalizeDate(d) {
   return str;
 }
 
+/**
+ * সমস্ত শিট, হেডার ও 'রোল_ও_নিয়মাবলী' ট্যাব স্বয়ংক্রিয়ভাবে নিশ্চিত করার ফাংশন
+ */
+function ensureSheets(ss) {
+  if (!ss) ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // Sheet 1: দৈনিক ক্রয়, বিক্রি ও অবশিষ্ট স্টক
+  var summarySheet = ss.getSheetByName("দৈনিক_ক্রয়_বিক্রয়_স্টক");
+  if (!summarySheet) {
+    summarySheet = ss.insertSheet("দৈনিক_ক্রয়_বিক্রয়_স্টক", 0);
+    summarySheet.appendRow([
+      "তারিখ", "মাল ক্রয় (৳)", "মাল বিক্রি (৳)", "অবশিষ্ট স্টক (৳)", "কাস্টমার সংখ্যা", "সর্বশেষ আপডেট"
+    ]);
+    summarySheet.getRange(1, 1, 1, 6)
+      .setFontWeight("bold")
+      .setBackground("#0f172a")
+      .setFontColor("#ffffff");
+    summarySheet.setFrozenRows(1);
+  }
+
+  // Sheet 2: লেনদেন বিস্তারিত লগ (অপারেটর কলাম সহ)
+  var logSheet = ss.getSheetByName("লেনদেন_বিস্তারিত");
+  if (!logSheet) {
+    logSheet = ss.insertSheet("লেনদেন_বিস্তারিত", 1);
+    logSheet.appendRow([
+      "আইডি", "তারিখ", "সময়", "ধরন", "টাকার পরিমাণ", "কাস্টমার নং", "বিবরণ / নোট", "অপারেটর", "আপডেট সময়"
+    ]);
+    logSheet.getRange(1, 1, 1, 9)
+      .setFontWeight("bold")
+      .setBackground("#1e293b")
+      .setFontColor("#f8fafc");
+    logSheet.setFrozenRows(1);
+  } else {
+    // যদি আগে ৮ কলামের পুরনো শিট থাকে, তবে কলাম ৮ ও ৯ কে অপারেটর ও আপডেট সময় নিশ্চিত করা
+    try {
+      var headerVal = logSheet.getRange(1, 8).getValue();
+      if (headerVal !== "অপারেটর") {
+        logSheet.getRange(1, 8).setValue("অপারেটর");
+        logSheet.getRange(1, 9).setValue("আপডেট সময়");
+        logSheet.getRange(1, 1, 1, 9)
+          .setFontWeight("bold")
+          .setBackground("#1e293b")
+          .setFontColor("#f8fafc");
+        logSheet.setFrozenRows(1);
+      }
+    } catch(e) {}
+  }
+
+  // Sheet 3: ইউজার রোল ও সিস্টেম ব্যবহারের নীতিমালা
+  var rulesSheet = ss.getSheetByName("রোল_ও_নিয়মাবলী");
+  if (!rulesSheet) {
+    rulesSheet = ss.insertSheet("রোল_ও_নিয়মাবলী", 2);
+    rulesSheet.appendRow(["🏢 DSP ePOS - ইউজার রোল, নিরাপত্তা ও ব্যবহারের নির্দেশিকা"]);
+    rulesSheet.appendRow(["বিষয়", "ম্যানেজার (Manager)", "অ্যাডমিন / মালিক (Admin)", "নিরাপত্তা ও নিয়মাবলী"]);
+
+    var rulesData = [
+      ["মূল দায়িত্ব", "ক্যাশ কাউন্টারে সেলস এন্ট্রি ও রসিদ প্রিন্ট", "সার্বিক নিয়ন্ত্রণ, মাল ক্রয়, হিসাব ও স্টক নিরীক্ষা", "দোকানের হিসাব স্বচ্ছ ও নিরাপদ রাখা"],
+      ["বিক্রি এন্ট্রি (Sale)", "অনুমোদিত (কিবোর্ডের Enter দিয়ে দ্রুত বিক্রি)", "অনুমোদিত", "প্রতিটি বিক্রির পাশে অপারেটরের নাম রেকর্ড থাকবে"],
+      ["বিক্রি ডিলিট (Delete)", "নিষিদ্ধ (মুছতে পারবে না)", "অনুমোদিত (অ্যাডমিন পাসওয়ার্ড দিয়ে ডিলিট)", "কর্মচারী যাতে ক্যাশ নিয়ে বিক্রি ভয়েড না করতে পারে"],
+      ["মাল ক্রয় এন্ট্রি (Purchase)", "অনুমোদিত (ডিলিট করতে পারবে না)", "অনুমোদিত (পাসওয়ার্ড দিয়ে ডিলিট করতে পারবে)", "ম্যানেজার ক্রয় এন্ট্রি করতে পারবে কিন্তু মুছতে পারবে না"],
+      ["মাসের হিসাব ও স্টক শিট", "লকড (দেখতে পারবে না)", "পূর্ণ প্রবেশাধিকার (দৈনিক ও মাসিক খতিয়ান)", "মালিক ব্যতীত ব্যবসায়িক মোট লাভ/স্টক তথ্য গোপন থাকবে"],
+      ["গুগল শিট সিঙ্ক সেটিংস", "লকড (পরিবর্তন করতে পারবে না)", "পূর্ণ নিয়ন্ত্রণ (শিট লিংক ও দোকানের নাম বদল)", "সিঙ্ক সেটিংস ভুলক্রমে যাতে নষ্ট না হয়"],
+      ["লগইন ও পাসওয়ার্ড নিয়ন্ত্রণ", "ম্যানেজার পাসওয়ার্ড দিয়ে লগইন (ডিফল্ট: 1122)", "অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন (ডিফল্ট: 7788)", "পাসওয়ার্ড_ও_সেটিংস ট্যাব থেকে সরাসরি পাসওয়ার্ড বদলানো যায়"],
+      ["মাসের শেষে ডাটা ক্লিয়ার", "কোনো অনুমতি নেই", "অ্যাডমিন পাসওয়ার্ড দিয়ে ফ্রেশ রিসেট", "পাসওয়ার্ড ছাড়া কোনো ডাটা মুছে ফেলা যাবে না"]
+    ];
+
+    for (var rd = 0; rd < rulesData.length; rd++) {
+      rulesSheet.appendRow(rulesData[rd]);
+    }
+
+    rulesSheet.getRange(1, 1, 1, 4).merge().setFontWeight("bold").setFontSize(13).setBackground("#0f172a").setFontColor("#ffffff").setHorizontalAlignment("center");
+    rulesSheet.getRange(2, 1, 1, 4).setFontWeight("bold").setFontSize(11).setBackground("#1e293b").setFontColor("#38bdf8").setHorizontalAlignment("center");
+    rulesSheet.getRange(3, 1, rulesData.length, 4).setFontSize(10).setVerticalAlignment("middle");
+    rulesSheet.getRange(3, 1, rulesData.length, 1).setFontWeight("bold").setBackground("#f1f5f9");
+    rulesSheet.setColumnWidth(1, 180);
+    rulesSheet.setColumnWidth(2, 260);
+    rulesSheet.setColumnWidth(3, 280);
+    rulesSheet.setColumnWidth(4, 300);
+    rulesSheet.setRowHeights(1, rulesData.length + 2, 28);
+  }
+
+  // Sheet 4: ম্যানেজার ও অ্যাডমিন পাসওয়ার্ড নিয়ন্ত্রণ ট্যাব
+  var settingsSheet = ss.getSheetByName("পাসওয়ার্ড_ও_সেটিংস");
+  if (!settingsSheet) {
+    settingsSheet = ss.insertSheet("পাসওয়ার্ড_ও_সেটিংস", 3);
+    settingsSheet.appendRow(["🔐 DSP ePOS - ম্যানেজার ও অ্যাডমিন পাসওয়ার্ড নিয়ন্ত্রণ"]);
+    settingsSheet.appendRow(["রোল / পদবি", "পাসওয়ার্ড / পিন", "নির্দেশিকা"]);
+    settingsSheet.appendRow([
+      "ম্যানেজার পাসওয়ার্ড (Manager)",
+      "1122",
+      "এই ঘরে (B3) নতুন পাসওয়ার্ড লিখলেই ৫ সেকেন্ডের মধ্যে সব মোবাইল ও পিসিতে ম্যানেজারের পাসওয়ার্ড বদলে যাবে"
+    ]);
+    settingsSheet.appendRow([
+      "অ্যাডমিন পাসওয়ার্ড (Admin)",
+      "7788",
+      "এই ঘরে (B4) নতুন পাসওয়ার্ড লিখলেই ৫ সেকেন্ডের মধ্যে সব মোবাইল ও পিসিতে অ্যাডমিনের পাসওয়ার্ড বদলে যাবে"
+    ]);
+
+    settingsSheet.getRange(1, 1, 1, 3).merge().setFontWeight("bold").setFontSize(13).setBackground("#0f172a").setFontColor("#ffffff").setHorizontalAlignment("center");
+    settingsSheet.getRange(2, 1, 1, 3).setFontWeight("bold").setFontSize(11).setBackground("#1e293b").setFontColor("#fbbf24").setHorizontalAlignment("center");
+    settingsSheet.getRange(3, 1, 2, 1).setFontWeight("bold").setFontSize(11).setBackground("#f1f5f9").setVerticalAlignment("middle");
+    settingsSheet.getRange("B3:B4").setNumberFormat("@").setFontWeight("bold").setFontSize(13).setBackground("#fef3c7").setFontColor("#0f172a").setHorizontalAlignment("center").setVerticalAlignment("middle");
+    settingsSheet.getRange("B3").setValue("1122");
+    settingsSheet.getRange("B4").setValue("7788");
+    settingsSheet.getRange(3, 3, 2, 1).setFontSize(10).setFontColor("#334155").setVerticalAlignment("middle");
+    settingsSheet.setColumnWidth(1, 240);
+    settingsSheet.setColumnWidth(2, 180);
+    settingsSheet.setColumnWidth(3, 500);
+    settingsSheet.setRowHeights(1, 4, 32);
+  }
+
+  // নিশ্চিত করা যাতে শিটে পর্যাপ্ত খালি রো থাকে
+  if (logSheet.getMaxRows() < 100) {
+    logSheet.insertRowsAfter(logSheet.getMaxRows(), 500);
+  }
+  if (summarySheet.getMaxRows() < 100) {
+    summarySheet.insertRowsAfter(summarySheet.getMaxRows(), 500);
+  }
+
+  return { summarySheet: summarySheet, logSheet: logSheet, rulesSheet: rulesSheet, settingsSheet: settingsSheet };
+}
+
+/**
+ * গুগল শিটের 'পাসওয়ার্ড_ও_সেটিংস' ট্যাব থেকে ম্যানেজার ও অ্যাডমিন পাসওয়ার্ড পড়া
+ */
+function readAuthConfig(settingsSheet) {
+  var mPin = "1122";
+  var aPin = "7788";
+  try {
+    if (settingsSheet) {
+      var rawM = String(settingsSheet.getRange("B3").getDisplayValue() || "").trim();
+      var rawA = String(settingsSheet.getRange("B4").getDisplayValue() || "").trim();
+      if (rawM.length >= 4) mPin = rawM;
+      if (rawA.length >= 4) aPin = rawA;
+    }
+  } catch (e) {}
+  return { managerPin: mPin, adminPin: aPin };
+}
+
+/**
+ * এই ফাংশনটি Apps Script এডিটরে সরাসরি রান (Run ▶️) করা যায়
+ */
+function initialSetup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureSheets(ss);
+  SpreadsheetApp.flush();
+}
+
+/**
+ * গুগল স্প্রেডশিট ওপেন বা রিফ্রেশ করলেই স্বয়ংক্রিয়ভাবে চলবে
+ */
+function onOpen() {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    ensureSheets(ss);
+  } catch(e) {}
+}
+
 function doGet(e) {
   return ContentService.createTextOutput(
     JSON.stringify({
       status: "online",
-      brand: "ডিজিটাল সার্ভিস পয়েন্ট ePOS Sync Server",
+      brand: "DSP ePOS Role-Based Sync Server",
       timestamp: new Date().toISOString()
     })
   ).setMimeType(ContentService.MimeType.JSON);
@@ -67,48 +226,38 @@ function doPost(e) {
 
     var request = JSON.parse(e.postData.contents);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-
-    // Sheet 1: দৈনিক ক্রয়, বিক্রি ও অবশিষ্ট স্টক
-    var summarySheet = ss.getSheetByName("দৈনিক_ক্রয়_বিক্রয়_স্টক");
-    if (!summarySheet) {
-      summarySheet = ss.insertSheet("দৈনিক_ক্রয়_বিক্রয়_স্টক", 0);
-      summarySheet.appendRow([
-        "তারিখ", "মাল ক্রয় (৳)", "মাল বিক্রি (৳)", "অবশিষ্ট স্টক (৳)", "কাস্টমার সংখ্যা", "সর্বশেষ আপডেট"
-      ]);
-      summarySheet.getRange(1, 1, 1, 6)
-        .setFontWeight("bold")
-        .setBackground("#0f172a")
-        .setFontColor("#ffffff");
-      summarySheet.setFrozenRows(1);
-    }
-
-    // Sheet 2: লেনদেন বিস্তারিত লগ
-    var logSheet = ss.getSheetByName("লেনদেন_বিস্তারিত");
-    if (!logSheet) {
-      logSheet = ss.insertSheet("লেনদেন_বিস্তারিত", 1);
-      logSheet.appendRow([
-        "আইডি", "তারিখ", "সময়", "ধরন", "টাকার পরিমাণ", "কাস্টমার নং", "নোট", "আপডেট সময়"
-      ]);
-      logSheet.getRange(1, 1, 1, 8)
-        .setFontWeight("bold")
-        .setBackground("#334155")
-        .setFontColor("#f8fafc");
-      logSheet.setFrozenRows(1);
-    }
-
-    // নিশ্চিত করা যাতে শিটে পর্যাপ্ত খালি রো থাকে এবং "Add 1000 rows" ডায়লগ উপরে না আসে
-    if (logSheet.getMaxRows() < 100) {
-      logSheet.insertRowsAfter(logSheet.getMaxRows(), 500);
-    }
-    if (summarySheet.getMaxRows() < 100) {
-      summarySheet.insertRowsAfter(summarySheet.getMaxRows(), 500);
-    }
+    var sheets = ensureSheets(ss);
+    var summarySheet = sheets.summarySheet;
+    var logSheet = sheets.logSheet;
+    var settingsSheet = sheets.settingsSheet;
+    var authConfig = readAuthConfig(settingsSheet);
 
     var now = new Date().toISOString();
 
-    // ১. সম্পূর্ণ ডাটা ক্লিয়ার করার কমান্ড
+    // ০. অ্যাপ থেকে পাসওয়ার্ড আপডেট কমান্ড
+    if (request.action === "UPDATE_PASSWORDS") {
+      var newM = String(request.managerPin || "").trim();
+      var newA = String(request.adminPin || "").trim();
+      if (newM.length >= 4) {
+        settingsSheet.getRange("B3").setNumberFormat("@").setValue(newM);
+      }
+      if (newA.length >= 4) {
+        settingsSheet.getRange("B4").setNumberFormat("@").setValue(newA);
+      }
+      SpreadsheetApp.flush();
+      return ContentService.createTextOutput(
+        JSON.stringify({
+          success: true,
+          message: "Passwords updated in Google Sheet",
+          serverTime: now,
+          authConfig: readAuthConfig(settingsSheet)
+        })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // ১. সম্পূর্ণ ডাটা ক্লিয়ার করার কমান্ড (পাসওয়ার্ড_ও_সেটিংস ট্যাব নিরাপদ থাকবে)
     if (request.action === "CLEAR_ALL_DATA") {
-      var maxLogCols = Math.max(8, logSheet.getLastColumn());
+      var maxLogCols = Math.max(9, logSheet.getLastColumn());
       var currentLogLastRow = logSheet.getLastRow();
       if (currentLogLastRow > 1) {
         logSheet.getRange(2, 1, currentLogLastRow - 1, maxLogCols).clearContent();
@@ -125,7 +274,8 @@ function doPost(e) {
           success: true,
           message: "All data cleared successfully",
           serverTime: now,
-          serverChanges: []
+          serverChanges: [],
+          authConfig: authConfig
         })
       ).setMimeType(ContentService.MimeType.JSON);
     }
@@ -134,7 +284,7 @@ function doPost(e) {
     if (request.action === "BATCH_SYNC") {
       var mutations = request.mutations || [];
 
-      // ক. রিড-অনলি মোড (যদি নতুন কোনো পরিবর্তন না থাকে) - কোনো শিট এডিট হবে না, ব্লিংকিং বন্ধ
+      // ক. রিড-অনলি মোড (যদি নতুন কোনো পরিবর্তন না থাকে)
       if (mutations.length === 0) {
         var logDataRange = logSheet.getDataRange();
         var logValues = logDataRange.getDisplayValues();
@@ -146,7 +296,6 @@ function doPost(e) {
           var amt = parseAmount(row[4]);
           var dateStr = normalizeDate(row[1]);
 
-          // ফাঁকা, ভুল বা ০ টাকার রো বাদ দেওয়া
           if (!rowId || rowId === "undefined" || rowId === "null" || amt <= 0 || !dateStr) {
             continue;
           }
@@ -160,8 +309,9 @@ function doPost(e) {
             amount: amt,
             serial_no: Number(row[5]) || 0,
             notes: String(row[6] || ""),
-            created_at: String(row[7] || now),
-            updated_at: String(row[7] || now),
+            operator: String(row[7] || (isPurchase ? "অ্যাডমিন" : "ম্যানেজার")),
+            created_at: String(row[8] || now),
+            updated_at: String(row[8] || now),
             is_deleted: 0
           });
         }
@@ -176,7 +326,8 @@ function doPost(e) {
           JSON.stringify({
             success: true,
             serverTime: now,
-            serverChanges: allServerRecords
+            serverChanges: allServerRecords,
+            authConfig: authConfig
           })
         ).setMimeType(ContentService.MimeType.JSON);
       }
@@ -202,7 +353,6 @@ function doPost(e) {
           }
           if (payload && typeof payload === "object") {
             var pAmt = parseAmount(payload.amount);
-            // ০ বা নেগেটিভ টাকা কখনোই নেওয়া হবে না
             if (pAmt > 0) {
               payload.amount = pAmt;
               upsertMap[recId] = payload;
@@ -211,7 +361,7 @@ function doPost(e) {
         }
       });
 
-      // গ. গুগল শিটের বিদ্যমান ডাটা পড়া এবং ফিল্টার করা
+      // গ. গুগল শিটের বিদ্যমান ডাটা পড়া
       var logDataRange = logSheet.getDataRange();
       var logValues = logDataRange.getDisplayValues();
       var keptRows = [];
@@ -223,22 +373,20 @@ function doPost(e) {
         var existingAmt = parseAmount(row[4]);
         var existingDate = normalizeDate(row[1]);
 
-        // ফাঁকা রো বা অকার্যকর ০-টাকার রো শিট থেকে স্বয়ংক্রিয়ভাবে বাদ দেওয়া
         if (!rowId || rowId === "undefined" || rowId === "null" || existingAmt <= 0 || !existingDate) {
           continue;
         }
 
-        // যদি অ্যাপ থেকে ডিলিট করা হয়ে থাকে
         if (deleteIds[rowId]) {
           continue;
         }
 
-        // যদি এই আইডিতে কোনো নতুন আপডেট থাকে
         if (upsertMap[rowId]) {
           var up = upsertMap[rowId];
           var upAmt = parseAmount(up.amount);
           if (upAmt > 0) {
             var isPurch = (up.type === "PURCHASE" || up.type === "মাল ক্রয়" || up.type === "মাল ক্রয়");
+            var op = String(up.operator || (isPurch ? "অ্যাডমিন" : "ম্যানেজার"));
             keptRows.push([
               rowId,
               normalizeDate(up.date) || existingDate,
@@ -247,12 +395,14 @@ function doPost(e) {
               upAmt,
               Number(up.serial_no) || 0,
               String(up.notes || ""),
+              op,
               now
             ]);
             handledIds[rowId] = true;
           }
         } else {
           var isPurchRow = (row[3] === "মাল ক্রয়" || row[3] === "মাল ক্রয়" || row[3] === "PURCHASE");
+          var existingOp = String(row[7] || (isPurchRow ? "অ্যাডমিন" : "ম্যানেজার"));
           keptRows.push([
             rowId,
             existingDate,
@@ -261,13 +411,14 @@ function doPost(e) {
             existingAmt,
             Number(row[5]) || 0,
             String(row[6] || ""),
-            String(row[7] || now)
+            existingOp,
+            String(row[8] || now)
           ]);
           handledIds[rowId] = true;
         }
       }
 
-      // ঘ. নতুন ইনসার্ট হওয়া এন্ট্রিগুলো যোগ করা
+      // ঘ. নতুন ইনসার্ট হওয়া এন্ট্রি যোগ করা
       Object.keys(upsertMap).forEach(function(newId) {
         if (!handledIds[newId] && !deleteIds[newId]) {
           var p = upsertMap[newId];
@@ -276,6 +427,7 @@ function doPost(e) {
 
           var dateStr = normalizeDate(p.date) || normalizeDate(new Date());
           var isPurch = (p.type === "PURCHASE" || p.type === "মাল ক্রয়" || p.type === "মাল ক্রয়");
+          var op = String(p.operator || (isPurch ? "অ্যাডমিন" : "ম্যানেজার"));
 
           keptRows.push([
             newId,
@@ -285,13 +437,13 @@ function doPost(e) {
             amt,
             Number(p.serial_no) || 0,
             String(p.notes || ""),
+            op,
             now
           ]);
         }
       });
 
-      // ৪.১: সব লেনদেন নিখুঁতভাবে সাজানো (তারিখ এবং সময়ের ক্রমানুসারে)
-      // এতে ৯, ১০, ১১ উল্টাপাল্টা হওয়ার কোনো সুযোগ থাকবে না
+      // ৪.১: সব লেনদেন নিখুঁতভাবে সাজানো
       keptRows.sort(function(a, b) {
         var d1 = String(a[1] || "");
         var d2 = String(b[1] || "");
@@ -306,8 +458,7 @@ function doPost(e) {
         return s1 - s2;
       });
 
-      // ৪.২: প্রতিটি দিনের জন্য একক ও ধারাবাহিক কাস্টমার সিরিয়াল (#১, #২, #৩...) নিশ্চিত করা
-      // (মোবাইল ও পিসির সেলগুলো সময়ের ক্রমানুসারে একই কেন্দ্রীয় সিরিয়ালে স্বয়ংক্রিয়ভাবে সাজানো হবে)
+      // ৪.২: প্রতিটি দিনের জন্য একক ও ধারাবাহিক কাস্টমার সিরিয়াল (#১, #২, #৩...)
       var dayCustomerSeq = {};
       for (var k = 0; k < keptRows.length; k++) {
         var rowDate = String(keptRows[k][1] || "");
@@ -316,7 +467,7 @@ function doPost(e) {
           if (!dayCustomerSeq[rowDate]) dayCustomerSeq[rowDate] = 0;
           dayCustomerSeq[rowDate]++;
           var currentSeq = dayCustomerSeq[rowDate];
-          keptRows[k][5] = currentSeq; // কাস্টমার নং (serial_no)
+          keptRows[k][5] = currentSeq;
           
           var noteVal = String(keptRows[k][6] || "").trim();
           if (!noteVal || noteVal.indexOf("কাস্টমার") === 0) {
@@ -325,8 +476,8 @@ function doPost(e) {
         }
       }
 
-      // ঙ. "লেনদেন_বিস্তারিত" শিট নিরাপদভাবে আপডেট করা (clearContent ব্যবহার করা হয়েছে যাতে কোনো এরর না হয়)
-      var maxLogCols = Math.max(8, logSheet.getLastColumn());
+      // ঙ. "লেনদেন_বিস্তারিত" শিট আপডেট করা
+      var maxLogCols = Math.max(9, logSheet.getLastColumn());
       var currentLogLastRow = logSheet.getLastRow();
       if (currentLogLastRow > 1) {
         logSheet.getRange(2, 1, currentLogLastRow - 1, maxLogCols).clearContent().setBackground(null).setFontWeight("normal");
@@ -336,28 +487,29 @@ function doPost(e) {
         if (logSheet.getMaxRows() < keptRows.length + 5) {
           logSheet.insertRowsAfter(logSheet.getMaxRows(), keptRows.length + 50 - logSheet.getMaxRows());
         }
-        var logRange = logSheet.getRange(2, 1, keptRows.length, 8);
+        var logRange = logSheet.getRange(2, 1, keptRows.length, 9);
         logRange.setValues(keptRows);
 
-        // ১. প্রফেশনাল অ্যালাইনমেন্ট ও নাম্বার ফরম্যাটিং
+        // ১. প্রফেশনাল অ্যালাইনমেন্ট ও ফরম্যাটিং
         logSheet.getRange(2, 1, keptRows.length, 1).setFontFamily("Courier New").setHorizontalAlignment("center");
         logSheet.getRange(2, 2, keptRows.length, 2).setHorizontalAlignment("center");
         logSheet.getRange(2, 4, keptRows.length, 1).setHorizontalAlignment("center");
         logSheet.getRange(2, 5, keptRows.length, 1).setNumberFormat("৳#,##0.00").setHorizontalAlignment("right");
         logSheet.getRange(2, 6, keptRows.length, 1).setHorizontalAlignment("center");
         logSheet.getRange(2, 7, keptRows.length, 1).setHorizontalAlignment("left");
-        logSheet.getRange(2, 8, keptRows.length, 1).setHorizontalAlignment("center");
+        logSheet.getRange(2, 8, keptRows.length, 1).setHorizontalAlignment("center").setFontWeight("bold");
+        logSheet.getRange(2, 9, keptRows.length, 1).setHorizontalAlignment("center");
 
-        // ২. জেব্রা স্ট্রাইপ ও ক্রয়ের জন্য আলাদা নরম নীল ব্যাকগ্রাউন্ড
+        // ২. জেব্রা স্ট্রাইপ ও অপারেটর হাইলাইট
         var logBgs = [];
         for (var y = 0; y < keptRows.length; y++) {
           var isPurchLog = (keptRows[y][3] === "মাল ক্রয়");
           var c = isPurchLog ? (y % 2 === 0 ? "#eff6ff" : "#dbeafe") : (y % 2 === 0 ? "#ffffff" : "#f8fafc");
-          logBgs.push([c, c, c, c, c, c, c, c]);
+          logBgs.push([c, c, c, c, c, c, c, c, c]);
         }
         logRange.setBackgrounds(logBgs);
 
-        // ৩. কলামগুলোর প্রস্থ (Width) নিখুঁত করা
+        // ৩. কলামগুলোর প্রস্থ
         logSheet.setColumnWidth(1, 140);
         logSheet.setColumnWidth(2, 110);
         logSheet.setColumnWidth(3, 100);
@@ -365,10 +517,11 @@ function doPost(e) {
         logSheet.setColumnWidth(5, 130);
         logSheet.setColumnWidth(6, 100);
         logSheet.setColumnWidth(7, 180);
-        logSheet.setColumnWidth(8, 160);
+        logSheet.setColumnWidth(8, 120);
+        logSheet.setColumnWidth(9, 160);
       }
 
-      // চ. "দৈনিক_ক্রয়_বিক্রয়_স্টক" শিট স্বয়ংক্রিয়ভাবে পুনরায় সঠিকভাবে হিসাব করা
+      // চ. "দৈনিক_ক্রয়_বিক্রয়_স্টক" শিট স্বয়ংক্রিয়ভাবে হিসাব করা
       var dateMap = {};
 
       keptRows.forEach(function(row) {
@@ -413,7 +566,7 @@ function doPost(e) {
         ]);
       });
 
-      // গ্র্যান্ড টোটাল সামারি রো যুক্ত করা
+      // গ্র্যান্ড টোটাল সামারি রো
       var hasSummaryData = summaryRows.length > 0;
       if (hasSummaryData) {
         summaryRows.push([
@@ -439,25 +592,20 @@ function doPost(e) {
         var sumRange = summarySheet.getRange(2, 1, summaryRows.length, 6);
         sumRange.setValues(summaryRows);
 
-        // ১. প্রফেশনাল অ্যালাইনমেন্ট ও কারেন্সি ফরম্যাটিং
         summarySheet.getRange(2, 1, summaryRows.length, 1).setHorizontalAlignment("center");
         summarySheet.getRange(2, 2, summaryRows.length, 3).setNumberFormat("৳#,##0.00").setHorizontalAlignment("right");
         summarySheet.getRange(2, 5, summaryRows.length, 2).setHorizontalAlignment("center");
 
-        // ২. জেব্রা স্ট্রাইপ ব্যাকগ্রাউন্ড
         var sumBgs = [];
         for (var z = 0; z < summaryRows.length - 1; z++) {
           var bg = (z % 2 === 0) ? "#ffffff" : "#f8fafc";
           sumBgs.push([bg, bg, bg, bg, bg, bg]);
         }
-        // গ্র্যান্ড টোটাল সারির জন্য বিশেষ ব্যাকগ্রাউন্ড
         sumBgs.push(["#e2e8f0", "#e2e8f0", "#e2e8f0", "#e2e8f0", "#e2e8f0", "#e2e8f0"]);
         sumRange.setBackgrounds(sumBgs);
 
-        // গ্র্যান্ড টোটাল বোল্ড করা
         summarySheet.getRange(summaryRows.length + 1, 1, 1, 6).setFontWeight("bold");
 
-        // ৩. কলামগুলোর সঠিক উইডথ সেট করা
         summarySheet.setColumnWidth(1, 120);
         summarySheet.setColumnWidth(2, 140);
         summarySheet.setColumnWidth(3, 140);
@@ -466,7 +614,7 @@ function doPost(e) {
         summarySheet.setColumnWidth(6, 140);
       }
 
-      // ছ. রেসপন্স তৈরি করা যাতে সব ডিভাইস (মোবাইল + পিসি) রিয়েলটাইমে আপডেট দেখতে পায়
+      // ছ. রেসপন্স তৈরি
       var allServerRecords = keptRows.map(function(row) {
         var isPurch = (row[3] === "মাল ক্রয়" || row[3] === "PURCHASE");
         return {
@@ -477,8 +625,9 @@ function doPost(e) {
           amount: parseAmount(row[4]),
           serial_no: Number(row[5]) || 0,
           notes: String(row[6] || ""),
-          created_at: String(row[7] || now),
-          updated_at: String(row[7] || now),
+          operator: String(row[7] || (isPurch ? "অ্যাডমিন" : "ম্যানেজার")),
+          created_at: String(row[8] || now),
+          updated_at: String(row[8] || now),
           is_deleted: 0
         };
       });
@@ -487,14 +636,14 @@ function doPost(e) {
         JSON.stringify({
           success: true,
           serverTime: now,
-          serverChanges: allServerRecords
+          serverChanges: allServerRecords,
+          authConfig: authConfig
         })
       ).setMimeType(ContentService.MimeType.JSON);
     }
 
     return ContentService.createTextOutput(
-      JSON.stringify({ success: false, error: "অজানা কমান্ড" })
-    ).setMimeType(ContentService.MimeType.JSON);
+      JSON.stringify({ success: false, error: "অজানা কমান্ড" })\n    ).setMimeType(ContentService.MimeType.JSON);
 
   } catch (err) {
     return ContentService.createTextOutput(

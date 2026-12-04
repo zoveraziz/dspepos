@@ -66,6 +66,67 @@ class SyncEngine {
     return () => this.listeners.delete(callback);
   }
 
+  private applyAuthConfig(authConfig?: { managerPin?: string; adminPin?: string }) {
+    if (!authConfig || typeof window === "undefined") return;
+    const mPin = String(authConfig.managerPin || "").trim();
+    const aPin = String(authConfig.adminPin || "").trim();
+    const updated: { managerPin?: string; adminPin?: string } = {};
+
+    if (mPin.length >= 4) {
+      localStorage.setItem("dsp_manager_pin", mPin);
+      updated.managerPin = mPin;
+    }
+    if (aPin.length >= 4) {
+      localStorage.setItem("dsp_admin_pin", aPin);
+      updated.adminPin = aPin;
+    }
+
+    if (updated.managerPin || updated.adminPin) {
+      window.dispatchEvent(new CustomEvent("dsp-auth-config-updated", { detail: updated }));
+    }
+  }
+
+  async updateRemotePasswords(managerPin: string, adminPin: string): Promise<boolean> {
+    if (!this.endpointUrl) return false;
+    const requestPayload = {
+      action: "UPDATE_PASSWORDS",
+      managerPin: managerPin.trim(),
+      adminPin: adminPin.trim(),
+    };
+    try {
+      const proxyRes = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          endpointUrl: this.endpointUrl,
+          payload: requestPayload,
+        }),
+      });
+      if (proxyRes.ok) {
+        const resJson = await proxyRes.json();
+        if (resJson && resJson.authConfig) {
+          this.applyAuthConfig(resJson.authConfig);
+        }
+        return Boolean(resJson && resJson.success);
+      }
+    } catch {}
+
+    try {
+      const directRes = await fetch(this.endpointUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(requestPayload),
+      });
+      const directJson = await directRes.json();
+      if (directJson && directJson.authConfig) {
+        this.applyAuthConfig(directJson.authConfig);
+      }
+      return Boolean(directJson && directJson.success);
+    } catch {
+      return false;
+    }
+  }
+
   private emit(state: SyncState, message?: string) {
     this.listeners.forEach((cb) => cb(state, message));
     if (typeof window !== "undefined") {
@@ -209,6 +270,10 @@ class SyncEngine {
             protectedInsertIds,
             protectedDeleteIds
           );
+        }
+
+        if (data.authConfig) {
+          this.applyAuthConfig(data.authConfig);
         }
 
         this.lastSyncTime = data.serverTime || new Date().toISOString();

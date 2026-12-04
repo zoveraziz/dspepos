@@ -99,12 +99,12 @@ function ensureSheets(ss) {
     var rulesData = [
       ["মূল দায়িত্ব", "ক্যাশ কাউন্টারে সেলস এন্ট্রি ও রসিদ প্রিন্ট", "সার্বিক নিয়ন্ত্রণ, মাল ক্রয়, হিসাব ও স্টক নিরীক্ষা", "দোকানের হিসাব স্বচ্ছ ও নিরাপদ রাখা"],
       ["বিক্রি এন্ট্রি (Sale)", "অনুমোদিত (কিবোর্ডের Enter দিয়ে দ্রুত বিক্রি)", "অনুমোদিত", "প্রতিটি বিক্রির পাশে অপারেটরের নাম রেকর্ড থাকবে"],
-      ["বিক্রি ডিলিট (Delete)", "নিষিদ্ধ (মুছতে পারবে না)", "অনুমোদিত (প্রয়োজনে ডিলিট করতে পারবে)", "কর্মচারী যাতে ক্যাশ নিয়ে বিক্রি ভয়েড না করতে পারে"],
-      ["মাল ক্রয় এন্ট্রি (Purchase)", "লকড (কোনো এক্সেস নেই)", "অনুমোদিত (পাইকারি মাল কেনার হিসাব যোগ)", "মালিক দূর থেকেও মোবাইল দিয়ে ক্রয় এন্ট্রি দিতে পারবেন"],
+      ["বিক্রি ডিলিট (Delete)", "নিষিদ্ধ (মুছতে পারবে না)", "অনুমোদিত (অ্যাডমিন পাসওয়ার্ড দিয়ে ডিলিট)", "কর্মচারী যাতে ক্যাশ নিয়ে বিক্রি ভয়েড না করতে পারে"],
+      ["মাল ক্রয় এন্ট্রি (Purchase)", "অনুমোদিত (ডিলিট করতে পারবে না)", "অনুমোদিত (পাসওয়ার্ড দিয়ে ডিলিট করতে পারবে)", "ম্যানেজার ক্রয় এন্ট্রি করতে পারবে কিন্তু মুছতে পারবে না"],
       ["মাসের হিসাব ও স্টক শিট", "লকড (দেখতে পারবে না)", "পূর্ণ প্রবেশাধিকার (দৈনিক ও মাসিক খতিয়ান)", "মালিক ব্যতীত ব্যবসায়িক মোট লাভ/স্টক তথ্য গোপন থাকবে"],
       ["গুগল শিট সিঙ্ক সেটিংস", "লকড (পরিবর্তন করতে পারবে না)", "পূর্ণ নিয়ন্ত্রণ (শিট লিংক ও দোকানের নাম বদল)", "সিঙ্ক সেটিংস ভুলক্রমে যাতে নষ্ট না হয়"],
-      ["লগইন ও মাস্টার পিন", "কাউন্টার ওপেন করলেই ম্যানেজার মোড", "ডিফল্ট মাস্টার পিন: 7788 (পরিবর্তনযোগ্য)", "মালিক কাজ শেষে ম্যানেজার মোডে রেখে যাবেন"],
-      ["মাসের শেষে ডাটা ক্লিয়ার", "কোনো অনুমতি নেই", "শুধু কাউন্টার ফ্রেশ করা যাবে", "লোকাল ডাটা ক্লিয়ার করলেও গুগল শিটের রেকর্ড আজীবন সুরক্ষিত থাকে"]
+      ["লগইন ও পাসওয়ার্ড নিয়ন্ত্রণ", "ম্যানেজার পাসওয়ার্ড দিয়ে লগইন (ডিফল্ট: 1122)", "অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন (ডিফল্ট: 7788)", "পাসওয়ার্ড_ও_সেটিংস ট্যাব থেকে সরাসরি পাসওয়ার্ড বদলানো যায়"],
+      ["মাসের শেষে ডাটা ক্লিয়ার", "কোনো অনুমতি নেই", "অ্যাডমিন পাসওয়ার্ড দিয়ে ফ্রেশ রিসেট", "পাসওয়ার্ড ছাড়া কোনো ডাটা মুছে ফেলা যাবে না"]
     ];
 
     for (var rd = 0; rd < rulesData.length; rd++) {
@@ -122,6 +122,36 @@ function ensureSheets(ss) {
     rulesSheet.setRowHeights(1, rulesData.length + 2, 28);
   }
 
+  // Sheet 4: ম্যানেজার ও অ্যাডমিন পাসওয়ার্ড নিয়ন্ত্রণ ট্যাব
+  var settingsSheet = ss.getSheetByName("পাসওয়ার্ড_ও_সেটিংস");
+  if (!settingsSheet) {
+    settingsSheet = ss.insertSheet("পাসওয়ার্ড_ও_সেটিংস", 3);
+    settingsSheet.appendRow(["🔐 DSP ePOS - ম্যানেজার ও অ্যাডমিন পাসওয়ার্ড নিয়ন্ত্রণ"]);
+    settingsSheet.appendRow(["রোল / পদবি", "পাসওয়ার্ড / পিন", "নির্দেশিকা"]);
+    settingsSheet.appendRow([
+      "ম্যানেজার পাসওয়ার্ড (Manager)",
+      "1122",
+      "এই ঘরে (B3) নতুন পাসওয়ার্ড লিখলেই ৫ সেকেন্ডের মধ্যে সব মোবাইল ও পিসিতে ম্যানেজারের পাসওয়ার্ড বদলে যাবে"
+    ]);
+    settingsSheet.appendRow([
+      "অ্যাডমিন পাসওয়ার্ড (Admin)",
+      "7788",
+      "এই ঘরে (B4) নতুন পাসওয়ার্ড লিখলেই ৫ সেকেন্ডের মধ্যে সব মোবাইল ও পিসিতে অ্যাডমিনের পাসওয়ার্ড বদলে যাবে"
+    ]);
+
+    settingsSheet.getRange(1, 1, 1, 3).merge().setFontWeight("bold").setFontSize(13).setBackground("#0f172a").setFontColor("#ffffff").setHorizontalAlignment("center");
+    settingsSheet.getRange(2, 1, 1, 3).setFontWeight("bold").setFontSize(11).setBackground("#1e293b").setFontColor("#fbbf24").setHorizontalAlignment("center");
+    settingsSheet.getRange(3, 1, 2, 1).setFontWeight("bold").setFontSize(11).setBackground("#f1f5f9").setVerticalAlignment("middle");
+    settingsSheet.getRange("B3:B4").setNumberFormat("@").setFontWeight("bold").setFontSize(13).setBackground("#fef3c7").setFontColor("#0f172a").setHorizontalAlignment("center").setVerticalAlignment("middle");
+    settingsSheet.getRange("B3").setValue("1122");
+    settingsSheet.getRange("B4").setValue("7788");
+    settingsSheet.getRange(3, 3, 2, 1).setFontSize(10).setFontColor("#334155").setVerticalAlignment("middle");
+    settingsSheet.setColumnWidth(1, 240);
+    settingsSheet.setColumnWidth(2, 180);
+    settingsSheet.setColumnWidth(3, 500);
+    settingsSheet.setRowHeights(1, 4, 32);
+  }
+
   // নিশ্চিত করা যাতে শিটে পর্যাপ্ত খালি রো থাকে
   if (logSheet.getMaxRows() < 100) {
     logSheet.insertRowsAfter(logSheet.getMaxRows(), 500);
@@ -130,7 +160,24 @@ function ensureSheets(ss) {
     summarySheet.insertRowsAfter(summarySheet.getMaxRows(), 500);
   }
 
-  return { summarySheet: summarySheet, logSheet: logSheet, rulesSheet: rulesSheet };
+  return { summarySheet: summarySheet, logSheet: logSheet, rulesSheet: rulesSheet, settingsSheet: settingsSheet };
+}
+
+/**
+ * গুগল শিটের 'পাসওয়ার্ড_ও_সেটিংস' ট্যাব থেকে ম্যানেজার ও অ্যাডমিন পাসওয়ার্ড পড়া
+ */
+function readAuthConfig(settingsSheet) {
+  var mPin = "1122";
+  var aPin = "7788";
+  try {
+    if (settingsSheet) {
+      var rawM = String(settingsSheet.getRange("B3").getDisplayValue() || "").trim();
+      var rawA = String(settingsSheet.getRange("B4").getDisplayValue() || "").trim();
+      if (rawM.length >= 4) mPin = rawM;
+      if (rawA.length >= 4) aPin = rawA;
+    }
+  } catch (e) {}
+  return { managerPin: mPin, adminPin: aPin };
 }
 
 /**
@@ -182,10 +229,33 @@ function doPost(e) {
     var sheets = ensureSheets(ss);
     var summarySheet = sheets.summarySheet;
     var logSheet = sheets.logSheet;
+    var settingsSheet = sheets.settingsSheet;
+    var authConfig = readAuthConfig(settingsSheet);
 
     var now = new Date().toISOString();
 
-    // ১. সম্পূর্ণ ডাটা ক্লিয়ার করার কমান্ড
+    // ০. অ্যাপ থেকে পাসওয়ার্ড আপডেট কমান্ড
+    if (request.action === "UPDATE_PASSWORDS") {
+      var newM = String(request.managerPin || "").trim();
+      var newA = String(request.adminPin || "").trim();
+      if (newM.length >= 4) {
+        settingsSheet.getRange("B3").setNumberFormat("@").setValue(newM);
+      }
+      if (newA.length >= 4) {
+        settingsSheet.getRange("B4").setNumberFormat("@").setValue(newA);
+      }
+      SpreadsheetApp.flush();
+      return ContentService.createTextOutput(
+        JSON.stringify({
+          success: true,
+          message: "Passwords updated in Google Sheet",
+          serverTime: now,
+          authConfig: readAuthConfig(settingsSheet)
+        })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // ১. সম্পূর্ণ ডাটা ক্লিয়ার করার কমান্ড (পাসওয়ার্ড_ও_সেটিংস ট্যাব নিরাপদ থাকবে)
     if (request.action === "CLEAR_ALL_DATA") {
       var maxLogCols = Math.max(9, logSheet.getLastColumn());
       var currentLogLastRow = logSheet.getLastRow();
@@ -204,7 +274,8 @@ function doPost(e) {
           success: true,
           message: "All data cleared successfully",
           serverTime: now,
-          serverChanges: []
+          serverChanges: [],
+          authConfig: authConfig
         })
       ).setMimeType(ContentService.MimeType.JSON);
     }
@@ -255,7 +326,8 @@ function doPost(e) {
           JSON.stringify({
             success: true,
             serverTime: now,
-            serverChanges: allServerRecords
+            serverChanges: allServerRecords,
+            authConfig: authConfig
           })
         ).setMimeType(ContentService.MimeType.JSON);
       }
@@ -564,7 +636,8 @@ function doPost(e) {
         JSON.stringify({
           success: true,
           serverTime: now,
-          serverChanges: allServerRecords
+          serverChanges: allServerRecords,
+          authConfig: authConfig
         })
       ).setMimeType(ContentService.MimeType.JSON);
     }
