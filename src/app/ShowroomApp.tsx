@@ -2205,7 +2205,7 @@ export default function ShowroomApp() {
                 )}
 
                 {/* Shop / Showroom Profile (Name, Subtitle, Phone for Print Receipts, and PIN) */}
-                <div style={{ backgroundColor: "rgba(0, 0, 0, 0.2)", borderRadius: "8px", border: "1px solid var(--border-color)", padding: "1rem", marginBottom: "1.25rem" }}>
+                <div className="shop-profile-box">
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "1rem" }}>
                     <div className="form-group">
                       <label style={{ fontWeight: 600, color: "var(--text-main)", fontSize: "0.85rem" }}>
@@ -2274,7 +2274,7 @@ export default function ShowroomApp() {
                   </div>
 
                   {/* Dedicated Save Button right below PIN & Profile Inputs */}
-                  <div style={{ marginTop: "0.85rem", fontSize: "0.78rem", color: "#fbbf24", background: "rgba(245,158,11,0.1)", border: "1px solid rgba(245,158,11,0.28)", borderRadius: "8px", padding: "0.55rem 0.75rem", lineHeight: 1.45 }}>
+                  <div className="sync-tip-amber">
                     💡 {uiLang === "en"
                       ? "Google Sheet Password Control: Changing cell B3 (Manager) or B4 (Admin) in the 'পাসওয়ার্ড_ও_সেটিংস' tab of your Google Sheet will automatically update passwords on all devices within 5 seconds!"
                       : "গুগল শিট থেকে পাসওয়ার্ড নিয়ন্ত্রণ: আপনার গুগল শিটের 'পাসওয়ার্ড_ও_সেটিংস' ট্যাবের B3 (ম্যানেজার) এবং B4 (অ্যাডমিন) ঘরে নতুন পাসওয়ার্ড লিখলেই ৫ সেকেন্ডের মধ্যে সব মোবাইল ও পিসিতে পাসওয়ার্ড অটোমেটিক বদলে যাবে!"}
@@ -2661,7 +2661,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.7
+                        v2.9.8
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
