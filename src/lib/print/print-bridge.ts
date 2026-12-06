@@ -125,6 +125,8 @@ class PrintBridge {
   ) {
     if (typeof document === "undefined") return;
     const sName = profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট";
+    const sSub = profile?.subtitle ? `<div style="font-size: 13px; font-weight: 700; color: #b45309; margin-bottom: 2px;">${profile.subtitle}</div>` : "";
+    const sPhone = profile?.phone ? `<div style="font-size: 11px; color: #475569; margin-bottom: 4px;">${profile.phone}</div>` : "";
 
     let mount = document.getElementById("epos-print-mount");
     if (!mount) {
@@ -162,8 +164,10 @@ class PrintBridge {
     mount.innerHTML = `
       <div class="print-report-container">
         <div style="text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px;">
-          <h1 style="font-size: 22px; font-weight: 800; margin: 0 0 4px 0; color: #0f172a;">${sName}</h1>
-          <p style="font-size: 13px; font-weight: 600; color: #334155; margin: 0 0 4px 0;">দৈনিক ক্রয়, বিক্রয় ও স্টক খতিয়ান হিসাব রিপোর্ট</p>
+          <h1 style="font-size: 22px; font-weight: 800; margin: 0 0 3px 0; color: #0f172a;">${sName}</h1>
+          ${sSub}
+          ${sPhone}
+          <p style="font-size: 13px; font-weight: 600; color: #334155; margin: 2px 0 4px 0;">দৈনিক ক্রয়, বিক্রয় ও স্টক খতিয়ান হিসাব রিপোর্ট</p>
           <div style="font-size: 11px; color: #64748b; display: flex; justify-content: space-between; margin-top: 6px;">
             <span>রিপোর্ট পরিধি: <strong>${periodTitle}</strong></span>
             <span>প্রিন্ট সময়: ${new Date().toLocaleString("bn-BD")}</span>

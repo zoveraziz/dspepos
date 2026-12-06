@@ -56,9 +56,13 @@ export const maxDuration = 30;
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const endpointUrl =
-      body.endpointUrl ||
-      "https://script.google.com/macros/s/AKfycbz-GjX0kwJAGfx6Nt9IXv3xWsiteWxXNpEEBwarG7D_T0fAS4ONAewYfehWG_Jd4lC_/exec";
+    const endpointUrl = typeof body.endpointUrl === "string" ? body.endpointUrl.trim() : "";
+    if (!endpointUrl || !endpointUrl.startsWith("https://script.google.com/")) {
+      return NextResponse.json(
+        { success: false, error: "গুগল শিট Apps Script লিংক সংযুক্ত করা হয়নি।" },
+        { status: 400 }
+      );
+    }
 
     let payload = body.payload || body;
 

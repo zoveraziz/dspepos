@@ -231,6 +231,9 @@ export default function ShowroomApp() {
       }
 
       // Dynamic domain/host detection for custom domain support
+      let handleBeforeInstall: ((e: Event) => void) | null = null;
+      let handleAppInstalled: (() => void) | null = null;
+
       if (typeof window !== "undefined") {
         setCurrentOrigin(window.location.origin);
         setCurrentHostname(window.location.host);
@@ -242,12 +245,12 @@ export default function ShowroomApp() {
           document.referrer.includes("android-app://");
         setIsStandaloneApp(isStandalone);
 
-        const handleBeforeInstall = (e: Event) => {
+        handleBeforeInstall = (e: Event) => {
           e.preventDefault();
           setDeferredInstallPrompt(e);
         };
 
-        const handleAppInstalled = () => {
+        handleAppInstalled = () => {
           setIsStandaloneApp(true);
           setDeferredInstallPrompt(null);
         };
@@ -288,6 +291,13 @@ export default function ShowroomApp() {
       if (typeof navigator !== "undefined" && navigator.storage && navigator.storage.persist) {
         navigator.storage.persist().catch(() => {});
       }
+
+      return () => {
+        if (handleBeforeInstall) window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+        if (handleAppInstalled) window.removeEventListener("appinstalled", handleAppInstalled);
+        window.removeEventListener("dsp-auth-config-updated", handleAuthConfigUpdated);
+        window.removeEventListener("dsp-feature-flags-updated", handleFeatureFlagsUpdated);
+      };
     } catch {}
   }, []);
 
@@ -1070,7 +1080,11 @@ export default function ShowroomApp() {
     if (!amt || amt <= 0) return;
 
     try {
-      await dbManager.addPurchase(amt, notes);
+      await dbManager.addPurchase(
+        amt,
+        notes,
+        userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার"
+      );
       if (purchaseAmountInputRef.current) purchaseAmountInputRef.current.value = "";
       if (purchaseNotesInputRef.current) purchaseNotesInputRef.current.value = "";
 
@@ -1398,8 +1412,12 @@ export default function ShowroomApp() {
         <div className="header-inner">
           <div className="header-brand">
             <span className="brand-badge">DSP</span>
-            <h1 className="text-xl font-bold tracking-tight text-white">{shopName}</h1>
-            <span className="text-xs text-amber-300 font-semibold desktop-only">{shopSubtitle}</span>
+            <div className="header-brand-text">
+              <h1 className="header-brand-name">{shopName}</h1>
+              {shopSubtitle && (
+                <span className="header-brand-subtitle">{shopSubtitle}</span>
+              )}
+            </div>
           </div>
 
           {/* Dedicated Two Separate Role Tabs (Manager & Admin) + Logout */}
@@ -1888,9 +1906,9 @@ export default function ShowroomApp() {
                     type="number"
                     step="any"
                     min="0"
-                    defaultValue={openingStock}
+                    defaultValue={openingStock > 0 ? openingStock : ""}
                     key={`opening-${openingStock}`}
-                    placeholder="যেমন: 50000"
+                    placeholder="0"
                     className="opening-stock-input"
                   />
                 </div>
@@ -2511,16 +2529,7 @@ export default function ShowroomApp() {
                       return (
                         <div
                           key={String(feat.key)}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: "0.75rem",
-                            padding: "0.8rem 0.9rem",
-                            borderRadius: "10px",
-                            backgroundColor: isEnabled ? "rgba(16, 185, 129, 0.08)" : "rgba(15, 23, 42, 0.45)",
-                            border: isEnabled ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid var(--border-color)",
-                          }}
+                          className={`module-control-row ${isEnabled ? "module-control-row-on" : ""}`}
                         >
                           <div style={{ minWidth: 0 }}>
                             <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
@@ -2569,7 +2578,7 @@ export default function ShowroomApp() {
                     </div>
                   )}
 
-                  <div style={{ marginTop: "0.85rem", fontSize: "0.77rem", color: "#93c5fd", background: "rgba(59, 130, 246, 0.1)", border: "1px solid rgba(59, 130, 246, 0.28)", borderRadius: "8px", padding: "0.55rem 0.75rem", lineHeight: 1.45 }}>
+                  <div className="sync-tip-blue">
                     💡 {uiLang === "en"
                       ? "Default-OFF Rule: New add-on modules stay OFF by default on all existing shops until you turn them ON here or in the client's Google Sheet."
                       : "ডিফল্ট-OFF সুরক্ষা: ভবিষ্যতে যত নতুন অ্যাড-অন মডিউল যুক্ত করা হবে, সবগুলোই পুরোনো ক্লায়েন্টদের জন্য বাই-ডিফল্ট OFF থাকবে—আপনি এখানে বা তাদের গুগল শিটে ON না করা পর্যন্ত কেউ দেখতে পাবে না।"}
@@ -2652,7 +2661,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.6
+                        v2.9.7
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
