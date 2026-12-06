@@ -7,6 +7,12 @@ import { printBridge } from "@/lib/print/print-bridge";
 import { initPWA } from "@/lib/pwa/pwa-client";
 import { TransactionRecord, DailySummaryRow } from "@/lib/db/types";
 import {
+  FeatureFlags,
+  DEFAULT_FEATURE_FLAGS,
+  FEATURE_DEFINITIONS,
+  normalizeFeatureFlags,
+} from "@/lib/features";
+import {
   UiLang,
   DigitMode,
   translations,
@@ -73,6 +79,11 @@ export default function ShowroomApp() {
   const [showSuperAdminPassword, setShowSuperAdminPassword] = useState<boolean>(false);
   const [superAdminError, setSuperAdminError] = useState<string>("");
   const [isSuperAdminVerifying, setIsSuperAdminVerifying] = useState<boolean>(false);
+
+  // Modular Feature / Menu Flags (2-Way Synced with Google Sheet 'পাসওয়ার্ড_ও_সেটিংস' + Super Admin Switch)
+  const [featureFlags, setFeatureFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
+  const [featureSavingKey, setFeatureSavingKey] = useState<string | null>(null);
+  const [featureSavedNotice, setFeatureSavedNotice] = useState<string>("");
 
   // Dynamic Hostname & Domain Detection (Adapts automatically when custom domain is connected)
   const [currentOrigin, setCurrentOrigin] = useState("https://dspepos.vercel.app");
@@ -256,6 +267,22 @@ export default function ShowroomApp() {
         }
       };
       window.addEventListener("dsp-auth-config-updated", handleAuthConfigUpdated);
+
+      // Load saved Modular Feature Flags & subscribe to live remote updates from Google Sheet
+      try {
+        const savedFlagsRaw = localStorage.getItem("dsp_feature_flags");
+        if (savedFlagsRaw) {
+          setFeatureFlags(normalizeFeatureFlags(JSON.parse(savedFlagsRaw)));
+        }
+      } catch {}
+
+      const handleFeatureFlagsUpdated = (e: Event) => {
+        const detail = (e as CustomEvent).detail;
+        if (detail && typeof detail === "object") {
+          setFeatureFlags(normalizeFeatureFlags(detail));
+        }
+      };
+      window.addEventListener("dsp-feature-flags-updated", handleFeatureFlagsUpdated);
 
       // Persistent Storage lock for zero-data-loss offline safety
       if (typeof navigator !== "undefined" && navigator.storage && navigator.storage.persist) {
@@ -523,6 +550,15 @@ export default function ShowroomApp() {
       lockSuperAdmin();
     }
   }, [userRole]);
+
+  // If a currently active tab is disabled remotely or via Super Admin toggle, safely return to counter
+  useEffect(() => {
+    if (activeTab === "purchase" && !featureFlags.purchase_tab) {
+      setActiveTab("counter");
+    } else if (activeTab === "monthly" && !featureFlags.monthly_tab) {
+      setActiveTab("counter");
+    }
+  }, [activeTab, featureFlags]);
 
   // Refresh All Tables & KPI Badges (Direct DOM - 0ms React overhead)
   const refreshAllData = async () => {
@@ -1281,6 +1317,37 @@ export default function ShowroomApp() {
     }
   };
 
+  const handleToggleFeatureFlag = async (key: keyof FeatureFlags) => {
+    if (!superAdminUnlocked) return;
+    const nextFlags: FeatureFlags = {
+      ...featureFlags,
+      [key]: !featureFlags[key],
+    };
+    setFeatureFlags(nextFlags);
+    setFeatureSavingKey(String(key));
+    setFeatureSavedNotice("");
+    try {
+      localStorage.setItem("dsp_feature_flags", JSON.stringify(nextFlags));
+    } catch {}
+    try {
+      if (syncEngine.hasEndpoint()) {
+        const synced = await syncEngine.updateRemoteFeatureFlags(nextFlags);
+        setFeatureSavedNotice(
+          synced
+            ? (uiLang === "en" ? "✓ Synced to client Google Sheet (updates all devices in 5s)" : "✓ ক্লায়েন্টের গুগল শিটে সেভ হয়েছে (৫ সেকেন্ডে সব ডিভাইসে আপডেট হবে)")
+            : (uiLang === "en" ? "✓ Saved on this device (will sync when online)" : "✓ এই ডিভাইসে সেভ হয়েছে (অনলাইনে গেলে শিটে সিঙ্ক হবে)")
+        );
+      } else {
+        setFeatureSavedNotice(
+          uiLang === "en" ? "✓ Saved on this device (connect Google Sheet for remote sync)" : "✓ এই ডিভাইসে সেভ হয়েছে (রিমোট সিঙ্কের জন্য গুগল শিট যুক্ত করুন)"
+        );
+      }
+      setTimeout(() => setFeatureSavedNotice(""), 4000);
+    } finally {
+      setFeatureSavingKey(null);
+    }
+  };
+
   const handleForceUpdate = async () => {
     try {
       if ("serviceWorker" in navigator) {
@@ -1646,26 +1713,30 @@ export default function ShowroomApp() {
             <span className="desktop-only">{t.tabCounter}</span>
             <span className="mobile-only">{t.tabCounterShort}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => handleTabClick("purchase")}
-            className={`tab-btn ${activeTab === "purchase" ? "tab-btn-active" : ""}`}
-          >
-            <span className="tab-icon">📦</span>
-            <span className="desktop-only">{t.tabPurchase}</span>
-            <span className="mobile-only">{t.tabPurchaseShort}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTabClick("monthly")}
-            className={`tab-btn ${activeTab === "monthly" ? "tab-btn-active" : ""}`}
-            title={userRole !== "admin" ? "লক করা (অ্যাডমিন পাসওয়ার্ড প্রয়োজন)" : ""}
-          >
-            <span className="tab-icon">📊</span>
-            <span className="desktop-only">{t.tabMonthly}</span>
-            <span className="mobile-only">{t.tabMonthlyShort}</span>
-            {userRole !== "admin" && <span className="tab-lock-icon">🔒</span>}
-          </button>
+          {featureFlags.purchase_tab && (
+            <button
+              type="button"
+              onClick={() => handleTabClick("purchase")}
+              className={`tab-btn ${activeTab === "purchase" ? "tab-btn-active" : ""}`}
+            >
+              <span className="tab-icon">📦</span>
+              <span className="desktop-only">{t.tabPurchase}</span>
+              <span className="mobile-only">{t.tabPurchaseShort}</span>
+            </button>
+          )}
+          {featureFlags.monthly_tab && (
+            <button
+              type="button"
+              onClick={() => handleTabClick("monthly")}
+              className={`tab-btn ${activeTab === "monthly" ? "tab-btn-active" : ""}`}
+              title={userRole !== "admin" ? "লক করা (অ্যাডমিন পাসওয়ার্ড প্রয়োজন)" : ""}
+            >
+              <span className="tab-icon">📊</span>
+              <span className="desktop-only">{t.tabMonthly}</span>
+              <span className="mobile-only">{t.tabMonthlyShort}</span>
+              {userRole !== "admin" && <span className="tab-lock-icon">🔒</span>}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => handleTabClick("sync")}
@@ -2390,7 +2461,116 @@ export default function ShowroomApp() {
                   </form>
                 </div>
 
-                {/* UNLOCKED CARD B: Step-by-Step Setup Guide & Server-Delivered Code Copy */}
+                {/* UNLOCKED CARD B: Modular Feature / Menu Control (2-Way Synced with Client Google Sheet) */}
+                <div className="sync-card" style={{ borderColor: "rgba(56, 189, 248, 0.45)" }}>
+                  <div className="sync-card-header" style={{ borderBottom: "1px solid var(--border-color)", paddingBottom: "1rem" }}>
+                    <div className="sync-header-left">
+                      <div
+                        className="sync-card-icon"
+                        style={{
+                          background: "rgba(56, 189, 248, 0.16)",
+                          color: "#38bdf8",
+                          border: "1px solid rgba(56, 189, 248, 0.35)",
+                        }}
+                      >
+                        🎛️
+                      </div>
+                      <div>
+                        <h3 className="sync-card-title" style={{ color: "#38bdf8" }}>
+                          {uiLang === "en" ? "Menu & Add-on Module Control" : "মেনু ও মডিউল রিমোট কন্ট্রোল"}
+                          <span
+                            className="sync-badge"
+                            style={{
+                              background: "rgba(56, 189, 248, 0.14)",
+                              color: "#7dd3fc",
+                              border: "1px solid rgba(56, 189, 248, 0.35)",
+                            }}
+                          >
+                            {uiLang === "en" ? "2-Way Sheet Sync" : "দোকান + গুগল শিট কন্ট্রোল"}
+                          </span>
+                        </h3>
+                        <p className="sync-card-desc">
+                          {uiLang === "en"
+                            ? "Turn menus ON/OFF per client here or remotely from the client's Google Sheet ('পাসওয়ার্ড_ও_সেটিংস' tab)."
+                            : "ক্লায়েন্টের প্রয়োজন অনুযায়ী এখানে সুইচ ON/OFF করুন—অথবা ঘরে বসে ক্লায়েন্টের গুগল শিটের 'পাসওয়ার্ড_ও_সেটিংস' ট্যাবে ON/OFF লিখলেই ৫ সেকেন্ডে আপডেট হবে।"}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "0.75rem", marginTop: "1rem" }}>
+                    {FEATURE_DEFINITIONS.map((feat) => {
+                      const isEnabled = Boolean(featureFlags[feat.key]);
+                      const isSaving = featureSavingKey === String(feat.key);
+                      return (
+                        <div
+                          key={String(feat.key)}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "0.75rem",
+                            padding: "0.8rem 0.9rem",
+                            borderRadius: "10px",
+                            backgroundColor: isEnabled ? "rgba(16, 185, 129, 0.08)" : "rgba(15, 23, 42, 0.45)",
+                            border: isEnabled ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid var(--border-color)",
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                              <span>{feat.icon}</span>
+                              <span style={{ fontWeight: 700, fontSize: "0.88rem", color: "var(--text-main)" }}>
+                                {uiLang === "en" ? feat.labelEn : feat.labelBn}
+                              </span>
+                            </div>
+                            <p style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginTop: "3px", lineHeight: 1.35 }}>
+                              {uiLang === "en" ? feat.descEn : feat.descBn}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleToggleFeatureFlag(feat.key)}
+                            data-feature-toggle={String(feat.key)}
+                            data-feature-state={isEnabled ? "ON" : "OFF"}
+                            className="cursor-pointer"
+                            style={{
+                              flexShrink: 0,
+                              minWidth: "66px",
+                              padding: "0.42rem 0.75rem",
+                              borderRadius: "999px",
+                              border: isEnabled ? "1px solid #10b981" : "1px solid rgba(148, 163, 184, 0.4)",
+                              backgroundColor: isEnabled ? "#10b981" : "rgba(51, 65, 85, 0.7)",
+                              color: "#ffffff",
+                              fontWeight: 800,
+                              fontSize: "0.78rem",
+                              letterSpacing: "0.04em",
+                              opacity: isSaving ? 0.65 : 1,
+                              transition: "all 0.15s ease",
+                            }}
+                          >
+                            {isSaving ? "..." : (isEnabled ? "ON ✓" : "OFF")}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {featureSavedNotice && (
+                    <div style={{ marginTop: "0.85rem", fontSize: "0.84rem", fontWeight: 700, color: "#34d399" }}>
+                      {featureSavedNotice}
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: "0.85rem", fontSize: "0.77rem", color: "#93c5fd", background: "rgba(59, 130, 246, 0.1)", border: "1px solid rgba(59, 130, 246, 0.28)", borderRadius: "8px", padding: "0.55rem 0.75rem", lineHeight: 1.45 }}>
+                    💡 {uiLang === "en"
+                      ? "Default-OFF Rule: New add-on modules stay OFF by default on all existing shops until you turn them ON here or in the client's Google Sheet."
+                      : "ডিফল্ট-OFF সুরক্ষা: ভবিষ্যতে যত নতুন অ্যাড-অন মডিউল যুক্ত করা হবে, সবগুলোই পুরোনো ক্লায়েন্টদের জন্য বাই-ডিফল্ট OFF থাকবে—আপনি এখানে বা তাদের গুগল শিটে ON না করা পর্যন্ত কেউ দেখতে পাবে না।"}
+                  </div>
+                </div>
+
+                {/* UNLOCKED CARD C: Step-by-Step Setup Guide & Server-Delivered Code Copy */}
                 <div className="sync-card">
                   <div className="sync-card-header" style={{ borderBottom: "1px solid var(--border-color)", paddingBottom: "1rem" }}>
                     <div className="sync-header-left">
@@ -2466,7 +2646,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.4
+                        v2.9.5
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>

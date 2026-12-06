@@ -23,8 +23,8 @@ function parseAmount(val) {
 function normalizeDate(d) {
   if (!d) return "";
   var str = String(d).trim();
-  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(str)) return str;
-  var parts = str.split(/[\\/\\-.]/);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  var parts = str.split(/[\/\-.]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) return parts[0] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[2]).slice(-2);
     if (parts[2].length === 4) return parts[2] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[0]).slice(-2);
@@ -148,9 +148,50 @@ function ensureSheets(ss) {
     settingsSheet.getRange(3, 3, 2, 1).setFontSize(10).setFontColor("#334155").setVerticalAlignment("middle");
     settingsSheet.setColumnWidth(1, 240);
     settingsSheet.setColumnWidth(2, 180);
-    settingsSheet.setColumnWidth(3, 500);
+    settingsSheet.setColumnWidth(3, 210);
+    settingsSheet.setColumnWidth(4, 420);
     settingsSheet.setRowHeights(1, 4, 32);
   }
+
+  // পাসওয়ার্ড_ও_সেটিংস ট্যাবে মেনু ও মডিউল রিমোট কন্ট্রোল সেকশন নিশ্চিত করা (নতুন ও রানিং—উভয় শিটেই কাজ করবে)
+  try {
+    var featHeaderVal = String(settingsSheet.getRange("A6").getDisplayValue() || "").trim();
+    if (!featHeaderVal) {
+      settingsSheet.getRange("A6:D6").setValues([[
+        "🎛️ মেনু / মডিউল কন্ট্রোল (সুপার অ্যাডমিন)",
+        "স্ট্যাটাস (ON / OFF)",
+        "ফিচার কোড (বদলাবেন না)",
+        "নির্দেশিকা (ঘরে বসে ON/OFF লিখলেই ৫ সেকেন্ডে আপডেট হবে)"
+      ]]);
+      settingsSheet.getRange("A6:D6")
+        .setFontWeight("bold")
+        .setFontSize(11)
+        .setBackground("#1e293b")
+        .setFontColor("#38bdf8")
+        .setHorizontalAlignment("center")
+        .setVerticalAlignment("middle");
+
+      var defaultFeatureRows = [
+        ["মাল ক্রয় এন্ট্রি মেনু", "ON", "purchase_tab", "কোর মেনু (ডিফল্ট ON) — OFF লিখলে মেনুটি লুকিয়ে যাবে"],
+        ["মাসের হিসাব ও স্টক মেনু", "ON", "monthly_tab", "কোর মেনু (ডিফল্ট ON) — OFF লিখলে মেনুটি লুকিয়ে যাবে"],
+        ["বাকি খাতা (অ্যাড-অন ১)", "OFF", "addon_due_ledger", "নতুন মডিউল (ডিফল্ট OFF) — ক্লায়েন্ট নিলে ON লিখুন"],
+        ["দৈনিক খরচ (অ্যাড-অন ২)", "OFF", "addon_expense", "নতুন মডিউল (ডিফল্ট OFF) — ক্লায়েন্ট নিলে ON লিখুন"],
+        ["মাল্টি-কাউন্টার (অ্যাড-অন ৩)", "OFF", "addon_multi_counter", "নতুন মডিউল (ডিফল্ট OFF) — বড় শোরুমে ON লিখুন"]
+      ];
+      settingsSheet.getRange(7, 1, defaultFeatureRows.length, 4).setValues(defaultFeatureRows);
+      settingsSheet.getRange(7, 1, defaultFeatureRows.length, 1).setFontWeight("bold").setFontSize(10).setBackground("#f1f5f9").setVerticalAlignment("middle");
+      settingsSheet.getRange(7, 2, defaultFeatureRows.length, 1).setNumberFormat("@").setFontWeight("bold").setFontSize(11).setHorizontalAlignment("center").setVerticalAlignment("middle");
+      settingsSheet.getRange("B7:B8").setBackground("#dcfce7").setFontColor("#166534");
+      settingsSheet.getRange("B9:B11").setBackground("#fee2e2").setFontColor("#991b1b");
+      settingsSheet.getRange(7, 3, defaultFeatureRows.length, 1).setFontFamily("monospace").setFontSize(10).setFontColor("#475569").setHorizontalAlignment("center").setVerticalAlignment("middle");
+      settingsSheet.getRange(7, 4, defaultFeatureRows.length, 1).setFontSize(10).setFontColor("#334155").setVerticalAlignment("middle");
+      settingsSheet.setColumnWidth(1, 240);
+      settingsSheet.setColumnWidth(2, 160);
+      settingsSheet.setColumnWidth(3, 200);
+      settingsSheet.setColumnWidth(4, 420);
+      settingsSheet.setRowHeights(6, defaultFeatureRows.length + 1, 30);
+    }
+  } catch (e) {}
 
   // নিশ্চিত করা যাতে শিটে পর্যাপ্ত খালি রো থাকে
   if (logSheet.getMaxRows() < 100) {
@@ -178,6 +219,92 @@ function readAuthConfig(settingsSheet) {
     }
   } catch (e) {}
   return { managerPin: mPin, adminPin: aPin };
+}
+
+/**
+ * গুগল শিটের 'পাসওয়ার্ড_ও_সেটিংস' ট্যাব থেকে মেনু ও মডিউল ফ্ল্যাগ (ON/OFF) পড়া
+ * যেকোনো নতুন রো (Row 7+) যোগ করলেও স্বয়ংক্রিয়ভাবে পড়ে নেবে।
+ */
+function readFeatureFlags(settingsSheet) {
+  var flags = {
+    purchase_tab: true,
+    monthly_tab: true,
+    addon_due_ledger: false,
+    addon_expense: false,
+    addon_multi_counter: false
+  };
+  try {
+    if (settingsSheet) {
+      var lastRow = settingsSheet.getLastRow();
+      if (lastRow >= 7) {
+        var rows = settingsSheet.getRange(7, 1, lastRow - 6, 3).getDisplayValues();
+        for (var i = 0; i < rows.length; i++) {
+          var statusRaw = String(rows[i][1] || "").trim().toUpperCase();
+          var key = String(rows[i][2] || "").trim();
+          if (!key) continue;
+          if (statusRaw === "ON" || statusRaw === "TRUE" || statusRaw === "YES" || statusRaw === "1" || statusRaw === "চালু") {
+            flags[key] = true;
+          } else if (statusRaw === "OFF" || statusRaw === "FALSE" || statusRaw === "NO" || statusRaw === "0" || statusRaw === "বন্ধ") {
+            flags[key] = false;
+          }
+        }
+      }
+    }
+  } catch (e) {}
+  return flags;
+}
+
+/**
+ * অ্যাপের সুপার অ্যাডমিন প্যানেল থেকে পাঠানো মেনু ফ্ল্যাগ (ON/OFF) গুগল শিটে সেভ করা
+ */
+function writeFeatureFlags(settingsSheet, incomingFlags) {
+  if (!settingsSheet || !incomingFlags || typeof incomingFlags !== "object") return;
+  try {
+    var lastRow = Math.max(settingsSheet.getLastRow(), 6);
+    var keyRowMap = {};
+    if (lastRow >= 7) {
+      var existing = settingsSheet.getRange(7, 1, lastRow - 6, 3).getDisplayValues();
+      for (var i = 0; i < existing.length; i++) {
+        var k = String(existing[i][2] || "").trim();
+        if (k) keyRowMap[k] = 7 + i;
+      }
+    }
+
+    var keys = Object.keys(incomingFlags);
+    for (var j = 0; j < keys.length; j++) {
+      var key = keys[j];
+      var isOn = Boolean(incomingFlags[key]);
+      var labelVal = isOn ? "ON" : "OFF";
+      var bgColor = isOn ? "#dcfce7" : "#fee2e2";
+      var txtColor = isOn ? "#166534" : "#991b1b";
+
+      if (keyRowMap[key]) {
+        settingsSheet
+          .getRange(keyRowMap[key], 2)
+          .setNumberFormat("@")
+          .setValue(labelVal)
+          .setBackground(bgColor)
+          .setFontColor(txtColor)
+          .setFontWeight("bold")
+          .setHorizontalAlignment("center");
+      } else {
+        var newRow = Math.max(settingsSheet.getLastRow() + 1, 7);
+        settingsSheet.getRange(newRow, 1, 1, 4).setValues([[
+          key,
+          labelVal,
+          key,
+          "অ্যাপ সুপার অ্যাডমিন থেকে সংযুক্ত"
+        ]]);
+        settingsSheet.getRange(newRow, 2)
+          .setNumberFormat("@")
+          .setBackground(bgColor)
+          .setFontColor(txtColor)
+          .setFontWeight("bold")
+          .setHorizontalAlignment("center");
+        keyRowMap[key] = newRow;
+      }
+    }
+  } catch (e) {}
 }
 
 /**
@@ -231,8 +358,24 @@ function doPost(e) {
     var logSheet = sheets.logSheet;
     var settingsSheet = sheets.settingsSheet;
     var authConfig = readAuthConfig(settingsSheet);
+    var featureFlags = readFeatureFlags(settingsSheet);
 
     var now = new Date().toISOString();
+
+    // ০ক. সুপার অ্যাডমিন থেকে মেনু / মডিউল ফ্ল্যাগ (ON/OFF) আপডেট কমান্ড
+    if (request.action === "UPDATE_FEATURES") {
+      writeFeatureFlags(settingsSheet, request.featureFlags);
+      SpreadsheetApp.flush();
+      return ContentService.createTextOutput(
+        JSON.stringify({
+          success: true,
+          message: "Feature flags updated in Google Sheet",
+          serverTime: now,
+          authConfig: authConfig,
+          featureFlags: readFeatureFlags(settingsSheet)
+        })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
 
     // ০. অ্যাপ থেকে পাসওয়ার্ড আপডেট কমান্ড
     if (request.action === "UPDATE_PASSWORDS") {
@@ -250,7 +393,8 @@ function doPost(e) {
           success: true,
           message: "Passwords updated in Google Sheet",
           serverTime: now,
-          authConfig: readAuthConfig(settingsSheet)
+          authConfig: readAuthConfig(settingsSheet),
+          featureFlags: featureFlags
         })
       ).setMimeType(ContentService.MimeType.JSON);
     }
@@ -275,7 +419,8 @@ function doPost(e) {
           message: "All data cleared successfully",
           serverTime: now,
           serverChanges: [],
-          authConfig: authConfig
+          authConfig: authConfig,
+          featureFlags: featureFlags
         })
       ).setMimeType(ContentService.MimeType.JSON);
     }
@@ -327,7 +472,8 @@ function doPost(e) {
             success: true,
             serverTime: now,
             serverChanges: allServerRecords,
-            authConfig: authConfig
+            authConfig: authConfig,
+            featureFlags: featureFlags
           })
         ).setMimeType(ContentService.MimeType.JSON);
       }
@@ -637,13 +783,15 @@ function doPost(e) {
           success: true,
           serverTime: now,
           serverChanges: allServerRecords,
-          authConfig: authConfig
+          authConfig: authConfig,
+          featureFlags: featureFlags
         })
       ).setMimeType(ContentService.MimeType.JSON);
     }
 
     return ContentService.createTextOutput(
-      JSON.stringify({ success: false, error: "অজানা কমান্ড" })\n    ).setMimeType(ContentService.MimeType.JSON);
+      JSON.stringify({ success: false, error: "অজানা কমান্ড" })
+    ).setMimeType(ContentService.MimeType.JSON);
 
   } catch (err) {
     return ContentService.createTextOutput(

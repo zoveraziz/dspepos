@@ -1,0 +1,105 @@
+export interface FeatureFlags {
+  purchase_tab: boolean;
+  monthly_tab: boolean;
+  addon_due_ledger: boolean;
+  addon_expense: boolean;
+  addon_multi_counter: boolean;
+  [key: string]: boolean;
+}
+
+/**
+ * Default feature flag policy:
+ * - Core existing tabs default to ON so existing shops work identically out of the box.
+ * - All future / optional add-on modules default to OFF so pushing new code to `main`
+ *   NEVER exposes paid/unpurchased menus to existing clients like Badshah.
+ */
+export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
+  purchase_tab: true,
+  monthly_tab: true,
+  addon_due_ledger: false,
+  addon_expense: false,
+  addon_multi_counter: false,
+};
+
+export interface FeatureDefinition {
+  key: keyof FeatureFlags;
+  icon: string;
+  labelBn: string;
+  labelEn: string;
+  descBn: string;
+  descEn: string;
+  category: "core" | "addon";
+  defaultOn: boolean;
+}
+
+export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
+  {
+    key: "purchase_tab",
+    icon: "📦",
+    labelBn: "মাল ক্রয় এন্ট্রি মেনু",
+    labelEn: "Purchase Entry Menu",
+    descBn: "স্টক ও মালামাল ক্রয়ের ট্যাব চালু/বন্ধ করুন",
+    descEn: "Show or hide the Purchase Entry tab",
+    category: "core",
+    defaultOn: true,
+  },
+  {
+    key: "monthly_tab",
+    icon: "📊",
+    labelBn: "মাসের হিসাব ও স্টক মেনু",
+    labelEn: "Monthly Ledger & Stock Menu",
+    descBn: "মাসিক খতিয়ান ও স্টক রিপোর্ট ট্যাব চালু/বন্ধ করুন",
+    descEn: "Show or hide the Monthly Ledger & Stock tab",
+    category: "core",
+    defaultOn: true,
+  },
+  {
+    key: "addon_due_ledger",
+    icon: "📒",
+    labelBn: "বাকি খাতা (অ্যাড-অন ১)",
+    labelEn: "Due Ledger (Add-on 1)",
+    descBn: "বাই-ডিফল্ট OFF — প্রিমিয়াম ক্লায়েন্টের জন্য ON রাখুন",
+    descEn: "Default OFF — turn ON for clients who unlock Due Ledger",
+    category: "addon",
+    defaultOn: false,
+  },
+  {
+    key: "addon_expense",
+    icon: "💸",
+    labelBn: "দৈনিক খরচ (অ্যাড-অন ২)",
+    labelEn: "Daily Expense (Add-on 2)",
+    descBn: "বাই-ডিফল্ট OFF — প্রিমিয়াম ক্লায়েন্টের জন্য ON রাখুন",
+    descEn: "Default OFF — turn ON for clients who unlock Daily Expense",
+    category: "addon",
+    defaultOn: false,
+  },
+  {
+    key: "addon_multi_counter",
+    icon: "🖥️",
+    labelBn: "মাল্টি-কাউন্টার (অ্যাড-অন ৩)",
+    labelEn: "Multi-Counter (Add-on 3)",
+    descBn: "বাই-ডিফল্ট OFF — একাধিক কাউন্টারের শোরুমে ON রাখুন",
+    descEn: "Default OFF — turn ON for multi-counter showrooms",
+    category: "addon",
+    defaultOn: false,
+  },
+];
+
+export function normalizeFeatureFlags(raw?: Record<string, any> | null): FeatureFlags {
+  const merged: FeatureFlags = { ...DEFAULT_FEATURE_FLAGS };
+  if (raw && typeof raw === "object") {
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === "boolean") {
+        merged[k] = v;
+      } else if (typeof v === "string") {
+        const up = v.trim().toUpperCase();
+        if (up === "ON" || up === "TRUE" || up === "YES" || up === "1" || up === "চালু") {
+          merged[k] = true;
+        } else if (up === "OFF" || up === "FALSE" || up === "NO" || up === "0" || up === "বন্ধ") {
+          merged[k] = false;
+        }
+      }
+    }
+  }
+  return merged;
+}

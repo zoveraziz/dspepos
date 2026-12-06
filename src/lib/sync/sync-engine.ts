@@ -1,5 +1,6 @@
 import { dbManager } from "../db/db-client";
 import { TransactionRecord } from "../db/types";
+import { FeatureFlags, normalizeFeatureFlags } from "../features";
 
 export type SyncState = "idle" | "syncing" | "offline" | "synced" | "error";
 
@@ -83,6 +84,61 @@ class SyncEngine {
 
     if (updated.managerPin || updated.adminPin) {
       window.dispatchEvent(new CustomEvent("dsp-auth-config-updated", { detail: updated }));
+    }
+  }
+
+  private applyFeatureFlags(rawFlags?: Record<string, any>) {
+    if (!rawFlags || typeof rawFlags !== "object" || typeof window === "undefined") return;
+    const normalized = normalizeFeatureFlags(rawFlags);
+    try {
+      localStorage.setItem("dsp_feature_flags", JSON.stringify(normalized));
+    } catch {}
+    window.dispatchEvent(new CustomEvent("dsp-feature-flags-updated", { detail: normalized }));
+  }
+
+  async updateRemoteFeatureFlags(flags: FeatureFlags): Promise<boolean> {
+    const normalized = normalizeFeatureFlags(flags);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("dsp_feature_flags", JSON.stringify(normalized));
+      } catch {}
+    }
+    if (!this.endpointUrl) return false;
+    const requestPayload = {
+      action: "UPDATE_FEATURES",
+      featureFlags: normalized,
+    };
+    try {
+      const proxyRes = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          endpointUrl: this.endpointUrl,
+          payload: requestPayload,
+        }),
+      });
+      if (proxyRes.ok) {
+        const resJson = await proxyRes.json();
+        if (resJson && resJson.featureFlags) {
+          this.applyFeatureFlags(resJson.featureFlags);
+        }
+        return Boolean(resJson && resJson.success);
+      }
+    } catch {}
+
+    try {
+      const directRes = await fetch(this.endpointUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(requestPayload),
+      });
+      const directJson = await directRes.json();
+      if (directJson && directJson.featureFlags) {
+        this.applyFeatureFlags(directJson.featureFlags);
+      }
+      return Boolean(directJson && directJson.success);
+    } catch {
+      return false;
     }
   }
 
@@ -274,6 +330,10 @@ class SyncEngine {
 
         if (data.authConfig) {
           this.applyAuthConfig(data.authConfig);
+        }
+
+        if (data.featureFlags) {
+          this.applyFeatureFlags(data.featureFlags);
         }
 
         this.lastSyncTime = data.serverTime || new Date().toISOString();
