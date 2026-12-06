@@ -1176,8 +1176,14 @@ export default function ShowroomApp() {
         await syncEngine.clearRemoteAndLocalData();
         todaySalesCacheRef.current = [];
         todayPurchasesCacheRef.current = [];
+        setOpeningStock(0);
+        openingStockRef.current = 0;
+        if (openingStockInputRef.current) openingStockInputRef.current.value = "";
+        try {
+          localStorage.removeItem("dsp_opening_stock");
+        } catch {}
         await refreshAllData();
-        alert("✓ সমস্ত ডাটা সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।");
+        alert("✓ সমস্ত ডাটা ও মাসের শুরুর স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।");
       } else if (actionToRun.recordId) {
         await dbManager.deleteTransaction(actionToRun.recordId);
         await refreshAllData();
@@ -2646,7 +2652,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.5
+                        v2.9.6
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>

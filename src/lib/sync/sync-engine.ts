@@ -416,6 +416,7 @@ class SyncEngine {
       this.lastSyncTime = "";
       if (typeof window !== "undefined") {
         localStorage.removeItem("madhuban_last_sync_time");
+        localStorage.removeItem("dsp_opening_stock");
       }
       this.emit("synced", "ডাটাবেজ ও গুগল শিট সম্পূর্ণ ফ্রেশ করা হয়েছে");
       return true;
