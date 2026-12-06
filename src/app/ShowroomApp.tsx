@@ -242,11 +242,9 @@ export default function ShowroomApp() {
         const detail = (e as CustomEvent).detail || {};
         if (detail.managerPin && String(detail.managerPin).length >= 4) {
           setManagerPin(detail.managerPin);
-          if (managerPinInputRef.current) managerPinInputRef.current.value = detail.managerPin;
         }
         if (detail.adminPin && String(detail.adminPin).length >= 4) {
           setAdminPin(detail.adminPin);
-          if (adminPinInputRef.current) adminPinInputRef.current.value = detail.adminPin;
         }
       };
       window.addEventListener("dsp-auth-config-updated", handleAuthConfigUpdated);
@@ -1150,12 +1148,15 @@ export default function ShowroomApp() {
     }
     let nextManagerPin = managerPin;
     let nextAdminPin = adminPin;
+    let passwordChanged = false;
     if (managerPinInputRef.current) {
       const mPin = managerPinInputRef.current.value.trim();
       if (mPin.length >= 4) {
         setManagerPin(mPin);
         nextManagerPin = mPin;
+        passwordChanged = true;
         localStorage.setItem("dsp_manager_pin", mPin);
+        managerPinInputRef.current.value = "";
       } else if (mPin.length > 0) {
         alert(uiLang === "en" ? "Manager password must be at least 4 characters." : "ম্যানেজার পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।");
         return;
@@ -1166,13 +1167,15 @@ export default function ShowroomApp() {
       if (pin.length >= 4) {
         setAdminPin(pin);
         nextAdminPin = pin;
+        passwordChanged = true;
         localStorage.setItem("dsp_admin_pin", pin);
+        adminPinInputRef.current.value = "";
       } else if (pin.length > 0) {
         alert(uiLang === "en" ? "Admin password must be at least 4 characters." : "অ্যাডমিন পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।");
         return;
       }
     }
-    if (syncEngine.hasEndpoint()) {
+    if (passwordChanged && syncEngine.hasEndpoint()) {
       syncEngine.updateRemotePasswords(nextManagerPin, nextAdminPin);
     }
     setProfileSavedMsg(true);
@@ -1202,12 +1205,15 @@ export default function ShowroomApp() {
     }
     let nextManagerPin = managerPin;
     let nextAdminPin = adminPin;
+    let passwordChanged = false;
     if (managerPinInputRef.current) {
       const mPin = managerPinInputRef.current.value.trim();
       if (mPin.length >= 4) {
         setManagerPin(mPin);
         nextManagerPin = mPin;
+        passwordChanged = true;
         localStorage.setItem("dsp_manager_pin", mPin);
+        managerPinInputRef.current.value = "";
       }
     }
     if (adminPinInputRef.current) {
@@ -1215,10 +1221,12 @@ export default function ShowroomApp() {
       if (pin.length >= 4) {
         setAdminPin(pin);
         nextAdminPin = pin;
+        passwordChanged = true;
         localStorage.setItem("dsp_admin_pin", pin);
+        adminPinInputRef.current.value = "";
       }
     }
-    if (syncEngine.hasEndpoint()) {
+    if (passwordChanged && syncEngine.hasEndpoint()) {
       syncEngine.updateRemotePasswords(nextManagerPin, nextAdminPin);
     }
     alert(uiLang === "en" ? "✓ Store profile & Google Sheet link saved! Testing sync..." : "✓ শোরুম প্রোফাইল ও গুগল শিট লিংক সেভ হয়েছে! সিঙ্ক পরীক্ষা করা হচ্ছে...");
@@ -2105,27 +2113,29 @@ export default function ShowroomApp() {
                     </div>
                     <div className="form-group">
                       <label style={{ fontWeight: 600, color: "var(--text-main)", fontSize: "0.85rem" }}>
-                        👤 {uiLang === "en" ? "Manager Password / PIN" : "ম্যানেজার পাসওয়ার্ড / পিন"}
+                        👤 {uiLang === "en" ? "New Manager Password (Optional)" : "ম্যানেজার পাসওয়ার্ড পরিবর্তন (ঐচ্ছিক)"}
                       </label>
                       <input
                         ref={managerPinInputRef}
                         type="password"
                         maxLength={16}
-                        defaultValue={managerPin}
-                        placeholder="যেমন: 1122"
+                        defaultValue=""
+                        autoComplete="new-password"
+                        placeholder={uiLang === "en" ? "Leave blank to keep current" : "বদলাতে চাইলে নতুন পাসওয়ার্ড লিখুন"}
                         className="sync-input-field"
                       />
                     </div>
                     <div className="form-group">
                       <label style={{ fontWeight: 600, color: "var(--text-main)", fontSize: "0.85rem" }}>
-                        🔐 {uiLang === "en" ? "Admin Password / Master PIN" : "অ্যাডমিন পাসওয়ার্ড / মাস্টার পিন"}
+                        🔐 {uiLang === "en" ? "New Admin Password (Optional)" : "অ্যাডমিন পাসওয়ার্ড পরিবর্তন (ঐচ্ছিক)"}
                       </label>
                       <input
                         ref={adminPinInputRef}
                         type="password"
                         maxLength={16}
-                        defaultValue={adminPin}
-                        placeholder="যেমন: 7788"
+                        defaultValue=""
+                        autoComplete="new-password"
+                        placeholder={uiLang === "en" ? "Leave blank to keep current" : "বদলাতে চাইলে নতুন পাসওয়ার্ড লিখুন"}
                         className="sync-input-field"
                       />
                     </div>
@@ -2277,7 +2287,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.2
+                        v2.9.3
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2355,16 +2365,6 @@ export default function ShowroomApp() {
               <span>📲</span>
               <span>{isStandaloneApp ? (uiLang === "en" ? "App Installed" : "অ্যাপ ইনস্টলড") : (uiLang === "en" ? "Install App" : "অ্যাপ ইনস্টল")}</span>
             </button>
-            <a
-              href={currentOrigin}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="footer-link-pill"
-              title={uiLang === "en" ? "Visit Official Website" : "অফিশিয়াল ওয়েবসাইট ভিজিট করুন"}
-            >
-              <span>🌐</span>
-              <span>{currentHostname}</span>
-            </a>
             <a
               href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
                 uiLang === "en"
