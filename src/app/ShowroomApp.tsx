@@ -1374,19 +1374,6 @@ export default function ShowroomApp() {
                     </button>
                   </div>
 
-                  {/* 15-Day Trial Status inside Dropdown */}
-                  <div className="pref-trial-box">
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "3px" }}>
-                      <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#fbbf24" }}>🎁 {uiLang === "en" ? "Software License" : "সফটওয়্যার লাইসেন্স"}</span>
-                      <span className="pref-trial-badge" style={{ fontSize: "0.68rem", fontWeight: 700, background: "rgba(245, 158, 11, 0.25)", color: "#fbbf24", padding: "1px 6px", borderRadius: "9999px", border: "1px solid rgba(245, 158, 11, 0.4)" }}>
-                        {uiLang === "en" ? "15-Day Trial" : "১৫ দিনের ট্রায়াল"}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", lineHeight: 1.35 }}>
-                      {uiLang === "en" ? "Full access unlocked. Test all features risk-free." : "সব ফিচার আনলক করা। ১৫ দিন সম্পূর্ণ ফ্রিতে পরখ করে দেখুন।"}
-                    </div>
-                  </div>
-
                   {/* Theme Picker (4 International Themes) */}
                   <div className="pref-item">
                     <span className="pref-item-label">🎨 {uiLang === "en" ? "App Theme" : "অ্যাপের থিম পছন্দ করুন"}</span>
@@ -2045,98 +2032,6 @@ export default function ShowroomApp() {
         {/* TAB 4: GOOGLE SHEETS SYNC SETTINGS */}
         {activeTab === "sync" && (
           <div className="sync-page-container">
-            {/* CARD 0: 15-DAY FREE TRIAL & SOFTWARE LICENSE */}
-            <div className="sync-card sync-card-trial">
-              <div className="sync-card-header">
-                <div className="sync-header-left">
-                  <div className="sync-card-icon sync-card-icon-amber">
-                    🎁
-                  </div>
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-                      <h2 className="sync-card-title">
-                        {t.trialCardTitle}
-                      </h2>
-                      <span className="sync-badge sync-badge-amber">
-                        {t.trialBadgeActive}
-                      </span>
-                    </div>
-                    <p className="sync-card-desc">
-                      {t.trialCardDesc}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="trial-features-grid">
-                <div className="trial-feature-item">
-                  <span className="trial-check">✓</span>
-                  <span>{t.trialFeature1}</span>
-                </div>
-                <div className="trial-feature-item">
-                  <span className="trial-check">✓</span>
-                  <span>{t.trialFeature2}</span>
-                </div>
-                <div className="trial-feature-item">
-                  <span className="trial-check">✓</span>
-                  <span>{t.trialFeature3}</span>
-                </div>
-                <div className="trial-feature-item">
-                  <span className="trial-check">✓</span>
-                  <span>{t.trialFeature4}</span>
-                </div>
-              </div>
-
-              <div className="trial-action-bar">
-                <div className="trial-contact-info">
-                  <span className="trial-contact-label">{t.trialContactLabel}</span>
-                  <span className="trial-contact-detail">
-                    {uiLang === "en"
-                      ? "A proud product of Digital Service Point (DSP). Contact for licensing, custom domain, and technical support."
-                      : "ডিজিটাল সার্ভিস পয়েন্ট (DSP)-এর একটি প্রোডাক্ট। লাইসেন্সিং, ডোমেইন কানেক্ট ও সহায়তার জন্য যোগাযোগ করুন।"}
-                  </span>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap", marginTop: "4px" }}>
-                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                      🌐 {uiLang === "en" ? "Website:" : "ওয়েবসাইট:"}
-                    </span>
-                    <a
-                      href={currentOrigin}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ fontSize: "0.76rem", color: "#60a5fa", fontWeight: 700, textDecoration: "underline" }}
-                      title={uiLang === "en" ? "Visit Official Website" : "অফিশিয়াল ওয়েবসাইট ভিজিট করুন"}
-                    >
-                      {currentHostname}
-                    </a>
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    onClick={handleInstallClick}
-                    className="footer-link-pill footer-link-install cursor-pointer"
-                    style={{ padding: "0.55rem 0.95rem", fontSize: "0.82rem" }}
-                    title={uiLang === "en" ? "Install as App on Mobile or POS Terminal" : "মোবাইল বা পিওএস মেশিনে অ্যাপ হিসেবে ইনস্টল করুন"}
-                  >
-                    <span>📲</span> <span>{isStandaloneApp ? (uiLang === "en" ? "App Installed" : "অ্যাপ ইনস্টলড") : (uiLang === "en" ? "Install App" : "অ্যাপ ইনস্টল")}</span>
-                  </button>
-                <a
-                  href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
-                    uiLang === "en"
-                      ? "Hello Digital Service Point, I am using DSP ePOS and would like to inquire about full license & support."
-                      : "আসসালামু আলাইকুম ডিজিটাল সার্ভিস পয়েন্ট, আমি DSP ePOS সফটওয়্যারটির লাইসেন্স ও সহায়তা সংক্রান্ত বিষয়ে যোগাযোগ করছি।"
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-trial-buy cursor-pointer"
-                  title={uiLang === "en" ? "Contact Digital Service Point on WhatsApp" : "ডিজিটাল সার্ভিস পয়েন্টের সাথে হোয়াটসঅ্যাপে যোগাযোগ করুন"}
-                >
-                  <span>💬</span> <span>{t.trialBuyBtn}</span>
-                </a>
-                </div>
-              </div>
-            </div>
-
             {/* CARD 1: Google Sheets 2-Way Live Sync Config */}
             <div className="sync-card sync-card-emerald">
               <div className="sync-card-header">
@@ -2382,7 +2277,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.1
+                        v2.9.2
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2451,16 +2346,6 @@ export default function ShowroomApp() {
             </div>
           </div>
           <div className="footer-links">
-            <button
-              type="button"
-              onClick={() => handleTabClick("sync")}
-              className="trial-header-badge cursor-pointer"
-              style={{ padding: "0.42rem 0.85rem", fontSize: "0.78rem" }}
-              title={uiLang === "en" ? "15-Day Free Trial Active. Click for license details" : "১৫ দিনের ফ্রি ট্রায়াল সক্রিয়। লাইসেন্স বিস্তারিত দেখতে ক্লিক করুন"}
-            >
-              <span>🎁</span>
-              <span>{t.trialBadge}</span>
-            </button>
             <button
               type="button"
               onClick={handleInstallClick}
