@@ -6,7 +6,6 @@ import { syncEngine } from "@/lib/sync/sync-engine";
 import { printBridge } from "@/lib/print/print-bridge";
 import { initPWA } from "@/lib/pwa/pwa-client";
 import { TransactionRecord, DailySummaryRow } from "@/lib/db/types";
-import { GAS_CODE_TEMPLATE } from "@/lib/gas-template";
 import {
   UiLang,
   DigitMode,
@@ -65,6 +64,15 @@ export default function ShowroomApp() {
   // Active Tab State (Explicit and reliable)
   const [activeTab, setActiveTab] = useState<"counter" | "monthly" | "purchase" | "sync">("counter");
   const [gasCopied, setGasCopied] = useState(false);
+
+  // Server-Verified Super Admin Lock (protects Apps Script URL & Setup Code; memory-only, auto-locks)
+  const [superAdminUnlocked, setSuperAdminUnlocked] = useState<boolean>(false);
+  const [superAdminGasCode, setSuperAdminGasCode] = useState<string>("");
+  const [isSuperAdminModalOpen, setIsSuperAdminModalOpen] = useState<boolean>(false);
+  const [superAdminPasswordInput, setSuperAdminPasswordInput] = useState<string>("");
+  const [showSuperAdminPassword, setShowSuperAdminPassword] = useState<boolean>(false);
+  const [superAdminError, setSuperAdminError] = useState<string>("");
+  const [isSuperAdminVerifying, setIsSuperAdminVerifying] = useState<boolean>(false);
 
   // Dynamic Hostname & Domain Detection (Adapts automatically when custom domain is connected)
   const [currentOrigin, setCurrentOrigin] = useState("https://dspepos.vercel.app");
@@ -488,13 +496,33 @@ export default function ShowroomApp() {
     };
   }, []);
 
-  // When active tab changes, refresh relevant DOM data and auto-focus if logged in
+  const lockSuperAdmin = () => {
+    setSuperAdminUnlocked(false);
+    setSuperAdminGasCode("");
+    setSuperAdminPasswordInput("");
+    setShowSuperAdminPassword(false);
+    setSuperAdminError("");
+    setIsSuperAdminModalOpen(false);
+    setGasCopied(false);
+  };
+
+  // When active tab changes, refresh relevant DOM data, auto-focus, and auto-lock Super Admin
   useEffect(() => {
     refreshAllData();
     if (activeTab === "counter" && userRoleRef.current !== "guest") {
       setTimeout(() => saleAmountInputRef.current?.focus(), 50);
     }
+    if (activeTab !== "sync") {
+      lockSuperAdmin();
+    }
   }, [activeTab]);
+
+  // Auto-lock Super Admin immediately if user logs out or switches away from Admin role
+  useEffect(() => {
+    if (userRole !== "admin") {
+      lockSuperAdmin();
+    }
+  }, [userRole]);
 
   // Refresh All Tables & KPI Badges (Direct DOM - 0ms React overhead)
   const refreshAllData = async () => {
@@ -1182,60 +1210,69 @@ export default function ShowroomApp() {
     setTimeout(() => setProfileSavedMsg(false), 3000);
   };
 
+  const handleSuperAdminUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const pwd = superAdminPasswordInput.trim();
+    if (!pwd) {
+      setSuperAdminError(uiLang === "en" ? "Please enter Super Admin password." : "সুপার অ্যাডমিন পাসওয়ার্ড দিন।");
+      return;
+    }
+    setIsSuperAdminVerifying(true);
+    setSuperAdminError("");
+    try {
+      const res = await fetch("/api/super-admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pwd }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.unlocked) {
+        setSuperAdminError(
+          uiLang === "en"
+            ? "Incorrect Super Admin password!"
+            : (data?.error || "ভুল সুপার অ্যাডমিন পাসওয়ার্ড!")
+        );
+        setSuperAdminPasswordInput("");
+        return;
+      }
+      setSuperAdminGasCode(typeof data.gasCode === "string" ? data.gasCode : "");
+      setSuperAdminUnlocked(true);
+      setSuperAdminPasswordInput("");
+      setShowSuperAdminPassword(false);
+      setSuperAdminError("");
+      setIsSuperAdminModalOpen(false);
+    } catch {
+      setSuperAdminError(
+        uiLang === "en"
+          ? "Network error! Please check internet connection and try again."
+          : "ইন্টারনেট সংযোগের সমস্যা! অনুগ্রহ করে আবার চেষ্টা করুন।"
+      );
+    } finally {
+      setIsSuperAdminVerifying(false);
+    }
+  };
+
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!superAdminUnlocked) {
+      alert(uiLang === "en" ? "Super Admin unlock required!" : "গুগল শিট লিংক পরিবর্তনের জন্য সুপার অ্যাডমিন আনলক প্রয়োজন!");
+      return;
+    }
     if (gasUrlInputRef.current) {
       const url = gasUrlInputRef.current.value.trim();
       syncEngine.setEndpointUrl(url);
     }
-    if (shopNameInputRef.current) {
-      const name = shopNameInputRef.current.value.trim() || "ডিজিটাল সার্ভিস পয়েন্ট";
-      setShopName(name);
-      localStorage.setItem("dsp_shop_name", name);
-    }
-    if (shopSubtitleInputRef.current) {
-      const sub = shopSubtitleInputRef.current.value.trim() || "DSP ePOS";
-      setShopSubtitle(sub);
-      localStorage.setItem("dsp_shop_subtitle", sub);
-    }
-    if (shopPhoneInputRef.current) {
-      const phone = shopPhoneInputRef.current.value.trim();
-      setShopPhone(phone);
-      localStorage.setItem("dsp_shop_phone", phone);
-    }
-    let nextManagerPin = managerPin;
-    let nextAdminPin = adminPin;
-    let passwordChanged = false;
-    if (managerPinInputRef.current) {
-      const mPin = managerPinInputRef.current.value.trim();
-      if (mPin.length >= 4) {
-        setManagerPin(mPin);
-        nextManagerPin = mPin;
-        passwordChanged = true;
-        localStorage.setItem("dsp_manager_pin", mPin);
-        managerPinInputRef.current.value = "";
-      }
-    }
-    if (adminPinInputRef.current) {
-      const pin = adminPinInputRef.current.value.trim();
-      if (pin.length >= 4) {
-        setAdminPin(pin);
-        nextAdminPin = pin;
-        passwordChanged = true;
-        localStorage.setItem("dsp_admin_pin", pin);
-        adminPinInputRef.current.value = "";
-      }
-    }
-    if (passwordChanged && syncEngine.hasEndpoint()) {
-      syncEngine.updateRemotePasswords(nextManagerPin, nextAdminPin);
-    }
-    alert(uiLang === "en" ? "✓ Store profile & Google Sheet link saved! Testing sync..." : "✓ শোরুম প্রোফাইল ও গুগল শিট লিংক সেভ হয়েছে! সিঙ্ক পরীক্ষা করা হচ্ছে...");
+    alert(uiLang === "en" ? "✓ Google Apps Script link saved! Testing sync..." : "✓ গুগল অ্যাপস স্ক্রিপ্ট লিংক সেভ হয়েছে! সিঙ্ক পরীক্ষা করা হচ্ছে...");
     syncEngine.triggerSync();
   };
 
   const handleCopyGasCode = async () => {
+    if (!superAdminUnlocked || !superAdminGasCode) {
+      alert(uiLang === "en" ? "Super Admin unlock required!" : "কোড কপি করতে সুপার অ্যাডমিন আনলক করুন।");
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(GAS_CODE_TEMPLATE);
+      await navigator.clipboard.writeText(superAdminGasCode);
       setGasCopied(true);
       setTimeout(() => setGasCopied(false), 3000);
       alert("✓ গুগল অ্যাপস স্ক্রিপ্ট কোডটি ক্লিপবোর্ডে কপি হয়েছে! আপনার শিটের Apps Script এডিটরে পেস্ট করে সেভ করুন।");
@@ -2061,14 +2098,14 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
-              <form onSubmit={handleSaveSettings}>
+              <div>
                 {/* Safe multi-showroom alert if Google Sheet is not configured */}
                 {!syncEngine.hasEndpoint() && (
                   <div style={{ backgroundColor: "rgba(245, 158, 11, 0.15)", border: "1px solid #f59e0b", borderRadius: "8px", padding: "0.85rem 1rem", marginBottom: "1.25rem", color: "#fbbf24", fontSize: "0.85rem", lineHeight: "1.5" }}>
-                    <strong>⚠️ {uiLang === "en" ? "Fresh Device / New Showroom Setup:" : "নতুন ডিভাইস বা নতুন শোরুম সেটআপ:"}</strong><br />
+                    <strong>⚠️ {uiLang === "en" ? "New Device / Showroom Cloud Sync Not Linked:" : "নতুন ডিভাইস বা গুগল শিট সংযুক্ত নেই:"}</strong><br />
                     {uiLang === "en"
-                      ? "This device is not connected to any Google Sheet yet. Paste your own Apps Script URL below to sync your shop data securely."
-                      : "এই ডিভাইসে এখনও কোনো গুগল শিট লিংক যুক্ত করা হয়নি। আপনার শোরুমের হিসাব সম্পূর্ণ আলাদা ও নিরাপদ রাখতে নিচে আপনার গুগল শিটের Apps Script লিংকটি বসিয়ে 'সেভ ও টেস্ট সিঙ্ক' চাপুন।"}
+                      ? "This device is not connected to a Google Sheet yet. Please unlock Developer / Super Admin Setup below (or contact Digital Service Point support)."
+                      : "এই ডিভাইসে এখনও গুগল শিট সংযুক্ত করা হয়নি। সংযুক্ত করার জন্য নিচের সুপার অ্যাডমিন অপশন আনলক করুন অথবা ডিজিটাল সার্ভিস পয়েন্ট সাপোর্ট টিমের সাথে যোগাযোগ করুন।"}
                   </div>
                 )}
 
@@ -2176,32 +2213,35 @@ export default function ShowroomApp() {
                   </div>
                 </div>
 
-                <div className="form-group">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
-                    <label style={{ fontWeight: 600, color: "var(--text-main)" }}>
-                      🔗 {t.gasUrlLabel}
-                    </label>
-                    <span style={{ fontSize: "11px", color: "var(--text-muted)", fontFamily: "monospace" }}>
-                      {t.gasEndpointLabel}
-                    </span>
+                {/* Shop Admin Cloud Sync Status Bar (Does not expose Apps Script URL) */}
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "0.85rem",
+                    padding: "0.85rem 1rem",
+                    borderRadius: "10px",
+                    backgroundColor: syncEngine.hasEndpoint() ? "rgba(16, 185, 129, 0.09)" : "rgba(245, 158, 11, 0.09)",
+                    border: syncEngine.hasEndpoint() ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid rgba(245, 158, 11, 0.35)",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                    <span style={{ fontSize: "1.15rem" }}>{syncEngine.hasEndpoint() ? "✅" : "⏳"}</span>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: "0.9rem", color: syncEngine.hasEndpoint() ? "#34d399" : "#fbbf24" }}>
+                        {syncEngine.hasEndpoint()
+                          ? (uiLang === "en" ? "Google Sheet Cloud Sync Connected" : "গুগল শিট ক্লাউড সিঙ্ক সংযুক্ত আছে")
+                          : (uiLang === "en" ? "Google Sheet Sync Pending Setup" : "গুগল শিট সিঙ্ক সেটআপ বাকি আছে")}
+                      </div>
+                      <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                        {syncEngine.hasEndpoint()
+                          ? (uiLang === "en" ? "Your shop records automatically sync every 5 seconds." : "আপনার দোকানের সব হিসাব প্রতি ৫ সেকেন্ডে স্বয়ংক্রিয়ভাবে গুগল শিটে ব্যাকআপ হচ্ছে।")
+                          : (uiLang === "en" ? "Super Admin setup is required to link a Google Sheet." : "গুগল শিট যুক্ত করতে সুপার অ্যাডমিন সেটআপ প্রয়োজন।")}
+                      </div>
+                    </div>
                   </div>
-                  <input
-                    ref={gasUrlInputRef}
-                    type="url"
-                    defaultValue={syncEngine.getEndpointUrl()}
-                    placeholder={t.gasUrlPlaceholder}
-                    className="sync-input-field"
-                    required
-                  />
-                  <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
-                    {t.gasUrlHint}
-                  </p>
-                </div>
-
-                <div className="sync-button-group">
-                  <button type="submit" className="btn-sync-submit">
-                    <span>💾</span> {t.saveAndTestSyncBtn}
-                  </button>
                   <button
                     type="button"
                     onClick={() => syncEngine.triggerSync()}
@@ -2210,69 +2250,208 @@ export default function ShowroomApp() {
                     <span>🔄</span> {t.syncNowBtn}
                   </button>
                 </div>
-              </form>
-            </div>
-
-            {/* CARD 2: Step-by-Step Setup Guide */}
-            <div className="sync-card">
-              <div className="sync-card-header" style={{ borderBottom: "1px solid var(--border-color)", paddingBottom: "1rem" }}>
-                <div className="sync-header-left">
-                  <div className="sync-card-icon sync-card-icon-blue">
-                    📋
-                  </div>
-                  <div>
-                    <h3 className="sync-card-title">{t.syncCard2Title}</h3>
-                    <p className="sync-card-desc">{t.syncCard2Desc}</p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleCopyGasCode}
-                  className="btn-copy-code"
-                >
-                  <span>📋</span> {gasCopied ? t.copiedCodeBtn : t.copyCodeBtn}
-                </button>
-              </div>
-
-              <div className="sync-steps-grid">
-                {/* Step 1 */}
-                <div className="sync-step-box">
-                  <div className="sync-step-num">{formatDigitString("01", digitMode)}</div>
-                  <div className="sync-step-content">
-                    <h4>{t.step1Title}</h4>
-                    <p>{t.step1Desc}</p>
-                  </div>
-                </div>
-
-                {/* Step 2 */}
-                <div className="sync-step-box">
-                  <div className="sync-step-num">{formatDigitString("02", digitMode)}</div>
-                  <div className="sync-step-content">
-                    <h4>{t.step2Title}</h4>
-                    <p>{t.step2Desc}</p>
-                  </div>
-                </div>
-
-                {/* Step 3 */}
-                <div className="sync-step-box">
-                  <div className="sync-step-num">{formatDigitString("03", digitMode)}</div>
-                  <div className="sync-step-content">
-                    <h4>{t.step3Title}</h4>
-                    <p>{t.step3Desc}</p>
-                  </div>
-                </div>
-
-                {/* Step 4 */}
-                <div className="sync-step-box">
-                  <div className="sync-step-num">{formatDigitString("04", digitMode)}</div>
-                  <div className="sync-step-content">
-                    <h4>{t.step4Title}</h4>
-                    <p>{t.step4Desc}</p>
-                  </div>
-                </div>
               </div>
             </div>
+
+            {/* SUPER ADMIN PROTECTED SECTION: Apps Script Endpoint & Code Setup */}
+            {!superAdminUnlocked ? (
+              <div className="sync-card" style={{ borderColor: "rgba(99, 102, 241, 0.38)" }}>
+                <div className="sync-row-layout">
+                  <div className="sync-header-left">
+                    <div
+                      className="sync-card-icon"
+                      style={{
+                        background: "rgba(99, 102, 241, 0.16)",
+                        color: "#818cf8",
+                        border: "1px solid rgba(99, 102, 241, 0.35)",
+                      }}
+                    >
+                      🛡️
+                    </div>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                        <h3 style={{ fontSize: "1.02rem", fontWeight: 700, color: "#a5b4fc" }}>
+                          {uiLang === "en" ? "Developer & Apps Script Configuration" : "সিস্টেম ও Apps Script কনফিগারেশন"}
+                        </h3>
+                        <span
+                          className="sync-badge"
+                          style={{
+                            background: "rgba(99, 102, 241, 0.16)",
+                            color: "#c7d2fe",
+                            border: "1px solid rgba(99, 102, 241, 0.4)",
+                          }}
+                        >
+                          🔒 {uiLang === "en" ? "Super Admin Locked" : "সুপার অ্যাডমিন লকড"}
+                        </span>
+                      </div>
+                      <p className="sync-card-desc" style={{ maxWidth: "580px", marginTop: "4px" }}>
+                        {uiLang === "en"
+                          ? "Google Apps Script URL binding and backend script setup are strictly protected for Digital Service Point Super Admin."
+                          : "গুগল শিটের Apps Script লিংক সংযুক্ত করা ও অটো-সেটআপ কোড শুধুমাত্র ডেভেলপার / সুপার অ্যাডমিনের জন্য সংরক্ষিত।"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSuperAdminPasswordInput("");
+                      setSuperAdminError("");
+                      setShowSuperAdminPassword(false);
+                      setIsSuperAdminModalOpen(true);
+                    }}
+                    className="btn-sync-submit cursor-pointer"
+                    style={{
+                      background: "linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)",
+                      boxShadow: "0 4px 12px rgba(79, 70, 229, 0.35)",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <span>🔓</span> {uiLang === "en" ? "Super Admin Unlock" : "সুপার অ্যাডমিন আনলক"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* UNLOCKED CARD A: Apps Script Endpoint Config */}
+                <div className="sync-card" style={{ borderColor: "rgba(16, 185, 129, 0.55)" }}>
+                  <div className="sync-card-header" style={{ borderBottom: "1px solid var(--border-color)", paddingBottom: "1rem" }}>
+                    <div className="sync-header-left">
+                      <div
+                        className="sync-card-icon"
+                        style={{
+                          background: "rgba(16, 185, 129, 0.18)",
+                          color: "#34d399",
+                          border: "1px solid rgba(16, 185, 129, 0.4)",
+                        }}
+                      >
+                        🔓
+                      </div>
+                      <div>
+                        <h3 className="sync-card-title" style={{ color: "#34d399" }}>
+                          {uiLang === "en" ? "Super Admin Mode Unlocked" : "সুপার অ্যাডমিন মোড চালু আছে"}
+                          <span className="sync-badge sync-badge-emerald">
+                            {uiLang === "en" ? "Auto-Locks on Exit" : "অটো-লক সুরক্ষিত"}
+                          </span>
+                        </h3>
+                        <p className="sync-card-desc">
+                          {uiLang === "en"
+                            ? "Configure this device's Google Apps Script Web App URL or copy the backend script below. Click Lock when done."
+                            : "এই ডিভাইসের জন্য গুগল শিটের Apps Script লিংক সেট করুন অথবা নিচ থেকে ব্যাকএন্ড কোড কপি করুন। কাজ শেষে লক করে দিন।"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={lockSuperAdmin}
+                      className="btn-danger-action cursor-pointer"
+                      style={{ whiteSpace: "nowrap" }}
+                    >
+                      <span>🔒</span> {uiLang === "en" ? "Lock Now" : "এখনই লক করুন"}
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSaveSettings} style={{ marginTop: "1rem" }}>
+                    <div className="form-group">
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+                        <label style={{ fontWeight: 600, color: "var(--text-main)" }}>
+                          🔗 {t.gasUrlLabel}
+                        </label>
+                        <span style={{ fontSize: "11px", color: "var(--text-muted)", fontFamily: "monospace" }}>
+                          {t.gasEndpointLabel}
+                        </span>
+                      </div>
+                      <input
+                        ref={gasUrlInputRef}
+                        type="url"
+                        defaultValue={syncEngine.getEndpointUrl()}
+                        placeholder={t.gasUrlPlaceholder}
+                        className="sync-input-field"
+                        required
+                      />
+                      <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
+                        {t.gasUrlHint}
+                      </p>
+                    </div>
+
+                    <div className="sync-button-group">
+                      <button type="submit" className="btn-sync-submit">
+                        <span>💾</span> {t.saveAndTestSyncBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => syncEngine.triggerSync()}
+                        className="btn-sync-now"
+                      >
+                        <span>🔄</span> {t.syncNowBtn}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                {/* UNLOCKED CARD B: Step-by-Step Setup Guide & Server-Delivered Code Copy */}
+                <div className="sync-card">
+                  <div className="sync-card-header" style={{ borderBottom: "1px solid var(--border-color)", paddingBottom: "1rem" }}>
+                    <div className="sync-header-left">
+                      <div className="sync-card-icon sync-card-icon-blue">
+                        📋
+                      </div>
+                      <div>
+                        <h3 className="sync-card-title">{t.syncCard2Title}</h3>
+                        <p className="sync-card-desc">{t.syncCard2Desc}</p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyGasCode}
+                      className="btn-copy-code"
+                    >
+                      <span>📋</span> {gasCopied ? t.copiedCodeBtn : t.copyCodeBtn}
+                    </button>
+                  </div>
+
+                  <div className="sync-steps-grid">
+                    {/* Step 1 */}
+                    <div className="sync-step-box">
+                      <div className="sync-step-num">{formatDigitString("01", digitMode)}</div>
+                      <div className="sync-step-content">
+                        <h4>{t.step1Title}</h4>
+                        <p>{t.step1Desc}</p>
+                      </div>
+                    </div>
+
+                    {/* Step 2 */}
+                    <div className="sync-step-box">
+                      <div className="sync-step-num">{formatDigitString("02", digitMode)}</div>
+                      <div className="sync-step-content">
+                        <h4>{t.step2Title}</h4>
+                        <p>{t.step2Desc}</p>
+                      </div>
+                    </div>
+
+                    {/* Step 3 */}
+                    <div className="sync-step-box">
+                      <div className="sync-step-num">{formatDigitString("03", digitMode)}</div>
+                      <div className="sync-step-content">
+                        <h4>{t.step3Title}</h4>
+                        <p>{t.step3Desc}</p>
+                      </div>
+                    </div>
+
+                    {/* Step 4 */}
+                    <div className="sync-step-box">
+                      <div className="sync-step-num">{formatDigitString("04", digitMode)}</div>
+                      <div className="sync-step-content">
+                        <h4>{t.step4Title}</h4>
+                        <p>{t.step4Desc}</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
 
             {/* CARD 3: Version Update & Cache Refresh */}
             <div className="sync-card sync-card-amber">
@@ -2287,7 +2466,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.3
+                        v2.9.4
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2464,6 +2643,137 @@ export default function ShowroomApp() {
                 {uiLang === "en" ? "Close" : "বুঝেছি / বন্ধ করুন"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUPER ADMIN UNLOCK MODAL (Server-Verified) */}
+      {isSuperAdminModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!isSuperAdminVerifying) {
+              setIsSuperAdminModalOpen(false);
+              setSuperAdminPasswordInput("");
+              setSuperAdminError("");
+              setShowSuperAdminPassword(false);
+            }
+          }}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: "430px", borderColor: "rgba(99, 102, 241, 0.55)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+                <span style={{ fontSize: "1.5rem" }}>🛡️</span>
+                <div>
+                  <h3 style={{ fontSize: "1.08rem", fontWeight: 700, color: "#a5b4fc" }}>
+                    {uiLang === "en" ? "Super Admin Unlock" : "সুপার অ্যাডমিন আনলক"}
+                  </h3>
+                  <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                    {uiLang === "en"
+                      ? "Developer access for Apps Script URL & Setup Code"
+                      : "Apps Script লিংক ও ব্যাকএন্ড কোড সেটআপের জন্য ডেভেলপার পাসওয়ার্ড দিন"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSuperAdminVerifying}
+                onClick={() => {
+                  setIsSuperAdminModalOpen(false);
+                  setSuperAdminPasswordInput("");
+                  setSuperAdminError("");
+                  setShowSuperAdminPassword(false);
+                }}
+                className="modal-close-btn"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSuperAdminUnlock} style={{ marginTop: "1.1rem" }}>
+              <div style={{ position: "relative", marginBottom: "0.75rem" }}>
+                <input
+                  type={showSuperAdminPassword ? "text" : "password"}
+                  autoFocus
+                  autoComplete="off"
+                  value={superAdminPasswordInput}
+                  onChange={(e) => {
+                    setSuperAdminPasswordInput(e.target.value);
+                    setSuperAdminError("");
+                  }}
+                  placeholder={uiLang === "en" ? "Enter Super Admin password" : "সুপার অ্যাডমিন পাসওয়ার্ড লিখুন"}
+                  className="sync-input-field"
+                  style={{
+                    paddingRight: "2.8rem",
+                    borderColor: superAdminError ? "#ef4444" : "rgba(99, 102, 241, 0.5)",
+                    fontSize: "0.95rem",
+                  }}
+                  disabled={isSuperAdminVerifying}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSuperAdminPassword((prev) => !prev)}
+                  title={showSuperAdminPassword ? "লুকান" : "দেখুন"}
+                  style={{
+                    position: "absolute",
+                    right: "0.65rem",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    background: "transparent",
+                    border: "none",
+                    color: "var(--text-muted)",
+                    cursor: "pointer",
+                    fontSize: "1rem",
+                    padding: "0.2rem",
+                  }}
+                >
+                  {showSuperAdminPassword ? "🙈" : "👁️"}
+                </button>
+              </div>
+
+              {superAdminError && (
+                <p style={{ color: "#f87171", fontSize: "0.84rem", marginBottom: "0.8rem", fontWeight: 600 }}>
+                  ⚠️ {superAdminError}
+                </p>
+              )}
+
+              <div style={{ display: "flex", gap: "0.6rem", marginTop: "0.5rem" }}>
+                <button
+                  type="submit"
+                  disabled={isSuperAdminVerifying}
+                  className="btn-primary cursor-pointer"
+                  style={{
+                    flex: 1,
+                    padding: "0.7rem",
+                    background: "linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)",
+                    fontWeight: 700,
+                    opacity: isSuperAdminVerifying ? 0.7 : 1,
+                  }}
+                >
+                  {isSuperAdminVerifying
+                    ? (uiLang === "en" ? "⏳ Verifying..." : "⏳ যাচাই করা হচ্ছে...")
+                    : (uiLang === "en" ? "🔓 Unlock Config" : "🔓 আনলক করুন")}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSuperAdminVerifying}
+                  onClick={() => {
+                    setIsSuperAdminModalOpen(false);
+                    setSuperAdminPasswordInput("");
+                    setSuperAdminError("");
+                    setShowSuperAdminPassword(false);
+                  }}
+                  className="btn-secondary cursor-pointer"
+                  style={{ padding: "0.7rem 1rem" }}
+                >
+                  {uiLang === "en" ? "Cancel" : "বাতিল"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
