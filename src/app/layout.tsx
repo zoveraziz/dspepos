@@ -6,7 +6,8 @@ export const metadata: Metadata = {
   description: "ডিজিটাল সার্ভিস পয়েন্ট সেলস কাউন্টার এবং দৈনিক ক্রয়-বিক্রয় ও স্টক হিসাব",
   manifest: "/manifest.json",
   icons: {
-    icon: "/icon.svg",
+    icon: "/favicon.png",
+    shortcut: "/favicon.png",
     apple: "/icon-192.png",
   },
   appleWebApp: {

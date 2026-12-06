@@ -1411,7 +1411,9 @@ export default function ShowroomApp() {
       <header className="app-header">
         <div className="header-inner">
           <div className="header-brand">
-            <span className="brand-badge">DSP</span>
+            <span className="brand-logo-wrap" title="Digital Service Point — DSP ePOS">
+              <img src="/dsp-logo-mark.png" alt="DSP Logo" className="brand-logo-img" />
+            </span>
             <div className="header-brand-text">
               <h1 className="header-brand-name">{shopName}</h1>
               {shopSubtitle && (
@@ -2661,7 +2663,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.8
+                        v2.9.9
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
@@ -2719,7 +2721,9 @@ export default function ShowroomApp() {
       <footer className="app-footer">
         <div className="footer-inner">
           <div className="footer-brand">
-            <span className="brand-badge">DSP</span>
+            <span className="footer-logo-wrap" title="Digital Service Point">
+              <img src="/dsp-logo-full.png" alt="Digital Service Point Logo" className="footer-logo-img" />
+            </span>
             <div>
               <p className="footer-title">
                 {t.proprietorTitle}

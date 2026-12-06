@@ -1,9 +1,11 @@
 // ডিজিটাল সার্ভিস পয়েন্ট DSP ePOS Service Worker
-const CACHE_VERSION = "dsp-epos-v2.9.8";
+const CACHE_VERSION = "dsp-epos-v2.9.9";
 const PRECACHE_ASSETS = [
   "/",
   "/manifest.json",
-  "/icon.svg",
+  "/dsp-logo-mark.png",
+  "/dsp-logo-full.png",
+  "/favicon.png",
   "/icon-192.png",
   "/icon-512.png",
   "/sqlite/sqlite3.wasm",
