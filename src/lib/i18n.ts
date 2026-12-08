@@ -82,7 +82,7 @@ export const translations = {
     kpiSales: "আজকের বিক্রি",
     kpiPurchase: "আজকের মাল ক্রয়",
     kpiCustomers: "আজকের কাস্টমার",
-    kpiSpeed: "আজকের নিট ক্যাশ",
+    kpiSpeed: "বর্তমান অবশিষ্ট স্টক",
 
     // Tabs
     tabCounter: "সেলস কাউন্টার",
@@ -216,7 +216,7 @@ export const translations = {
     kpiSales: "Today's Sales",
     kpiPurchase: "Today's Purchases",
     kpiCustomers: "Today's Customers",
-    kpiSpeed: "Today's Net Cash",
+    kpiSpeed: "Remaining Stock",
 
     // Tabs
     tabCounter: "Sales Counter",

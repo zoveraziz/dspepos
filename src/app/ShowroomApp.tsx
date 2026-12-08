@@ -594,10 +594,11 @@ export default function ShowroomApp() {
       if (tableTotalSaleRef.current) tableTotalSaleRef.current.textContent = formatCurrency(todaySalesTotal, curDigits);
       if (liveTodayPurchaseRef.current) liveTodayPurchaseRef.current.textContent = formatCurrency(todayPurchaseTotal, curDigits);
       if (liveCustomerCountRef.current) liveCustomerCountRef.current.textContent = formatCustomerCount(sales.length, curDigits, curLang);
-      if (liveNetCashRef.current) liveNetCashRef.current.textContent = formatCurrency(todaySalesTotal - todayPurchaseTotal, curDigits);
 
-      // 4. Load Combined Monthly Sheet Table (with Month's Opening Stock)
+      // 4. Load Combined Monthly Sheet Table (with Month's Opening Stock) & update live Remaining Stock KPI
       const summaries = await dbManager.getDailySummaries(openingStockRef.current);
+      const currentRemainingStock = summaries.length > 0 ? summaries[0].remaining_stock : openingStockRef.current;
+      if (liveNetCashRef.current) liveNetCashRef.current.textContent = formatCurrency(currentRemainingStock, curDigits);
       renderMonthlySummaries(summaries);
     } catch (e) {
       console.error("[ePOS] Failed to refresh data:", e);
@@ -987,9 +988,10 @@ export default function ShowroomApp() {
     try {
       const todaySales = await dbManager.getTodaySales();
       const todayPurchases = await dbManager.getTodayPurchases();
+      const summaries = await dbManager.getDailySummaries(openingStockRef.current);
       const totalSale = todaySales.reduce((acc, curr) => acc + curr.amount, 0);
       const totalPurchase = todayPurchases.reduce((acc, curr) => acc + curr.amount, 0);
-      const netCash = totalSale - totalPurchase;
+      const remainingStock = summaries.length > 0 ? summaries[0].remaining_stock : openingStockRef.current;
       const custCount = todaySales.length;
 
       const todayStr = dbManager.getTodayDateString();
@@ -1001,7 +1003,7 @@ export default function ShowroomApp() {
 
       const saleStr = formatCurrency(totalSale, curDigits);
       const purchStr = formatCurrency(totalPurchase, curDigits);
-      const netStr = formatCurrency(netCash, curDigits);
+      const stockStr = formatCurrency(remainingStock, curDigits);
       const custStr = formatCustomerCount(custCount, curDigits, curLang);
 
       const msg = [
@@ -1012,7 +1014,7 @@ export default function ShowroomApp() {
         `💰 *${curLang === "en" ? "Total Sales" : "আজকের মোট বিক্রি"}:* ${saleStr}`,
         `📦 *${curLang === "en" ? "Total Purchases" : "আজকের মাল ক্রয়"}:* ${purchStr}`,
         `👥 *${curLang === "en" ? "Total Customers" : "মোট কাস্টমার"}:* ${custStr}`,
-        `💵 *${curLang === "en" ? "Net Cash Balance" : "আজকের নিট ক্যাশ"}:* ${netStr}`,
+        `📈 *${curLang === "en" ? "Remaining Stock" : "বর্তমান অবশিষ্ট স্টক"}:* ${stockStr}`,
         `━━━━━━━━━━━━━━━━━━━━`,
         `✅ *${shopName} ePOS System*`,
       ].join("\n");
@@ -2663,7 +2665,7 @@ export default function ShowroomApp() {
                         {t.syncCard3Title}
                       </h3>
                       <span className="sync-badge sync-badge-amber">
-                        v2.9.9
+                        v2.9.10
                       </span>
                     </div>
                     <p className="sync-card-desc" style={{ maxWidth: "560px", marginTop: "4px" }}>
