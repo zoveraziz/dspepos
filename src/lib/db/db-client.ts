@@ -1,14 +1,34 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 
-function normalizeDate(d: any): string {
+function extractDateFromId(id: any): string {
+  const m = String(id || "").trim().match(/^DSP-(\d{2})(\d{2})(\d{2})-[SP]/i);
+  if (!m) return "";
+  const year = 2000 + parseInt(m[1], 10);
+  const month = parseInt(m[2], 10);
+  const day = parseInt(m[3], 10);
+  if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    return `${year}-${m[2]}-${m[3]}`;
+  }
+  return "";
+}
+
+function normalizeDate(d: any, recordId?: any): string {
+  const idDate = extractDateFromId(recordId);
+  if (idDate) return idDate;
   if (!d) return "";
   const str = String(d).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
   const parts = str.split(/[\/\-.]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
-    if (parts[2].length === 4) return `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
+    if (parts[2].length === 4) {
+      const a = parseInt(parts[0], 10);
+      const b = parseInt(parts[1], 10);
+      if (a > 12) return `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
+      if (b > 12) return `${parts[2]}-${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
+      return `${parts[2]}-${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
+    }
   }
   const dateObj = new Date(str);
   if (!isNaN(dateObj.getTime())) {
@@ -571,7 +591,7 @@ class DatabaseManager {
         });
       } else {
         const amt = Number(item.amount) || 0;
-        const dateStr = normalizeDate(item.date);
+        const dateStr = normalizeDate(item.date, item.id);
         const timeStr = normalizeTime(item.time);
         // Never allow invalid/empty server entries to overwrite valid local data
         if (amt <= 0 || !dateStr || dateStr.length !== 10) continue;
@@ -633,7 +653,7 @@ class DatabaseManager {
         });
       } else {
         const amt = Number(item.amount) || 0;
-        const dateStr = normalizeDate(item.date);
+        const dateStr = normalizeDate(item.date, item.id);
         const timeStr = normalizeTime(item.time);
         if (amt <= 0 || !dateStr || dateStr.length !== 10) continue;
 

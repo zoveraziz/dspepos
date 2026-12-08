@@ -20,23 +20,41 @@ function parseAmount(val) {
   return parseFloat(s) || 0;
 }
 
-function normalizeDate(d) {
+function extractDateFromId(id) {
+  var m = String(id || "").trim().match(/^DSP-(\\d{2})(\\d{2})(\\d{2})-[SP]/i);
+  if (!m) return "";
+  var year = 2000 + parseInt(m[1], 10);
+  var month = parseInt(m[2], 10);
+  var day = parseInt(m[3], 10);
+  if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    return year + "-" + m[2] + "-" + m[3];
+  }
+  return "";
+}
+
+function normalizeDate(d, recordId) {
+  var idDate = extractDateFromId(recordId);
+  if (idDate) return idDate;
   if (!d) return "";
+  if (Object.prototype.toString.call(d) === "[object Date]" && !isNaN(d.getTime())) {
+    return Utilities.formatDate(d, "Asia/Dhaka", "yyyy-MM-dd");
+  }
   var str = String(d).trim();
   if (/^\\d{4}-\\d{2}-\\d{2}$/.test(str)) return str;
   var parts = str.split(/[\\/\\-.]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) return parts[0] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[2]).slice(-2);
-    if (parts[2].length === 4) return parts[2] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[0]).slice(-2);
+    if (parts[2].length === 4) {
+      var a = parseInt(parts[0], 10);
+      var b = parseInt(parts[1], 10);
+      if (a > 12) return parts[2] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[0]).slice(-2);
+      if (b > 12) return parts[2] + "-" + ("0" + parts[0]).slice(-2) + "-" + ("0" + parts[1]).slice(-2);
+      return parts[2] + "-" + ("0" + parts[0]).slice(-2) + "-" + ("0" + parts[1]).slice(-2);
+    }
   }
   var dt = new Date(str);
   if (!isNaN(dt.getTime())) {
-    var y = dt.getFullYear();
-    var m = String(dt.getMonth() + 1);
-    if (m.length < 2) m = "0" + m;
-    var day = String(dt.getDate());
-    if (day.length < 2) day = "0" + day;
-    return y + "-" + m + "-" + day;
+    return Utilities.formatDate(dt, "Asia/Dhaka", "yyyy-MM-dd");
   }
   return str;
 }
@@ -439,7 +457,7 @@ function doPost(e) {
           var row = logValues[r];
           var rowId = String(row[0] || "").trim();
           var amt = parseAmount(row[4]);
-          var dateStr = normalizeDate(row[1]);
+          var dateStr = normalizeDate(row[1], rowId);
 
           if (!rowId || rowId === "undefined" || rowId === "null" || amt <= 0 || !dateStr) {
             continue;
@@ -517,7 +535,7 @@ function doPost(e) {
         var row = logValues[r];
         var rowId = String(row[0] || "").trim();
         var existingAmt = parseAmount(row[4]);
-        var existingDate = normalizeDate(row[1]);
+        var existingDate = normalizeDate(row[1], rowId);
 
         if (!rowId || rowId === "undefined" || rowId === "null" || existingAmt <= 0 || !existingDate) {
           continue;
@@ -535,7 +553,7 @@ function doPost(e) {
             var op = String(up.operator || (isPurch ? "অ্যাডমিন" : "ম্যানেজার"));
             keptRows.push([
               rowId,
-              normalizeDate(up.date) || existingDate,
+              normalizeDate(up.date, rowId) || existingDate,
               String(up.time || ""),
               isPurch ? "মাল ক্রয়" : "বিক্রি",
               upAmt,
@@ -571,7 +589,7 @@ function doPost(e) {
           var amt = parseAmount(p.amount);
           if (amt <= 0) return;
 
-          var dateStr = normalizeDate(p.date) || normalizeDate(new Date());
+          var dateStr = normalizeDate(p.date, newId) || normalizeDate(new Date());
           var isPurch = (p.type === "PURCHASE" || p.type === "মাল ক্রয়" || p.type === "মাল ক্রয়");
           var op = String(p.operator || (isPurch ? "অ্যাডমিন" : "ম্যানেজার"));
 
@@ -634,6 +652,8 @@ function doPost(e) {
           logSheet.insertRowsAfter(logSheet.getMaxRows(), keptRows.length + 50 - logSheet.getMaxRows());
         }
         var logRange = logSheet.getRange(2, 1, keptRows.length, 9);
+        // তারিখ ও সময় কলামকে Plain Text (@) রাখা যাতে গুগল শিট কখনো মাস/দিন উল্টে না দেয়
+        logSheet.getRange(2, 2, keptRows.length, 2).setNumberFormat("@");
         logRange.setValues(keptRows);
 
         // ১. প্রফেশনাল অ্যালাইনমেন্ট ও ফরম্যাটিং
@@ -736,6 +756,7 @@ function doPost(e) {
           summarySheet.insertRowsAfter(summarySheet.getMaxRows(), summaryRows.length + 50 - summarySheet.getMaxRows());
         }
         var sumRange = summarySheet.getRange(2, 1, summaryRows.length, 6);
+        summarySheet.getRange(2, 1, summaryRows.length, 1).setNumberFormat("@");
         sumRange.setValues(summaryRows);
 
         summarySheet.getRange(2, 1, summaryRows.length, 1).setHorizontalAlignment("center");
