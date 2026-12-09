@@ -4,25 +4,20 @@ import { GAS_CODE_TEMPLATE } from "@/lib/gas-template";
 
 export const dynamic = "force-dynamic";
 
-const FALLBACK_SALT = "dsp-epos-super-admin-v1:";
-const FALLBACK_HASH = "f4650775d72243ea58bfcf5c347ccf737d2067672a8fcad3c81b338c3ba4fef6";
-
 function safeCompareStrings(a: string, b: string): boolean {
   const hashA = crypto.createHash("sha256").update(a).digest();
   const hashB = crypto.createHash("sha256").update(b).digest();
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-function verifySuperAdminPassword(candidate: string): boolean {
+// Fails closed: previously this fell back to a hardcoded hash baked into committed
+// source (crackable offline by anyone with repo read access) whenever the env var
+// wasn't set. Super Admin unlock must be refused, not silently backdoored, if the
+// deployment hasn't configured a real secret.
+function verifySuperAdminPassword(candidate: string): boolean | null {
   const envSecret = process.env.SUPER_ADMIN_PASSWORD?.trim();
-  if (envSecret && envSecret.length > 0) {
-    return safeCompareStrings(candidate, envSecret);
-  }
-  const candidateHash = crypto
-    .createHash("sha256")
-    .update(FALLBACK_SALT + candidate)
-    .digest("hex");
-  return safeCompareStrings(candidateHash, FALLBACK_HASH);
+  if (!envSecret) return null;
+  return safeCompareStrings(candidate, envSecret);
 }
 
 export async function POST(req: NextRequest) {
@@ -38,6 +33,12 @@ export async function POST(req: NextRequest) {
     }
 
     const isValid = verifySuperAdminPassword(password);
+    if (isValid === null) {
+      return NextResponse.json(
+        { success: false, error: "Super Admin is not configured on this deployment (SUPER_ADMIN_PASSWORD missing)." },
+        { status: 503, headers: { "Cache-Control": "no-store" } }
+      );
+    }
     if (!isValid) {
       return NextResponse.json(
         { success: false, error: "ভুল সুপার অ্যাডমিন পাসওয়ার্ড!" },

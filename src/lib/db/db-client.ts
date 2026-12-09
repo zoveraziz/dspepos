@@ -1,75 +1,6 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
-
-function extractDateFromId(id: any): string {
-  const m = String(id || "").trim().match(/^DSP-(\d{2})(\d{2})(\d{2})-[SP]/i);
-  if (!m) return "";
-  const year = 2000 + parseInt(m[1], 10);
-  const month = parseInt(m[2], 10);
-  const day = parseInt(m[3], 10);
-  if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-    return `${year}-${m[2]}-${m[3]}`;
-  }
-  return "";
-}
-
-function normalizeDate(d: any, recordId?: any): string {
-  const idDate = extractDateFromId(recordId);
-  if (idDate) return idDate;
-  if (!d) return "";
-  const str = String(d).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  const parts = str.split(/[\/\-.]/);
-  if (parts.length === 3) {
-    if (parts[0].length === 4) return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
-    if (parts[2].length === 4) {
-      const a = parseInt(parts[0], 10);
-      const b = parseInt(parts[1], 10);
-      if (a > 12) return `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
-      if (b > 12) return `${parts[2]}-${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
-      return `${parts[2]}-${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
-    }
-  }
-  const dateObj = new Date(str);
-  if (!isNaN(dateObj.getTime())) {
-    try {
-      const fmt = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Dhaka",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      });
-      return fmt.format(dateObj);
-    } catch {
-      const y = dateObj.getFullYear();
-      const m = String(dateObj.getMonth() + 1).padStart(2, "0");
-      const day = String(dateObj.getDate()).padStart(2, "0");
-      return `${y}-${m}-${day}`;
-    }
-  }
-  return str;
-}
-
-function normalizeTime(t: any): string {
-  if (!t) return "00:00:00";
-  const str = String(t).trim();
-  if (/^\d{2}:\d{2}:\d{2}$/.test(str)) return str;
-  const d = new Date(str);
-  if (!isNaN(d.getTime())) {
-    try {
-      return d.toLocaleTimeString("en-US", {
-        timeZone: "Asia/Dhaka",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      });
-    } catch {
-      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    }
-  }
-  return str;
-}
+import { normalizeDate, normalizeTime } from "../sync/normalize";
 
 class DatabaseManager {
   private worker: Worker | null = null;
@@ -79,6 +10,21 @@ class DatabaseManager {
   private pendingRequests = new Map<string, { resolve: (val: any) => void; reject: (err: any) => void }>();
   private isFallbackMode = false;
   private idb: IDBDatabase | null = null;
+  // Serializes every mutating operation (addSale/addPurchase/deleteTransaction/
+  // applyServerDeltas/reconcileServerSnapshot/clearAllData) within this tab. Without
+  // this, addSale()'s read-then-write serial_no computation races under concurrent
+  // calls (rapid double-submit, or a sale landing mid-sync-reconcile) and can hand
+  // out duplicate serial numbers / interleave SQLite worker transactions.
+  private mutationQueue: Promise<void> = Promise.resolve();
+
+  private serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.mutationQueue.then(fn, fn);
+    this.mutationQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
 
   async init(): Promise<void> {
     if (this.initPromise) return this.initPromise;
@@ -341,7 +287,10 @@ class DatabaseManager {
           const req = store.getAll();
           req.onsuccess = () => {
             let list = (req.result as TransactionRecord[]).filter((r) => !r.is_deleted);
-            list.sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""));
+            // Every current caller's SQL asks for ascending order (serial_no ASC / created_at ASC /
+            // date ASC). This used to be hardcoded descending regardless of the query, which silently
+            // reversed getTodaySales()/getTodayPurchases() on any browser using this fallback engine.
+            list.sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
             resolve(list as unknown as T[]);
           };
         } else if (sql.includes("FROM sync_outbox")) {
@@ -370,6 +319,10 @@ class DatabaseManager {
 
   // Quick Customer Sale (Just Amount!)
   async addSale(amount: number, operator: string = "ম্যানেজার"): Promise<TransactionRecord> {
+    return this.serialize(async () => this._addSaleUnsafe(amount, operator));
+  }
+
+  private async _addSaleUnsafe(amount: number, operator: string = "ম্যানেজার"): Promise<TransactionRecord> {
     const today = this.getTodayDateString();
     const todaySales = await this.getTodaySales();
     const maxSerial = todaySales.reduce((max, s) => Math.max(max, Number(s.serial_no) || 0), 0);
@@ -422,6 +375,10 @@ class DatabaseManager {
 
   // Add Daily Purchase (মাল ক্রয়)
   async addPurchase(amount: number, notes?: string, operator: string = "অ্যাডমিন"): Promise<TransactionRecord> {
+    return this.serialize(async () => this._addPurchaseUnsafe(amount, notes, operator));
+  }
+
+  private async _addPurchaseUnsafe(amount: number, notes?: string, operator: string = "অ্যাডমিন"): Promise<TransactionRecord> {
     const today = this.getTodayDateString();
     const timeStr = this.getTodayTimeString();
     const nowIso = new Date().toISOString();
@@ -490,6 +447,10 @@ class DatabaseManager {
 
   // Delete a transaction
   async deleteTransaction(id: string): Promise<void> {
+    return this.serialize(() => this._deleteTransactionUnsafe(id));
+  }
+
+  private async _deleteTransactionUnsafe(id: string): Promise<void> {
     const mutationId = crypto.randomUUID();
     const now = new Date().toISOString();
 
@@ -579,6 +540,10 @@ class DatabaseManager {
   }
 
   async applyServerDeltas(serverRecords: TransactionRecord[]): Promise<void> {
+    return this.serialize(() => this._applyServerDeltasUnsafe(serverRecords));
+  }
+
+  private async _applyServerDeltasUnsafe(serverRecords: TransactionRecord[]): Promise<void> {
     if (!serverRecords || serverRecords.length === 0) return;
     const statements: DbTransactionStatement[] = [];
 
@@ -627,6 +592,16 @@ class DatabaseManager {
   }
 
   async reconcileServerSnapshot(
+    serverRecords: TransactionRecord[],
+    protectedInsertIds: Set<string>,
+    protectedDeleteIds: Set<string>
+  ): Promise<void> {
+    return this.serialize(() =>
+      this._reconcileServerSnapshotUnsafe(serverRecords, protectedInsertIds, protectedDeleteIds)
+    );
+  }
+
+  private async _reconcileServerSnapshotUnsafe(
     serverRecords: TransactionRecord[],
     protectedInsertIds: Set<string>,
     protectedDeleteIds: Set<string>
@@ -707,6 +682,10 @@ class DatabaseManager {
   }
 
   async clearAllData(): Promise<void> {
+    return this.serialize(() => this._clearAllDataUnsafe());
+  }
+
+  private async _clearAllDataUnsafe(): Promise<void> {
     await this.init();
     if (!this.isFallbackMode && this.worker && this.dbId) {
       await this.post("exec", { sql: "DELETE FROM transactions; DELETE FROM sync_outbox;" });

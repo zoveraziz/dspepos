@@ -1,5 +1,6 @@
 import { ESCPOSEncoder } from "./escpos-encoder";
 import { TransactionRecord, DailySummaryRow } from "../db/types";
+import { escapeHtml } from "../sanitize";
 
 export interface ReceiptProfile {
   shopName?: string;
@@ -86,6 +87,7 @@ class PrintBridge {
 
   private printViaCSS(record: TransactionRecord, profile?: ReceiptProfile) {
     if (typeof document === "undefined") return;
+    profile = profile ? { shopName: escapeHtml(profile.shopName), subtitle: escapeHtml(profile.subtitle), phone: escapeHtml(profile.phone) } : profile;
 
     const sName = profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট";
     const sSub = profile?.subtitle || "DSP ePOS সেলস রসিদ";
@@ -124,6 +126,7 @@ class PrintBridge {
     profile?: ReceiptProfile
   ) {
     if (typeof document === "undefined") return;
+    profile = profile ? { shopName: escapeHtml(profile.shopName), subtitle: escapeHtml(profile.subtitle), phone: escapeHtml(profile.phone) } : profile;
     const sName = profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট";
     const sSub = profile?.subtitle ? `<div style="font-size: 13px; font-weight: 700; color: #b45309; margin-bottom: 2px;">${profile.subtitle}</div>` : "";
     const sPhone = profile?.phone ? `<div style="font-size: 11px; color: #475569; margin-bottom: 4px;">${profile.phone}</div>` : "";
