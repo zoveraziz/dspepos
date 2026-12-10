@@ -1597,6 +1597,7 @@ span.mobile-only {
   }
 
   #epos-print-mount .print-receipt-container {
+    page: receipt;
     width: 78mm;
     margin: 0 auto;
     padding: 2mm 0;
@@ -1606,6 +1607,7 @@ span.mobile-only {
   }
 
   #epos-print-mount .print-report-container {
+    page: report;
     width: 100%;
     max-width: 210mm;
     margin: 0 auto;
@@ -1626,9 +1628,24 @@ span.mobile-only {
     margin: 2px 0;
   }
 
+  /* A single shared @page rule forced the narrow 78mm thermal receipt and the A4 ledger
+     report through the same page margin -- fine for the report, but on most thermal/POS
+     printers (printed via the OS print dialog, not the Web Serial hardware path above)
+     the extra margin ate into the already-narrow receipt width, misaligning or clipping it.
+     Named pages let each container size its own print page independently (Chrome/Edge). */
+  @page receipt {
+    size: 80mm auto;
+    margin: 0;
+  }
+
+  @page report {
+    size: auto;
+    margin: 8mm;
+  }
+
   @page {
     size: auto;
-    margin: 5mm;
+    margin: 8mm;
   }
 }
 
@@ -3476,5 +3493,64 @@ span.mobile-only {
   .footer-link-pill {
     font-size: 0.75rem;
     padding: 0.4rem 0.75rem;
+  }
+}
+
+/* =========================================================================
+   9. TOAST NOTIFICATIONS (non-blocking action feedback)
+   ========================================================================= */
+.toast-stack {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(22rem, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.toast-item {
+  padding: 0.75rem 1rem;
+  border-radius: 0.6rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #f9fafb;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  animation: toast-slide-in 0.2s ease-out;
+  pointer-events: auto;
+}
+
+.toast-success {
+  background: #065f46;
+  border: 1px solid #10b981;
+}
+
+.toast-error {
+  background: #7f1d1d;
+  border: 1px solid #ef4444;
+}
+
+.toast-info {
+  background: #1e3a8a;
+  border: 1px solid #3b82f6;
+}
+
+@keyframes toast-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media print {
+  .toast-stack {
+    display: none !important;
   }
 }

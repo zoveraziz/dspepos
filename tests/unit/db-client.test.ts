@@ -212,3 +212,83 @@ describe("DatabaseManager.hasAnyLocalRecords (self-heal checkpoint for lost loca
     expect(await dbManager.hasAnyLocalRecords()).toBe(false);
   });
 });
+
+describe("Tamper isolation: a direct edit to local storage, bypassing the app's own mutation methods", () => {
+  // Answers a real worry: what if someone opens DevTools and edits the local IndexedDB
+  // directly (changes an amount, marks something deleted) instead of going through the
+  // app? The sync engine only ever pushes mutations that were explicitly queued in
+  // sync_outbox by addSale()/deleteTransaction()/etc -- it never diffs or re-uploads the
+  // whole local table. So a raw edit that skips those methods has nothing to ride to the
+  // server on the next sync: it can corrupt what that one browser displays to itself, but
+  // it cannot silently corrupt the shared Google Sheet or any other device's copy.
+  beforeEach(async () => {
+    await dbManager.init();
+    await dbManager.clearAllData();
+  });
+
+  it("a raw IndexedDB edit to an existing record's amount produces no pending mutation to sync", async () => {
+    const record = await dbManager.addSale(100);
+    const pendingBeforeTamper = await dbManager.getPendingMutations(50);
+    await dbManager.markMutationsSynced(pendingBeforeTamper.map((m) => m.mutation_id));
+    expect(await dbManager.getPendingMutations(50)).toHaveLength(0);
+
+    // Simulate someone editing the stored record directly in DevTools -- completely
+    // bypassing addSale/updateTransaction, which are the only places that enqueue a
+    // sync_outbox mutation.
+    const req = indexedDB.open("madhuban_showroom_idb_v1");
+    const db: IDBDatabase = await new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("transactions", "readwrite");
+      const store = tx.objectStore("transactions");
+      const getReq = store.get(record.id);
+      getReq.onsuccess = () => {
+        const tampered = { ...getReq.result, amount: 999999 };
+        store.put(tampered);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    // The tamper is visible locally (this device fooled itself)...
+    const localSales = await dbManager.getTodaySales();
+    expect(localSales.find((s) => s.id === record.id)?.amount).toBe(999999);
+
+    // ...but nothing was queued to push it anywhere. The next real sync has no mutation
+    // for this record at all, so the shared sheet and every other device stay correct.
+    expect(await dbManager.getPendingMutations(50)).toHaveLength(0);
+  });
+
+  it("a genuine server reconcile (the sync engine's actual trust boundary) corrects a tampered record back to the server's value", async () => {
+    const record = await dbManager.addSale(100);
+    const pending = await dbManager.getPendingMutations(50);
+    await dbManager.markMutationsSynced(pending.map((m) => m.mutation_id));
+
+    const req = indexedDB.open("madhuban_showroom_idb_v1");
+    const db: IDBDatabase = await new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("transactions", "readwrite");
+      const store = tx.objectStore("transactions");
+      const getReq = store.get(record.id);
+      getReq.onsuccess = () => {
+        const tampered = { ...getReq.result, amount: 999999 };
+        store.put(tampered);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    // A later full-snapshot reconcile (e.g. this device reconnecting, or the self-heal
+    // path) reasserts the server's real value for this id, since the server is the
+    // authoritative source of truth for anything already synced.
+    await dbManager.reconcileServerSnapshot([{ ...record, amount: 100, is_deleted: 0 }], new Set(), new Set(), true);
+
+    const sales = await dbManager.getTodaySales();
+    expect(sales.find((s) => s.id === record.id)?.amount).toBe(100);
+  });
+});

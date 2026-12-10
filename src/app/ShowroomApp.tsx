@@ -25,7 +25,24 @@ import {
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
 
+interface ToastItem {
+  id: number;
+  message: string;
+  kind: "success" | "error" | "info";
+}
+
 export default function ShowroomApp() {
+  // Non-blocking status feedback -- replaces blocking alert() calls, which froze the
+  // whole page (and, from the outside, looked exactly like a hung/unresponsive button)
+  // until someone dismissed the native dialog.
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastIdRef = useRef(0);
+  const showToast = (message: string, kind: ToastItem["kind"] = "info") => {
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev, { id, message, kind }]);
+    setTimeout(() => setToasts((prev) => prev.filter((tItem) => tItem.id !== id)), kind === "error" ? 5000 : 3000);
+  };
+
   // Language & Digit Mode State
   const [uiLang, setUiLang] = useState<UiLang>("bn");
   const [digitMode, setDigitMode] = useState<DigitMode>("en");
@@ -524,6 +541,13 @@ export default function ShowroomApp() {
       if (state === "synced") {
         refreshAllData();
       }
+      // A failed background sync used to be visible only as a small header pill most
+      // cashiers never look at -- surface it as a toast too, since a silently-failing
+      // sync is exactly the kind of thing that looks fine until "today's sales" is
+      // suddenly missing.
+      if (state === "error") {
+        showToast(message || (uiLangRef.current === "en" ? "Sync failed" : "সিঙ্ক ব্যর্থ হয়েছে"), "error");
+      }
     };
 
     window.addEventListener("madhuban-sync-event", handleSyncEvent);
@@ -838,7 +862,7 @@ export default function ShowroomApp() {
     const rows = filteredMonthlySummariesRef.current || [];
     const curLang = uiLangRef.current;
     if (rows.length === 0) {
-      alert(curLang === "en" ? "No records to export." : "ডাউনলোড করার মতো কোনো হিসাব নেই।");
+      showToast(curLang === "en" ? "No records to export." : "ডাউনলোড করার মতো কোনো হিসাব নেই।", "info");
       return;
     }
 
@@ -1027,7 +1051,7 @@ export default function ShowroomApp() {
       const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
       window.open(waUrl, "_blank");
     } catch (e: any) {
-      alert("হোয়াটসঅ্যাপে শেয়ার করতে সমস্যা হয়েছে: " + e.message);
+      showToast("হোয়াটসঅ্যাপে শেয়ার করতে সমস্যা হয়েছে: " + e.message, "error");
     }
   };
 
@@ -1070,7 +1094,7 @@ export default function ShowroomApp() {
 
       syncEngine.triggerSync();
     } catch (err: any) {
-      alert("বিক্রি সেভ করতে সমস্যা হয়েছে: " + err.message);
+      showToast("বিক্রি সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
     } finally {
       isSavingSaleRef.current = false;
     }
@@ -1103,9 +1127,9 @@ export default function ShowroomApp() {
 
       await refreshAllData();
       syncEngine.triggerSync();
-      alert("আজকের মাল ক্রয় সফলভাবে যুক্ত হয়েছে!");
+      showToast("আজকের মাল ক্রয় সফলভাবে যুক্ত হয়েছে!", "success");
     } catch (err: any) {
-      alert("ক্রয় সেভ করতে সমস্যা হয়েছে: " + err.message);
+      showToast("ক্রয় সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
     } finally {
       isSavingPurchaseRef.current = false;
     }
@@ -1136,7 +1160,7 @@ export default function ShowroomApp() {
       await printBridge.printSlip(record, { shopName, subtitle: shopSubtitle, phone: shopPhone });
     } else if (action === "delete") {
       if (userRoleRef.current !== "admin") {
-        alert(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "বিক্রি মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে। অনুগ্রহ করে অ্যাডমিন মোডে লগইন করুন।");
+        showToast(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "বিক্রি মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে। অনুগ্রহ করে অ্যাডমিন মোডে লগইন করুন।", "error");
         return;
       }
       const serialDisplay = record ? formatDigitString(record.serial_no, digitModeRef.current) : "";
@@ -1160,7 +1184,7 @@ export default function ShowroomApp() {
 
     if (action === "delete") {
       if (userRoleRef.current !== "admin") {
-        alert(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "মাল ক্রয় মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে।");
+        showToast(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "মাল ক্রয় মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে।", "error");
         return;
       }
       const pRecord = todayPurchasesCacheRef.current.find((r) => r.id === recordId);
@@ -1204,10 +1228,10 @@ export default function ShowroomApp() {
       if (actionToRun.type === "clear_all") {
         const cleared = await syncEngine.clearRemoteAndLocalData(adminPin);
         if (!cleared) {
-          alert(
+          showToast(
             uiLang === "en"
               ? "Could not clear the Google Sheet (wrong password or network error). Local data was left untouched."
-              : "গুগল শিট থেকে ডাটা মুছে ফেলা যায়নি (ভুল পাসওয়ার্ড বা নেটওয়ার্ক সমস্যা)। লোকাল ডাটা অক্ষত রাখা হয়েছে।"
+              : "গুগল শিট থেকে ডাটা মুছে ফেলা যায়নি (ভুল পাসওয়ার্ড বা নেটওয়ার্ক সমস্যা)। লোকাল ডাটা অক্ষত রাখা হয়েছে।", "error"
           );
           return;
         }
@@ -1220,14 +1244,14 @@ export default function ShowroomApp() {
           localStorage.removeItem("dsp_opening_stock");
         } catch {}
         await refreshAllData();
-        alert("✓ সমস্ত ডাটা ও মাসের শুরুর স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।");
+        showToast("✓ সমস্ত ডাটা ও মাসের শুরুর স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।", "success");
       } else if (actionToRun.recordId) {
         await dbManager.deleteTransaction(actionToRun.recordId);
         await refreshAllData();
         syncEngine.triggerSync();
       }
     } catch (err: any) {
-      alert("ডিলিট করতে সমস্যা হয়েছে: " + err.message);
+      showToast("ডিলিট করতে সমস্যা হয়েছে: " + err.message, "error");
     }
   };
 
@@ -1265,7 +1289,7 @@ export default function ShowroomApp() {
         localStorage.setItem("dsp_manager_pin", mPin);
         managerPinInputRef.current.value = "";
       } else if (mPin.length > 0) {
-        alert(uiLang === "en" ? "Manager password must be at least 4 characters." : "ম্যানেজার পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।");
+        showToast(uiLang === "en" ? "Manager password must be at least 4 characters." : "ম্যানেজার পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।", "error");
         return;
       }
     }
@@ -1278,7 +1302,7 @@ export default function ShowroomApp() {
         localStorage.setItem("dsp_admin_pin", pin);
         adminPinInputRef.current.value = "";
       } else if (pin.length > 0) {
-        alert(uiLang === "en" ? "Admin password must be at least 4 characters." : "অ্যাডমিন পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।");
+        showToast(uiLang === "en" ? "Admin password must be at least 4 characters." : "অ্যাডমিন পাসওয়ার্ড অন্তত ৪ অক্ষরের হতে হবে।", "error");
         return;
       }
     }
@@ -1331,32 +1355,39 @@ export default function ShowroomApp() {
     }
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!superAdminUnlocked) {
-      alert(uiLang === "en" ? "Super Admin unlock required!" : "গুগল শিট লিংক পরিবর্তনের জন্য সুপার অ্যাডমিন আনলক প্রয়োজন!");
+      showToast(uiLang === "en" ? "Super Admin unlock required!" : "গুগল শিট লিংক পরিবর্তনের জন্য সুপার অ্যাডমিন আনলক প্রয়োজন!", "error");
       return;
     }
     if (gasUrlInputRef.current) {
       const url = gasUrlInputRef.current.value.trim();
       syncEngine.setEndpointUrl(url);
     }
-    alert(uiLang === "en" ? "✓ Google Apps Script link saved! Testing sync..." : "✓ গুগল অ্যাপস স্ক্রিপ্ট লিংক সেভ হয়েছে! সিঙ্ক পরীক্ষা করা হচ্ছে...");
-    syncEngine.triggerSync();
+    showToast(uiLang === "en" ? "Link saved, testing connection..." : "লিংক সেভ হয়েছে, সংযোগ পরীক্ষা করা হচ্ছে...", "info");
+    syncEngine.triggerSync().then((ok) => {
+      showToast(
+        ok
+          ? (uiLang === "en" ? "\u2713 Connected and synced!" : "\u2713 \u09b8\u0982\u09af\u09cb\u0997 \u09b8\u09ab\u09b2, \u09b8\u09bf\u0982\u0995 \u09b9\u09af\u09bc\u09c7\u099b\u09c7!")
+          : (uiLang === "en" ? "Could not reach this sheet. Check the link and sharing permission." : "এই শিটে সংযোগ করা যায়নি। লিংক ও শেয়ারিং পারমিশন চেক করুন।"),
+        ok ? "success" : "error"
+      );
+    });
   };
 
   const handleCopyGasCode = async () => {
     if (!superAdminUnlocked || !superAdminGasCode) {
-      alert(uiLang === "en" ? "Super Admin unlock required!" : "কোড কপি করতে সুপার অ্যাডমিন আনলক করুন।");
+      showToast(uiLang === "en" ? "Super Admin unlock required!" : "কোড কপি করতে সুপার অ্যাডমিন আনলক করুন।", "error");
       return;
     }
     try {
       await navigator.clipboard.writeText(superAdminGasCode);
       setGasCopied(true);
       setTimeout(() => setGasCopied(false), 3000);
-      alert("✓ গুগল অ্যাপস স্ক্রিপ্ট কোডটি ক্লিপবোর্ডে কপি হয়েছে! আপনার শিটের Apps Script এডিটরে পেস্ট করে সেভ করুন।");
+      showToast("✓ গুগল অ্যাপস স্ক্রিপ্ট কোডটি ক্লিপবোর্ডে কপি হয়েছে! আপনার শিটের Apps Script এডিটরে পেস্ট করে সেভ করুন।", "success");
     } catch {
-      alert("কোড কপি করতে সমস্যা হয়েছে। অনুগ্রহ করে ব্রাউজার পারমিশন দিন।");
+      showToast("কোড কপি করতে সমস্যা হয়েছে। অনুগ্রহ করে ব্রাউজার পারমিশন দিন।", "error");
     }
   };
 
@@ -1415,7 +1446,7 @@ export default function ShowroomApp() {
 
   const handleClearAllData = async () => {
     if (userRoleRef.current !== "admin") {
-      alert(uiLang === "en" ? "Only Admin can reset system data." : "সমস্ত ডাটা মোছার অনুমতি কেবল অ্যাডমিনের রয়েছে।");
+      showToast(uiLang === "en" ? "Only Admin can reset system data." : "সমস্ত ডাটা মোছার অনুমতি কেবল অ্যাডমিনের রয়েছে।", "error");
       return;
     }
     setDeletePinInput("");
@@ -1430,6 +1461,13 @@ export default function ShowroomApp() {
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
+      <div className="toast-stack" role="status" aria-live="polite">
+        {toasts.map((tItem) => (
+          <div key={tItem.id} className={`toast-item toast-${tItem.kind}`}>
+            {tItem.message}
+          </div>
+        ))}
+      </div>
       {/* HEADER */}
       <header className="app-header">
         <div className="header-inner">
