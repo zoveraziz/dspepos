@@ -53,11 +53,16 @@ class SyncEngine {
         }
       });
 
+      // 15s, not 5s: every open shop polls this forever, and all shops share one Google
+      // service account's 60-req/min quota (see readAuthAndFeatureFlags/ensureSheets
+      // caching). At 5s this alone could exhaust the shared quota with just 1-2 shops
+      // open at once; 15s leaves real headroom for several concurrent shops while still
+      // feeling responsive. Focus/visibility/online events still sync immediately.
       setInterval(() => {
         if (navigator.onLine && !this.isRunning && this.endpointUrl) {
           this.triggerSync();
         }
-      }, 5000);
+      }, 15000);
     }
   }
 

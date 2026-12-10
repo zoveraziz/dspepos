@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { batchSync, clearAllData } from "@/lib/sheets/sync";
-import { readAuthConfig, writeAuthConfig, readFeatureFlags, writeFeatureFlags } from "@/lib/sheets/settings";
+import {
+  readAuthConfig,
+  writeAuthConfig,
+  readFeatureFlags,
+  writeFeatureFlags,
+  readAuthAndFeatureFlags,
+} from "@/lib/sheets/settings";
 import { isPermissionError } from "@/lib/sheets/auth";
 import { ensureSheets } from "@/lib/sheets/ensure";
 
@@ -67,8 +73,7 @@ export async function POST(req: NextRequest) {
         success: true,
         serverTime: new Date().toISOString(),
         serverChanges: [],
-        authConfig: await readAuthConfig(sheetId),
-        featureFlags: await readFeatureFlags(sheetId),
+        ...(await readAuthAndFeatureFlags(sheetId)),
       });
     }
 
@@ -98,8 +103,7 @@ export async function POST(req: NextRequest) {
       success: true,
       serverTime: result.serverTime,
       serverChanges: result.serverChanges,
-      authConfig: await readAuthConfig(sheetId),
-      featureFlags: await readFeatureFlags(sheetId),
+      ...(await readAuthAndFeatureFlags(sheetId)),
     });
   } catch (error: unknown) {
     const err = error as { message?: string };

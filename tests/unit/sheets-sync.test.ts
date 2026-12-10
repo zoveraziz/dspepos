@@ -8,8 +8,8 @@ vi.mock("@/lib/sheets/auth", () => ({
   isPermissionError: () => false,
 }));
 
-import { ensureSheets } from "@/lib/sheets/ensure";
-import { readAuthConfig, writeAuthConfig, readFeatureFlags } from "@/lib/sheets/settings";
+import { ensureSheets, _resetEnsureCacheForTests } from "@/lib/sheets/ensure";
+import { readAuthConfig, writeAuthConfig, readFeatureFlags, readAuthAndFeatureFlags } from "@/lib/sheets/settings";
 import { batchSync, clearAllData } from "@/lib/sheets/sync";
 import { TABS } from "@/lib/sheets/schema";
 
@@ -17,6 +17,7 @@ const SHEET_ID = "fake-sheet-id";
 
 function resetFakeSheets() {
   fake._sheets.clear();
+  _resetEnsureCacheForTests();
 }
 
 describe("ensureSheets", () => {
@@ -35,6 +36,25 @@ describe("ensureSheets", () => {
     fake._sheets.get(TABS.LOG)!.rows.push(["x1", "2026-01-01", "10:00:00", "বিক্রি", 50, 1, "n", "op", "t", 0]);
     await ensureSheets(SHEET_ID);
     expect(fake._sheets.get(TABS.LOG)!.rows.length).toBe(2); // header + the one row we added
+  });
+
+  it("skips the spreadsheet metadata check on a repeat call within the cache TTL (quota-saving fast path)", async () => {
+    const getSpy = vi.spyOn(fake.client.spreadsheets, "get");
+    await ensureSheets(SHEET_ID);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    await ensureSheets(SHEET_ID);
+    // still 1: the second call hit the in-memory cache and never touched the API
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    getSpy.mockRestore();
+  });
+
+  it("re-checks the spreadsheet after the test cache reset (simulating a different sheet / cold cache)", async () => {
+    await ensureSheets(SHEET_ID);
+    _resetEnsureCacheForTests();
+    const getSpy = vi.spyOn(fake.client.spreadsheets, "get");
+    await ensureSheets(SHEET_ID);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+    getSpy.mockRestore();
   });
 });
 
@@ -61,6 +81,17 @@ describe("Settings: readAuthConfig / writeAuthConfig", () => {
     expect(result.ok).toBe(true);
     const auth = await readAuthConfig(SHEET_ID);
     expect(auth.adminPin).toBe("4321");
+  });
+
+  it("readAuthAndFeatureFlags returns the same data as the two separate reads, in a single batchGet call", async () => {
+    const batchGetSpy = vi.spyOn(fake.client.spreadsheets.values, "batchGet");
+    const combined = await readAuthAndFeatureFlags(SHEET_ID);
+    expect(batchGetSpy).toHaveBeenCalledTimes(1);
+    const separateAuth = await readAuthConfig(SHEET_ID);
+    const separateFlags = await readFeatureFlags(SHEET_ID);
+    expect(combined.authConfig).toEqual(separateAuth);
+    expect(combined.featureFlags).toEqual(separateFlags);
+    batchGetSpy.mockRestore();
   });
 });
 

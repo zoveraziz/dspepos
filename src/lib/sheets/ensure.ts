@@ -3,9 +3,26 @@ import { getSheetsClient } from "./auth";
 import { TABS, LOG_HEADER_ROW, SUMMARY_HEADER_ROW, DEFAULT_MANAGER_PIN, DEFAULT_ADMIN_PIN } from "./schema";
 import { FEATURE_DEFINITIONS } from "../features";
 
+// Every client polls BATCH_SYNC every few seconds forever, and every call used to pay
+// for a fresh spreadsheets.get() here — pure waste once a sheet's tabs are already set
+// up, and a real contributor to exhausting Google's shared 60-req/min-per-service-account
+// quota across all shops (they all share one service account). Tab structure essentially
+// never changes after first setup, so skip the round-trip entirely within the TTL window.
+const ENSURE_CACHE_TTL_MS = 10 * 60 * 1000;
+const ensuredAt = new Map<string, number>();
+
+export function _resetEnsureCacheForTests() {
+  ensuredAt.clear();
+}
+
 // Idempotent: safe to call on every request, like gas-template.ts's ensureSheets().
 // Only touches the spreadsheet when a tab is actually missing.
 export async function ensureSheets(sheetId: string): Promise<Set<string>> {
+  const lastEnsured = ensuredAt.get(sheetId);
+  if (lastEnsured && Date.now() - lastEnsured < ENSURE_CACHE_TTL_MS) {
+    return new Set([TABS.LOG, TABS.SUMMARY, TABS.SETTINGS]);
+  }
+
   const sheets = await getSheetsClient();
   const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
   const existingTitles = new Set((meta.data.sheets || []).map((s) => s.properties?.title || ""));
@@ -54,5 +71,6 @@ export async function ensureSheets(sheetId: string): Promise<Set<string>> {
   existingTitles.add(TABS.LOG);
   existingTitles.add(TABS.SUMMARY);
   existingTitles.add(TABS.SETTINGS);
+  ensuredAt.set(sheetId, Date.now());
   return existingTitles;
 }

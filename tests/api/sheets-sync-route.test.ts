@@ -10,6 +10,7 @@ vi.mock("@/lib/sheets/auth", () => ({
 }));
 
 import { POST } from "@/app/api/sheets-sync/route";
+import { _resetEnsureCacheForTests } from "@/lib/sheets/ensure";
 
 const SHEET_ID = "a".repeat(44); // realistic-length fake Sheet ID
 
@@ -24,7 +25,10 @@ function postTo(body: unknown, extraHeaders: Record<string, string> = {}) {
 }
 
 describe("POST /api/sheets-sync", () => {
-  beforeEach(() => fake._sheets.clear());
+  beforeEach(() => {
+    fake._sheets.clear();
+    _resetEnsureCacheForTests();
+  });
 
   it("rejects a missing sheetId", async () => {
     const res = await postTo({ payload: { action: "BATCH_SYNC" } });

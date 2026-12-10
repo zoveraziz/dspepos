@@ -53,6 +53,41 @@ export async function writeAuthConfig(
   return { ok: true, authConfig: await readAuthConfig(sheetId) };
 }
 
+// Combines what readAuthConfig() and readFeatureFlags() would otherwise fetch as two
+// separate Google API calls into one batchGet. Callers that need both together (the
+// BATCH_SYNC hot path, polled every few seconds by every shop against one shared
+// service-account quota) should use this instead of calling both functions.
+export async function readAuthAndFeatureFlags(
+  sheetId: string
+): Promise<{ authConfig: AuthConfig; featureFlags: FeatureFlags }> {
+  const sheets = await getSheetsClient();
+  const res = await sheets.spreadsheets.values.batchGet({
+    spreadsheetId: sheetId,
+    ranges: [
+      `${TABS.SETTINGS}!${SETTINGS_CELLS.MANAGER_PIN}`,
+      `${TABS.SETTINGS}!${SETTINGS_CELLS.ADMIN_PIN}`,
+      `${TABS.SETTINGS}!A7:C30`,
+    ],
+  });
+  const [mRange, aRange, fRange] = res.data.valueRanges || [];
+  const rawM = String(mRange?.values?.[0]?.[0] ?? "").trim();
+  const rawA = String(aRange?.values?.[0]?.[0] ?? "").trim();
+  const authConfig: AuthConfig = {
+    managerPin: rawM.length >= 4 ? rawM : DEFAULT_MANAGER_PIN,
+    adminPin: rawA.length >= 4 ? rawA : DEFAULT_ADMIN_PIN,
+  };
+
+  const raw: Record<string, string> = {};
+  for (const row of fRange?.values || []) {
+    const status = String(row?.[1] ?? "").trim();
+    const code = String(row?.[2] ?? "").trim();
+    if (code) raw[code] = status;
+  }
+  const featureFlags = normalizeFeatureFlags(raw);
+
+  return { authConfig, featureFlags };
+}
+
 export async function readFeatureFlags(sheetId: string): Promise<FeatureFlags> {
   const sheets = await getSheetsClient();
   const res = await sheets.spreadsheets.values.get({

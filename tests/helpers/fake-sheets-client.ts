@@ -68,11 +68,12 @@ export function createFakeSheetsClient(initialTabs: Record<string, unknown[][]> 
         batchGet: async ({ ranges }: { ranges: string[] }) => ({
           data: {
             valueRanges: ranges.map((range) => {
-              const { title, startRow, startCol } = parseRange(range);
+              const { title, startRow, endRow, startCol, endCol } = parseRange(range);
               const sheet = getSheet(title);
-              const row = sheet.rows[startRow - 1];
-              const val = row ? row[startCol - 1] : undefined;
-              return { values: val !== undefined ? [[val]] : [] };
+              const rows = sheet.rows
+                .slice(startRow - 1, endRow ?? undefined)
+                .map((r) => r.slice(startCol - 1, endCol ?? undefined));
+              return { values: rows };
             }),
           },
         }),
