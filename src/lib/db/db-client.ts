@@ -163,6 +163,14 @@ class DatabaseManager {
   async executeTransaction(statements: DbTransactionStatement[]): Promise<void> {
     await this.init();
 
+    console.warn("[DIAG] executeTransaction entry", JSON.stringify({
+      isFallbackMode: this.isFallbackMode,
+      hasWorker: !!this.worker,
+      dbId: this.dbId,
+      hasIdb: !!this.idb,
+      stmtCount: statements.length,
+    }));
+
     if (!this.isFallbackMode && this.worker && this.dbId) {
       await this.post("exec", { sql: "BEGIN IMMEDIATE TRANSACTION;" });
       try {
@@ -685,8 +693,10 @@ class DatabaseManager {
       }
     }
 
+    console.warn("[DIAG] reconcile statements.length =", statements.length, "isFallbackMode =", this.isFallbackMode, "hasIdb =", !!this.idb, "hasWorker =", !!this.worker);
     if (statements.length > 0) {
       await this.executeTransaction(statements);
+      console.warn("[DIAG] executeTransaction done");
     }
   }
 

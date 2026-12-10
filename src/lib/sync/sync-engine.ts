@@ -302,6 +302,14 @@ class SyncEngine {
           this.pendingResync = true;
         }
 
+        console.warn("[DIAG]", JSON.stringify({
+          hasServerChanges: Array.isArray(data.serverChanges),
+          serverChangesLen: Array.isArray(data.serverChanges) ? data.serverChanges.length : null,
+          sample: Array.isArray(data.serverChanges) ? data.serverChanges[0] : null,
+          lastSyncTimeAtCapture: this.lastSyncTime,
+          success: data.success,
+        }));
+
         if (Array.isArray(data.serverChanges)) {
           // this.lastSyncTime still holds the value SENT with this request (it's only
           // reassigned below, after this block) -- empty means the server replied with a
@@ -313,6 +321,7 @@ class SyncEngine {
             protectedDeleteIds,
             !this.lastSyncTime
           );
+          console.warn("[DIAG] reconcile done");
         }
 
         if (data.authConfig) {
