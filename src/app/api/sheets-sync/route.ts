@@ -9,6 +9,9 @@ import {
 } from "@/lib/sheets/settings";
 import { isPermissionError } from "@/lib/sheets/auth";
 import { ensureSheets } from "@/lib/sheets/ensure";
+import { checkRateLimit, recordFailedAttempt, recordSuccess } from "@/lib/sheets/rate-limit";
+
+const RATE_LIMITED_ACTIONS = new Set(["UPDATE_PASSWORDS", "CLEAR_ALL_DATA", "UPDATE_FEATURES"]);
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -46,6 +49,19 @@ export async function POST(req: NextRequest) {
     // works on its very first request regardless of which action that happens to be.
     await ensureSheets(sheetId);
 
+    // A 4-digit PIN is only 10,000 combinations — without this, these actions are
+    // brute-forceable in well under a minute. Checked before the real PIN comparison
+    // so a locked-out attacker never even reaches it.
+    if (RATE_LIMITED_ACTIONS.has(payload.action)) {
+      const rl = checkRateLimit(sheetId, payload.action);
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { success: false, error: "অনেকবার ভুল পাসওয়ার্ড দেওয়া হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।" },
+          { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+        );
+      }
+    }
+
     if (payload.action === "UPDATE_PASSWORDS") {
       const currentAdminPin = String(payload.currentAdminPin || payload.adminPin || "");
       const result = await writeAuthConfig(
@@ -54,8 +70,10 @@ export async function POST(req: NextRequest) {
         currentAdminPin
       );
       if (!result.ok) {
+        recordFailedAttempt(sheetId, payload.action);
         return NextResponse.json({ success: false, error: result.error }, { status: 403 });
       }
+      recordSuccess(sheetId, payload.action);
       return NextResponse.json({
         success: true,
         serverTime: new Date().toISOString(),
@@ -67,8 +85,10 @@ export async function POST(req: NextRequest) {
     if (payload.action === "CLEAR_ALL_DATA") {
       const result = await clearAllData(sheetId, String(payload.adminPin || ""));
       if (!result.ok) {
+        recordFailedAttempt(sheetId, payload.action);
         return NextResponse.json({ success: false, error: result.error }, { status: 403 });
       }
+      recordSuccess(sheetId, payload.action);
       return NextResponse.json({
         success: true,
         serverTime: new Date().toISOString(),
@@ -84,8 +104,10 @@ export async function POST(req: NextRequest) {
       const auth = await readAuthConfig(sheetId);
       const providedAdminPin = String(payload.adminPin || "").trim();
       if (providedAdminPin !== auth.adminPin) {
+        recordFailedAttempt(sheetId, payload.action);
         return NextResponse.json({ success: false, error: "ভুল অ্যাডমিন পাসওয়ার্ড!" }, { status: 403 });
       }
+      recordSuccess(sheetId, payload.action);
       const featureFlags = await writeFeatureFlags(sheetId, payload.featureFlags || {});
       return NextResponse.json({
         success: true,

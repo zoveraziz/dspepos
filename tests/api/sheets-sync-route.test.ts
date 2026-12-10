@@ -11,6 +11,7 @@ vi.mock("@/lib/sheets/auth", () => ({
 
 import { POST } from "@/app/api/sheets-sync/route";
 import { _resetEnsureCacheForTests } from "@/lib/sheets/ensure";
+import { _resetRateLimitForTests } from "@/lib/sheets/rate-limit";
 
 const SHEET_ID = "a".repeat(44); // realistic-length fake Sheet ID
 
@@ -28,6 +29,7 @@ describe("POST /api/sheets-sync", () => {
   beforeEach(() => {
     fake._sheets.clear();
     _resetEnsureCacheForTests();
+    _resetRateLimitForTests();
   });
 
   it("rejects a missing sheetId", async () => {
@@ -89,5 +91,32 @@ describe("POST /api/sheets-sync", () => {
     const json = await res.json();
     expect(json.success).toBe(true);
     expect(json.authConfig.adminPin).toBe("9999");
+  });
+
+  it("locks out further PIN attempts after 5 wrong guesses (brute-force guard), independently per action", async () => {
+    for (let i = 0; i < 5; i++) {
+      const res = await postTo({ sheetId: SHEET_ID, payload: { action: "CLEAR_ALL_DATA", adminPin: "0000" } });
+      expect(res.status).toBe(403);
+    }
+    const lockedRes = await postTo({ sheetId: SHEET_ID, payload: { action: "CLEAR_ALL_DATA", adminPin: "7788" } }); // even the RIGHT pin
+    expect(lockedRes.status).toBe(429);
+
+    // A different action against the same sheet is not affected by CLEAR_ALL_DATA's lockout.
+    const otherActionRes = await postTo({ sheetId: SHEET_ID, payload: { action: "UPDATE_PASSWORDS", currentAdminPin: "7788", adminPin: "9999" } });
+    expect(otherActionRes.status).toBe(200);
+  });
+
+  it("resets the failed-attempt counter after a correct PIN", async () => {
+    for (let i = 0; i < 4; i++) {
+      await postTo({ sheetId: SHEET_ID, payload: { action: "CLEAR_ALL_DATA", adminPin: "0000" } });
+    }
+    const successRes = await postTo({ sheetId: SHEET_ID, payload: { action: "CLEAR_ALL_DATA", adminPin: "7788" } });
+    expect(successRes.status).toBe(200);
+
+    // Fresh window: 4 more wrong guesses should NOT trip the 5-attempt lockout yet.
+    for (let i = 0; i < 4; i++) {
+      const res = await postTo({ sheetId: SHEET_ID, payload: { action: "CLEAR_ALL_DATA", adminPin: "0000" } });
+      expect(res.status).toBe(403);
+    }
   });
 });
