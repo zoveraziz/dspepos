@@ -10,7 +10,9 @@ export const GAS_CODE_TEMPLATE = `/**
  */
 
 function parseAmount(val) {
-  if (typeof val === "number") return val;
+  // NaN/Infinity are still typeof "number" and must not pass through (see the
+  // identical guard in src/lib/sync/normalize.ts's parseAmount for why).
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
   var s = String(val || "").trim();
   var bnDigits = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
   for (var i = 0; i < 10; i++) {

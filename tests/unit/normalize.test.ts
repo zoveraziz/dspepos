@@ -94,4 +94,10 @@ describe("parseAmount", () => {
   it("never returns NaN", () => {
     expect(Number.isNaN(parseAmount("")) ).toBe(false);
   });
+
+  it("rejects NaN/Infinity even when they arrive as typeof \"number\" (e.g. a crafted {\"amount\":1e400} request body)", () => {
+    expect(parseAmount(NaN)).toBe(0);
+    expect(parseAmount(Infinity)).toBe(0);
+    expect(parseAmount(-Infinity)).toBe(0);
+  });
 });

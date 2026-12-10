@@ -96,7 +96,11 @@ export function normalizeTime(t: unknown): string {
 }
 
 export function parseAmount(val: unknown): number {
-  if (typeof val === "number") return val;
+  // NaN/Infinity are still typeof "number" and must not pass through: a crafted request
+  // body like {"amount":1e400} parses to Infinity in standard JSON, which would otherwise
+  // slip past every "amount <= 0" guard (any comparison against NaN/Infinity-the-wrong-way
+  // is false) and poison a shop's cumulative purchase/sale totals permanently.
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
   let s = String(val || "").trim();
   const bnDigits = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
   for (let i = 0; i < 10; i++) {

@@ -58,7 +58,7 @@ describe("gas-template.ts helpers vs src/lib/sync/normalize.ts (drift detection)
     expect(tsNormalizeTime(undefined)).toBe("00:00:00");
   });
 
-  const amountFixtures = [100, "100", "৳1,234.50", "১২৩.৫০", "abc", null, undefined, "-50"];
+  const amountFixtures = [100, "100", "৳1,234.50", "১২৩.৫০", "abc", null, undefined, "-50", NaN, Infinity, -Infinity];
   for (const f of amountFixtures) {
     it(`parseAmount(${JSON.stringify(f)}) agrees between GAS and TS`, () => {
       expect(gas.parseAmount(f)).toBe(tsParseAmount(f));
