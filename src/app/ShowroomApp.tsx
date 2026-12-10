@@ -2264,15 +2264,6 @@ export default function ShowroomApp() {
               </div>
 
               <div>
-                {/* Safe multi-showroom alert if Google Sheet is not configured */}
-                {!syncEngine.hasEndpoint() && (
-                  <div style={{ backgroundColor: "rgba(245, 158, 11, 0.15)", border: "1px solid #f59e0b", borderRadius: "8px", padding: "0.85rem 1rem", marginBottom: "1.25rem", color: "#fbbf24", fontSize: "0.85rem", lineHeight: "1.5" }}>
-                    <strong>⚠️ {uiLang === "en" ? "New Device / Showroom Cloud Sync Not Linked:" : "নতুন ডিভাইস বা গুগল শিট সংযুক্ত নেই:"}</strong><br />
-                    {uiLang === "en"
-                      ? "This device is not connected to a Google Sheet yet. Please unlock Developer / Super Admin Setup below (or contact Digital Service Point support)."
-                      : "এই ডিভাইসে এখনও গুগল শিট সংযুক্ত করা হয়নি। সংযুক্ত করার জন্য নিচের সুপার অ্যাডমিন অপশন আনলক করুন অথবা ডিজিটাল সার্ভিস পয়েন্ট সাপোর্ট টিমের সাথে যোগাযোগ করুন।"}
-                  </div>
-                )}
 
                 {/* Shop / Showroom Profile (Name, Subtitle, Phone for Print Receipts, and PIN) */}
                 <div className="shop-profile-box">
@@ -2449,11 +2440,6 @@ export default function ShowroomApp() {
                           🔒 {uiLang === "en" ? "Super Admin Locked" : "সুপার অ্যাডমিন লকড"}
                         </span>
                       </div>
-                      <p className="sync-card-desc" style={{ maxWidth: "580px", marginTop: "4px" }}>
-                        {uiLang === "en"
-                          ? "Linking a Google Sheet ID (or legacy Apps Script URL) and backend script setup are strictly protected for Digital Service Point Super Admin."
-                          : "গুগল শিট আইডি (অথবা পুরনো Apps Script লিংক) সংযুক্ত করা ও অটো-সেটআপ কোড শুধুমাত্র ডেভেলপার / সুপার অ্যাডমিনের জন্য সংরক্ষিত।"}
-                      </p>
                     </div>
                   </div>
 
@@ -2499,11 +2485,6 @@ export default function ShowroomApp() {
                             {uiLang === "en" ? "Auto-Locks on Exit" : "অটো-লক সুরক্ষিত"}
                           </span>
                         </h3>
-                        <p className="sync-card-desc">
-                          {uiLang === "en"
-                            ? "Configure this device's Google Sheet ID (recommended, faster) or a legacy Apps Script Web App URL. Copy the backend script below only if you need the old method. Click Lock when done."
-                            : "এই ডিভাইসের জন্য গুগল শিট আইডি (নতুন ও দ্রুততর, সুপারিশকৃত) অথবা পুরনো Apps Script লিংক সেট করুন। পুরনো পদ্ধতি লাগলে নিচ থেকে ব্যাকএন্ড কোড কপি করুন। কাজ শেষে লক করে দিন।"}
-                        </p>
                       </div>
                     </div>
 
@@ -2535,9 +2516,6 @@ export default function ShowroomApp() {
                         className="sync-input-field"
                         required
                       />
-                      <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
-                        {t.gasUrlHint}
-                      </p>
                       {process.env.NEXT_PUBLIC_SHEETS_SERVICE_ACCOUNT_EMAIL && (
                         <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
                           📧{" "}
@@ -2663,69 +2641,6 @@ export default function ShowroomApp() {
                   </div>
                 </div>
 
-                {/* UNLOCKED CARD C: Step-by-Step Setup Guide & Server-Delivered Code Copy */}
-                <div className="sync-card">
-                  <div className="sync-card-header" style={{ borderBottom: "1px solid var(--border-color)", paddingBottom: "1rem" }}>
-                    <div className="sync-header-left">
-                      <div className="sync-card-icon sync-card-icon-blue">
-                        📋
-                      </div>
-                      <div>
-                        <h3 className="sync-card-title">{t.syncCard2Title}</h3>
-                        <p className="sync-card-desc">{t.syncCard2Desc}</p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleCopyGasCode}
-                      className="btn-copy-code"
-                    >
-                      <span>📋</span> {gasCopied ? t.copiedCodeBtn : t.copyCodeBtn}
-                    </button>
-                  </div>
-
-                  <div className="sync-steps-grid">
-                    {/* Step 1 */}
-                    <div className="sync-step-box">
-                      <div className="sync-step-num">{formatDigitString("01", digitMode)}</div>
-                      <div className="sync-step-content">
-                        <h4>{t.step1Title}</h4>
-                        <p>{t.step1Desc}</p>
-                      </div>
-                    </div>
-
-                    {/* Step 2 */}
-                    <div className="sync-step-box">
-                      <div className="sync-step-num">{formatDigitString("02", digitMode)}</div>
-                      <div className="sync-step-content">
-                        <h4>{t.step2Title}</h4>
-                        <p>{t.step2Desc}</p>
-                      </div>
-                    </div>
-
-                    {/* Step 3 */}
-                    <div className="sync-step-box">
-                      <div className="sync-step-num">{formatDigitString("03", digitMode)}</div>
-                      <div className="sync-step-content">
-                        <h4>{t.step3Title}</h4>
-                        <p>{t.step3Desc}</p>
-                      </div>
-                    </div>
-
-                    {/* Step 4 */}
-                    <div className="sync-step-box">
-                      <div className="sync-step-num">{formatDigitString("04", digitMode)}</div>
-                      <div className="sync-step-content">
-                        <h4>{t.step4Title}</h4>
-                        <p>{t.step4Desc}</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-
             {/* CARD 3: Version Update & Cache Refresh */}
             <div className="sync-card sync-card-amber">
               <div className="sync-row-layout">
@@ -2757,6 +2672,8 @@ export default function ShowroomApp() {
                 </button>
               </div>
             </div>
+              </>
+            )}
 
             {/* CARD 4: System Fresh Reset Danger Zone */}
             <div className="sync-card sync-card-danger">
@@ -2947,11 +2864,6 @@ export default function ShowroomApp() {
                   <h3 style={{ fontSize: "1.08rem", fontWeight: 700, color: "#a5b4fc" }}>
                     {uiLang === "en" ? "Super Admin Unlock" : "সুপার অ্যাডমিন আনলক"}
                   </h3>
-                  <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                    {uiLang === "en"
-                      ? "Developer access for Google Sheet ID / Apps Script URL & Setup Code"
-                      : "গুগল শিট আইডি / Apps Script লিংক ও ব্যাকএন্ড কোড সেটআপের জন্য ডেভেলপার পাসওয়ার্ড দিন"}
-                  </p>
                 </div>
               </div>
               <button
