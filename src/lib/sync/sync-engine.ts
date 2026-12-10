@@ -235,6 +235,19 @@ class SyncEngine {
     this.emit("syncing", "গুগল শিটে সিঙ্ক হচ্ছে...");
 
     try {
+      // Self-heal: a delta sync can only ever report changes made AFTER lastSyncTime, so it
+      // can never recover records that already existed before that checkpoint. If local
+      // storage has no active records at all (cleared by the browser, a prior bug, a new
+      // device) while lastSyncTime still points at an old checkpoint, every future delta
+      // reply looks correctly empty while real server data stays invisible forever. Detect
+      // that gap here and force one full-snapshot resync to recover.
+      if (this.lastSyncTime && !(await dbManager.hasAnyLocalRecords())) {
+        this.lastSyncTime = "";
+        if (typeof window !== "undefined") {
+          localStorage.removeItem("madhuban_last_sync_time");
+        }
+      }
+
       const pendingMutations = await dbManager.getPendingMutations(50);
       const mutationIds = pendingMutations.map((m) => m.mutation_id);
 
@@ -302,14 +315,6 @@ class SyncEngine {
           this.pendingResync = true;
         }
 
-        console.warn("[DIAG]", JSON.stringify({
-          hasServerChanges: Array.isArray(data.serverChanges),
-          serverChangesLen: Array.isArray(data.serverChanges) ? data.serverChanges.length : null,
-          sample: Array.isArray(data.serverChanges) ? data.serverChanges[0] : null,
-          lastSyncTimeAtCapture: this.lastSyncTime,
-          success: data.success,
-        }));
-
         if (Array.isArray(data.serverChanges)) {
           // this.lastSyncTime still holds the value SENT with this request (it's only
           // reassigned below, after this block) -- empty means the server replied with a
@@ -321,7 +326,6 @@ class SyncEngine {
             protectedDeleteIds,
             !this.lastSyncTime
           );
-          console.warn("[DIAG] reconcile done");
         }
 
         if (data.authConfig) {

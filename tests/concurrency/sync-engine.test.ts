@@ -220,4 +220,79 @@ describe("full client scenario: a cashier's device across repeated real-world po
     await syncEngine.triggerSync();
     expect((await dbManager.getTodaySales()).find((s) => s.id === sale.id)).toBeUndefined();
   });
+
+  it("self-heals when local storage is lost but the sync checkpoint survives (new device, reinstall, browser data clear)", async () => {
+    const sale = await dbManager.addSale(500);
+
+    // Cycle 1: normal first sync -- sets a non-empty lastSyncTime checkpoint, same as any
+    // real sync. The server already has other history from before this device ever synced.
+    const serverHistory = [
+      { ...sale, is_deleted: 0 },
+      {
+        id: "DSP-OLD-RECORD",
+        date: sale.date,
+        time: "09:00:00",
+        type: "SALE",
+        amount: 999,
+        serial_no: 0,
+        notes: "",
+        created_at: "2026-01-01T09:00:00.000Z",
+        updated_at: "2026-01-01T09:00:00.000Z",
+        is_deleted: 0,
+      },
+    ];
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: serverHistory }))
+    ) as unknown as typeof fetch;
+    await syncEngine.triggerSync();
+    expect((await dbManager.getTodaySales()).length).toBe(2);
+
+    // Local storage is lost -- a browser data clear, a reinstall, a brand-new device
+    // restoring from a backup of localStorage but not IndexedDB. The sync checkpoint
+    // survives (it's a separate, smaller piece of state); the actual data does not.
+    await dbManager.clearAllData();
+    expect(await dbManager.hasAnyLocalRecords()).toBe(false);
+
+    // Without the self-heal, this device would send its old (now orphaned) lastSyncTime,
+    // the server would correctly reply with an empty delta (nothing changed since then),
+    // and the full server history would stay permanently invisible on this device.
+    let sentLastSyncTime: string | undefined;
+    globalThis.fetch = vi.fn((_url: string, init: { body: string }) => {
+      sentLastSyncTime = JSON.parse(init.body).payload.lastSyncTime;
+      const isFullSnapshotRequest = !sentLastSyncTime;
+      return Promise.resolve(
+        jsonResponse({
+          success: true,
+          serverTime: new Date().toISOString(),
+          serverChanges: isFullSnapshotRequest ? serverHistory : [],
+        })
+      );
+    }) as unknown as typeof fetch;
+
+    expect(await syncEngine.triggerSync()).toBe(true);
+    expect(sentLastSyncTime).toBe(""); // self-heal must have reset the stale checkpoint before this request
+    const recovered = await dbManager.getTodaySales();
+    expect(recovered.length).toBe(2);
+    expect(recovered.find((s) => s.id === sale.id)).toBeDefined();
+    expect(recovered.find((s) => s.id === "DSP-OLD-RECORD")).toBeDefined();
+  });
+
+  it("does not force a full snapshot when local records genuinely exist (normal delta path is untouched)", async () => {
+    const sale = await dbManager.addSale(500);
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: [{ ...sale, is_deleted: 0 }] })
+      )
+    ) as unknown as typeof fetch;
+    await syncEngine.triggerSync();
+
+    let sentLastSyncTime: string | undefined;
+    globalThis.fetch = vi.fn((_url: string, init: { body: string }) => {
+      sentLastSyncTime = JSON.parse(init.body).payload.lastSyncTime;
+      return Promise.resolve(jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: [] }));
+    }) as unknown as typeof fetch;
+    await syncEngine.triggerSync();
+
+    expect(sentLastSyncTime).not.toBe(""); // real local data present -- must stay on the cheap delta path
+  });
 });

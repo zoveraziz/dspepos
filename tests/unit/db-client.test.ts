@@ -190,3 +190,25 @@ describe("DatabaseManager.reconcileServerSnapshot (sync conflict resolution)", (
     expect(sales.find((s) => s.id === record.id)).toBeUndefined();
   });
 });
+
+describe("DatabaseManager.hasAnyLocalRecords (self-heal checkpoint for lost local storage)", () => {
+  beforeEach(async () => {
+    await dbManager.init();
+    await dbManager.clearAllData();
+  });
+
+  it("is false right after clearAllData (nothing synced yet)", async () => {
+    expect(await dbManager.hasAnyLocalRecords()).toBe(false);
+  });
+
+  it("is true once a sale exists locally", async () => {
+    await dbManager.addSale(100);
+    expect(await dbManager.hasAnyLocalRecords()).toBe(true);
+  });
+
+  it("is false again if the only local record is soft-deleted", async () => {
+    const record = await dbManager.addSale(100);
+    await dbManager.deleteTransaction(record.id);
+    expect(await dbManager.hasAnyLocalRecords()).toBe(false);
+  });
+});

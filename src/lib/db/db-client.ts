@@ -163,14 +163,6 @@ class DatabaseManager {
   async executeTransaction(statements: DbTransactionStatement[]): Promise<void> {
     await this.init();
 
-    console.warn("[DIAG] executeTransaction entry", JSON.stringify({
-      isFallbackMode: this.isFallbackMode,
-      hasWorker: !!this.worker,
-      dbId: this.dbId,
-      hasIdb: !!this.idb,
-      stmtCount: statements.length,
-    }));
-
     if (!this.isFallbackMode && this.worker && this.dbId) {
       await this.post("exec", { sql: "BEGIN IMMEDIATE TRANSACTION;" });
       try {
@@ -434,6 +426,17 @@ class DatabaseManager {
   }
 
   // Get Today's Sales
+  // Lets the caller tell "truly no data yet" apart from "nothing changed since last sync" --
+  // a delta sync can never recover records from before lastSyncTime, so if local storage is
+  // ever empty (wiped by the browser, a bug, a new device) while lastSyncTime still points at
+  // an old checkpoint, every future delta reply looks correctly empty while real server data
+  // silently stays invisible forever. Callers use this to detect that gap and force one
+  // full-snapshot resync.
+  async hasAnyLocalRecords(): Promise<boolean> {
+    const all = await this.query<TransactionRecord>(`SELECT id FROM transactions WHERE is_deleted = 0 LIMIT 1`);
+    return all.length > 0;
+  }
+
   async getTodaySales(): Promise<TransactionRecord[]> {
     const today = this.getTodayDateString();
     const all = await this.query<TransactionRecord>(
@@ -693,10 +696,8 @@ class DatabaseManager {
       }
     }
 
-    console.warn("[DIAG] reconcile statements.length =", statements.length, "isFallbackMode =", this.isFallbackMode, "hasIdb =", !!this.idb, "hasWorker =", !!this.worker);
     if (statements.length > 0) {
       await this.executeTransaction(statements);
-      console.warn("[DIAG] executeTransaction done");
     }
   }
 
