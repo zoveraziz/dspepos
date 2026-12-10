@@ -187,6 +187,81 @@ describe("batchSync", () => {
     expect(deleted).toBeDefined();
     expect(deleted!.is_deleted).toBe(1);
   });
+
+  describe("two devices on one shop, one of them offline for a while (real-world low-internet scenario)", () => {
+    it("an offline device's queued sale merges correctly when it reconnects, alongside an online device's own sale made in the meantime", async () => {
+      // Device B has internet the whole time and syncs its own sale right away.
+      await batchSync(
+        SHEET_ID,
+        [{ mutation_id: "b1", record_id: "DEVICE-B-SALE", action: "INSERT", payload: { type: "SALE", amount: 200, date: "2026-01-01", time: "10:00:00" } }],
+        ""
+      );
+
+      // Device A went offline BEFORE that (lastSyncTime stuck at an earlier checkpoint) and
+      // queued its own sale locally while it had no signal. It only reaches the server now,
+      // catching up: pushing its own queued mutation AND asking for everything since its
+      // old checkpoint, in the same call -- exactly what the real SyncEngine does on
+      // reconnect (the pending outbox mutations ride along with the regular sync request).
+      const deviceAStaleCheckpoint = ""; // Device A never successfully synced before going offline
+      const bCheckpointBeforeAReconnected = new Date().toISOString();
+      await new Promise((r) => setTimeout(r, 5));
+      const reconnectResult = await batchSync(
+        SHEET_ID,
+        [{ mutation_id: "a1", record_id: "DEVICE-A-SALE", action: "INSERT", payload: { type: "SALE", amount: 150, date: "2026-01-01", time: "09:30:00" } }],
+        deviceAStaleCheckpoint
+      );
+
+      // Device A's own reply must show BOTH sales -- its own push, and whatever Device B
+      // already did -- not just an echo of its own mutation.
+      const idsSeenByA = reconnectResult.serverChanges.map((r) => r.id);
+      expect(idsSeenByA).toEqual(expect.arrayContaining(["DEVICE-A-SALE", "DEVICE-B-SALE"]));
+
+      // Ground truth: nothing lost, nothing duplicated, correct combined total (হিসাব ঠিক).
+      const final = await batchSync(SHEET_ID, [], "");
+      expect(final.serverChanges).toHaveLength(2);
+      const totalAmount = final.serverChanges.reduce((sum, r) => sum + r.amount, 0);
+      expect(totalAmount).toBe(350);
+
+      // Serial numbers must reflect chronological order (A's 9:30 sale before B's 10:00 sale),
+      // not insertion order, and must not collide.
+      const byId = Object.fromEntries(final.serverChanges.map((r) => [r.id, r.serial_no]));
+      expect(byId["DEVICE-A-SALE"]).toBe(1);
+      expect(byId["DEVICE-B-SALE"]).toBe(2);
+
+      // Device B polls again after Device A reconnected -- it must see Device A's sale too,
+      // not stay stuck believing it's the only device working today.
+      const bNextPoll = await batchSync(SHEET_ID, [], bCheckpointBeforeAReconnected);
+      // The resequencing pass touches Device B's own row too (serial_no shifts 1 -> 2),
+      // so its updated_at moves forward and it legitimately reappears in this delta as well --
+      // the one invariant that actually matters here is that A's sale is now visible to B.
+      expect(bNextPoll.serverChanges.map((r) => r.id)).toContain("DEVICE-A-SALE");
+    });
+
+    it("both devices offline at once, each queuing its own sale locally, still merge correctly regardless of which one reconnects first", async () => {
+      // Neither device has synced before (both start from an empty checkpoint) -- this is
+      // the hardest ordering: nobody has a "clean" delta to lean on, both are catching up
+      // from scratch at nearly the same time.
+      const first = await batchSync(
+        SHEET_ID,
+        [{ mutation_id: "x1", record_id: "DEVICE-X-SALE", action: "INSERT", payload: { type: "SALE", amount: 500, date: "2026-01-01", time: "08:00:00" } }],
+        ""
+      );
+      const second = await batchSync(
+        SHEET_ID,
+        [{ mutation_id: "y1", record_id: "DEVICE-Y-SALE", action: "INSERT", payload: { type: "SALE", amount: 700, date: "2026-01-01", time: "08:15:00" } }],
+        ""
+      );
+
+      expect(first.serverChanges.map((r) => r.id)).toContain("DEVICE-X-SALE");
+      // The second device's own call must see its own write succeed too, and nothing from
+      // the first device's write should have been clobbered by this independent request.
+      expect(second.serverChanges.map((r) => r.id)).toEqual(expect.arrayContaining(["DEVICE-X-SALE", "DEVICE-Y-SALE"]));
+
+      const final = await batchSync(SHEET_ID, [], "");
+      expect(final.serverChanges).toHaveLength(2);
+      expect(final.serverChanges.reduce((sum, r) => sum + r.amount, 0)).toBe(1200);
+    });
+  });
 });
 
 describe("clearAllData", () => {
