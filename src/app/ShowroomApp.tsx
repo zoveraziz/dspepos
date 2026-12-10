@@ -2391,7 +2391,7 @@ export default function ShowroomApp() {
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
                         <h3 style={{ fontSize: "1.02rem", fontWeight: 700, color: "#a5b4fc" }}>
-                          {uiLang === "en" ? "Developer & Apps Script Configuration" : "সিস্টেম ও Apps Script কনফিগারেশন"}
+                          {uiLang === "en" ? "Developer & Google Sheet Sync Configuration" : "সিস্টেম ও গুগল শিট সিঙ্ক কনফিগারেশন"}
                         </h3>
                         <span
                           className="sync-badge"
@@ -2406,8 +2406,8 @@ export default function ShowroomApp() {
                       </div>
                       <p className="sync-card-desc" style={{ maxWidth: "580px", marginTop: "4px" }}>
                         {uiLang === "en"
-                          ? "Google Apps Script URL binding and backend script setup are strictly protected for Digital Service Point Super Admin."
-                          : "গুগল শিটের Apps Script লিংক সংযুক্ত করা ও অটো-সেটআপ কোড শুধুমাত্র ডেভেলপার / সুপার অ্যাডমিনের জন্য সংরক্ষিত।"}
+                          ? "Linking a Google Sheet ID (or legacy Apps Script URL) and backend script setup are strictly protected for Digital Service Point Super Admin."
+                          : "গুগল শিট আইডি (অথবা পুরনো Apps Script লিংক) সংযুক্ত করা ও অটো-সেটআপ কোড শুধুমাত্র ডেভেলপার / সুপার অ্যাডমিনের জন্য সংরক্ষিত।"}
                       </p>
                     </div>
                   </div>
@@ -2456,8 +2456,8 @@ export default function ShowroomApp() {
                         </h3>
                         <p className="sync-card-desc">
                           {uiLang === "en"
-                            ? "Configure this device's Google Apps Script Web App URL or copy the backend script below. Click Lock when done."
-                            : "এই ডিভাইসের জন্য গুগল শিটের Apps Script লিংক সেট করুন অথবা নিচ থেকে ব্যাকএন্ড কোড কপি করুন। কাজ শেষে লক করে দিন।"}
+                            ? "Configure this device's Google Sheet ID (recommended, faster) or a legacy Apps Script Web App URL. Copy the backend script below only if you need the old method. Click Lock when done."
+                            : "এই ডিভাইসের জন্য গুগল শিট আইডি (নতুন ও দ্রুততর, সুপারিশকৃত) অথবা পুরনো Apps Script লিংক সেট করুন। পুরনো পদ্ধতি লাগলে নিচ থেকে ব্যাকএন্ড কোড কপি করুন। কাজ শেষে লক করে দিন।"}
                         </p>
                       </div>
                     </div>
@@ -2904,8 +2904,8 @@ export default function ShowroomApp() {
                   </h3>
                   <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
                     {uiLang === "en"
-                      ? "Developer access for Apps Script URL & Setup Code"
-                      : "Apps Script লিংক ও ব্যাকএন্ড কোড সেটআপের জন্য ডেভেলপার পাসওয়ার্ড দিন"}
+                      ? "Developer access for Google Sheet ID / Apps Script URL & Setup Code"
+                      : "গুগল শিট আইডি / Apps Script লিংক ও ব্যাকএন্ড কোড সেটআপের জন্য ডেভেলপার পাসওয়ার্ড দিন"}
                   </p>
                 </div>
               </div>
