@@ -126,7 +126,8 @@ describe("DatabaseManager.reconcileServerSnapshot (sync conflict resolution)", (
     await dbManager.reconcileServerSnapshot(
       [{ ...record, is_deleted: 0 }],
       new Set(),
-      new Set([record.id])
+      new Set([record.id]),
+      true
     );
 
     const sales = await dbManager.getTodaySales();
@@ -137,19 +138,53 @@ describe("DatabaseManager.reconcileServerSnapshot (sync conflict resolution)", (
     const localOnly = await dbManager.addSale(42);
 
     // Server snapshot reflects an empty sheet (this device hasn't synced the insert yet).
-    await dbManager.reconcileServerSnapshot([], new Set([localOnly.id]), new Set());
+    await dbManager.reconcileServerSnapshot([], new Set([localOnly.id]), new Set(), true);
 
     const sales = await dbManager.getTodaySales();
     expect(sales.find((s) => s.id === localOnly.id)).toBeDefined();
   });
 
-  it("deletes a local record that disappeared from the server and was not a protected pending insert", async () => {
+  it("deletes a local record that disappeared from a FULL server snapshot and was not a protected pending insert", async () => {
     const record = await dbManager.addSale(42);
     // Mark it as already synced (not a protected pending insert) before reconciling.
     const pending = await dbManager.getPendingMutations(50);
     await dbManager.markMutationsSynced(pending.map((m) => m.mutation_id));
 
-    await dbManager.reconcileServerSnapshot([], new Set(), new Set());
+    await dbManager.reconcileServerSnapshot([], new Set(), new Set(), true);
+
+    const sales = await dbManager.getTodaySales();
+    expect(sales.find((s) => s.id === record.id)).toBeUndefined();
+  });
+
+  it("regression: a DELTA sync (isFullSnapshot=false) with no changes must NOT wipe out previously-synced records absent from this reply", async () => {
+    // This is the exact bug the Sheets-API quota optimization introduced: every poll
+    // after the first sent only recently-changed rows, and the old absence-based cleanup
+    // treated every record missing from that short list as deleted -- wiping a shop's
+    // entire sales history within one 15s poll cycle, even though nothing was ever
+    // actually removed on the server.
+    const record = await dbManager.addSale(42);
+    const pending = await dbManager.getPendingMutations(50);
+    await dbManager.markMutationsSynced(pending.map((m) => m.mutation_id));
+
+    // A delta reply with nothing new/changed -- NOT a signal that this record was deleted.
+    await dbManager.reconcileServerSnapshot([], new Set(), new Set(), false);
+
+    const sales = await dbManager.getTodaySales();
+    expect(sales.find((s) => s.id === record.id)).toBeDefined();
+  });
+
+  it("a delta sync still applies an explicit is_deleted:1 record (real cross-device deletion)", async () => {
+    const record = await dbManager.addSale(42);
+    const pending = await dbManager.getPendingMutations(50);
+    await dbManager.markMutationsSynced(pending.map((m) => m.mutation_id));
+
+    // Another device deleted it; the delta explicitly carries the deletion, not an absence.
+    await dbManager.reconcileServerSnapshot(
+      [{ ...record, is_deleted: 1 }],
+      new Set(),
+      new Set(),
+      false
+    );
 
     const sales = await dbManager.getTodaySales();
     expect(sales.find((s) => s.id === record.id)).toBeUndefined();

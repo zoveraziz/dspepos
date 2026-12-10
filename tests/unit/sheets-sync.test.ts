@@ -175,6 +175,18 @@ describe("batchSync", () => {
     const full = await batchSync(SHEET_ID, [], "");
     expect(full.serverChanges.map((r) => r.id)).toEqual(expect.arrayContaining(["OLD", "NEW"]));
   });
+
+  it("a delta reply includes a recently-deleted record with is_deleted:1 (so another device's client can tell it was removed, not just unchanged)", async () => {
+    await batchSync(SHEET_ID, [{ mutation_id: "m1", record_id: "ID1", action: "INSERT", payload: { type: "SALE", amount: 10, date: "2026-01-01", time: "09:00:00" } }], "");
+    const checkpoint = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 5));
+    await batchSync(SHEET_ID, [{ mutation_id: "m2", record_id: "ID1", action: "DELETE", payload: {} }], "");
+
+    const delta = await batchSync(SHEET_ID, [], checkpoint);
+    const deleted = delta.serverChanges.find((r) => r.id === "ID1");
+    expect(deleted).toBeDefined();
+    expect(deleted!.is_deleted).toBe(1);
+  });
 });
 
 describe("clearAllData", () => {

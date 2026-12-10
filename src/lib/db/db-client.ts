@@ -594,17 +594,19 @@ class DatabaseManager {
   async reconcileServerSnapshot(
     serverRecords: TransactionRecord[],
     protectedInsertIds: Set<string>,
-    protectedDeleteIds: Set<string>
+    protectedDeleteIds: Set<string>,
+    isFullSnapshot: boolean
   ): Promise<void> {
     return this.serialize(() =>
-      this._reconcileServerSnapshotUnsafe(serverRecords, protectedInsertIds, protectedDeleteIds)
+      this._reconcileServerSnapshotUnsafe(serverRecords, protectedInsertIds, protectedDeleteIds, isFullSnapshot)
     );
   }
 
   private async _reconcileServerSnapshotUnsafe(
     serverRecords: TransactionRecord[],
     protectedInsertIds: Set<string>,
-    protectedDeleteIds: Set<string>
+    protectedDeleteIds: Set<string>,
+    isFullSnapshot: boolean
   ): Promise<void> {
     await this.init();
     const statements: DbTransactionStatement[] = [];
@@ -660,19 +662,26 @@ class DatabaseManager {
       }
     }
 
-    // Reconcile deletions: remove any local active record that is no longer on the server
-    // and is NOT a brand-new unsynced local insert.
-    const localActive = await this.query<TransactionRecord>(
-      `SELECT id FROM transactions WHERE is_deleted = 0`
-    );
-    for (const localRec of localActive) {
-      const localId = String(localRec.id || "").trim();
-      if (!localId) continue;
-      if (!serverActiveIds.has(localId) && !protectedInsertIds.has(localId)) {
-        statements.push({
-          sql: `UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ?`,
-          params: [nowIso, localId],
-        });
+    // Reconcile deletions by absence ("this id used to be active and isn't in the server
+    // list anymore, so it must have been deleted") is only valid when serverRecords is a
+    // COMPLETE snapshot of every active server record. On a delta sync, absence just means
+    // "unchanged since last time" -- applying this to a delta would mark every record not
+    // touched in this one sync cycle as deleted, wiping a shop's entire history down to
+    // whatever happened to change in the last ~15 seconds. Real deletions on a delta sync
+    // arrive as an explicit is_deleted:1 record instead (handled above).
+    if (isFullSnapshot) {
+      const localActive = await this.query<TransactionRecord>(
+        `SELECT id FROM transactions WHERE is_deleted = 0`
+      );
+      for (const localRec of localActive) {
+        const localId = String(localRec.id || "").trim();
+        if (!localId) continue;
+        if (!serverActiveIds.has(localId) && !protectedInsertIds.has(localId)) {
+          statements.push({
+            sql: `UPDATE transactions SET is_deleted = 1, updated_at = ? WHERE id = ?`,
+            params: [nowIso, localId],
+          });
+        }
       }
     }
 

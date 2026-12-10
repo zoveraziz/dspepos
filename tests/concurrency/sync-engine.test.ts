@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { syncEngine } from "@/lib/sync/sync-engine";
+import { dbManager } from "@/lib/db/db-client";
 
 // Deliberately NOT using fake timers here: the dbManager -> fake-indexeddb chain that
 // triggerSync() calls into schedules its IDBRequest callbacks via real timers/microtasks,
@@ -123,5 +124,100 @@ describe("syncEngine backend auto-detection (legacy GAS URL vs. new Sheets API S
     const result = await syncEngine.triggerSync();
     expect(result).toBe(false);
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("full client scenario: a cashier's device across repeated real-world poll cycles (Sheets API backend)", () => {
+  // End-to-end regression coverage for the production incident this was built to catch:
+  // a cashier enters a sale, it syncs fine, but the app polls the server again ~15s later
+  // (every open shop does, forever) and that second reply -- a delta with nothing new --
+  // must never be read as "every record not in this reply was deleted". Drives the REAL
+  // syncEngine against the REAL dbManager/IndexedDB, mocking only the network boundary, so
+  // it exercises the exact integration path a real multi-poll session goes through instead
+  // of a single isolated reconcile call.
+  beforeEach(async () => {
+    await dbManager.init();
+    await dbManager.clearAllData();
+    syncEngine.setEndpointUrl("1orZ075oGlP2EetMiCAMfpRETIpZzGr58Ye3Gl7rqr6w"); // Sheet-ID-shaped -> Sheets API path
+  });
+
+  it("a sale survives an immediate first sync AND a later poll cycle that returns no changes", async () => {
+    const sale = await dbManager.addSale(500);
+
+    // Cycle 1: server confirms the insert by echoing the record back, as the real
+    // /api/sheets-sync route does after a successful BATCH_SYNC.
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({
+          success: true,
+          serverTime: new Date().toISOString(),
+          serverChanges: [{ ...sale, is_deleted: 0 }],
+        })
+      )
+    ) as unknown as typeof fetch;
+    expect(await syncEngine.triggerSync()).toBe(true);
+    expect((await dbManager.getTodaySales()).find((s) => s.id === sale.id)).toBeDefined();
+
+    // Cycle 2 (~15s later in real life): nothing changed server-side, so the delta is
+    // empty. This must NOT be read as "the sale is gone" -- that was the actual bug.
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: [] })
+      )
+    ) as unknown as typeof fetch;
+    expect(await syncEngine.triggerSync()).toBe(true);
+    expect((await dbManager.getTodaySales()).find((s) => s.id === sale.id)).toBeDefined();
+
+    // Cycle 3, for good measure -- the bug compounded with every additional empty poll.
+    expect(await syncEngine.triggerSync()).toBe(true);
+    expect((await dbManager.getTodaySales()).find((s) => s.id === sale.id)).toBeDefined();
+  });
+
+  it("multiple sales entered across separate poll cycles all accumulate instead of being wiped by the next poll", async () => {
+    const first = await dbManager.addSale(100);
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: [{ ...first, is_deleted: 0 }] })
+      )
+    ) as unknown as typeof fetch;
+    await syncEngine.triggerSync();
+
+    const second = await dbManager.addSale(200);
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: [{ ...second, is_deleted: 0 }] })
+      )
+    ) as unknown as typeof fetch;
+    await syncEngine.triggerSync();
+
+    // An idle poll with nothing new must not erase either earlier sale.
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: [] }))
+    ) as unknown as typeof fetch;
+    await syncEngine.triggerSync();
+
+    const todaySales = await dbManager.getTodaySales();
+    expect(todaySales.find((s) => s.id === first.id)).toBeDefined();
+    expect(todaySales.find((s) => s.id === second.id)).toBeDefined();
+  });
+
+  it("a genuine deletion (another device, explicit is_deleted:1 in the delta) still removes the record locally", async () => {
+    const sale = await dbManager.addSale(300);
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: [{ ...sale, is_deleted: 0 }] })
+      )
+    ) as unknown as typeof fetch;
+    await syncEngine.triggerSync();
+    expect((await dbManager.getTodaySales()).find((s) => s.id === sale.id)).toBeDefined();
+
+    // Another device deleted it; the delta carries that explicitly.
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({ success: true, serverTime: new Date().toISOString(), serverChanges: [{ ...sale, is_deleted: 1 }] })
+      )
+    ) as unknown as typeof fetch;
+    await syncEngine.triggerSync();
+    expect((await dbManager.getTodaySales()).find((s) => s.id === sale.id)).toBeUndefined();
   });
 });

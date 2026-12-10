@@ -204,8 +204,13 @@ export async function batchSync(
 
   const allRows = await readAllLogRows(sheetId);
   const activeRows = allRows.filter((r) => !r.record.is_deleted);
+  // A delta reply must include recently-deleted rows too (is_deleted:1 and all), not just
+  // active ones -- the client's reconcile only trusts an explicit is_deleted flag to delete
+  // a record on a delta sync (see reconcileServerSnapshot's isFullSnapshot gate); filtering
+  // from activeRows here would silently drop every deletion from every delta response,
+  // so another device would never learn a record was removed.
   const serverChanges = lastSyncTime
-    ? activeRows.filter((r) => r.record.updated_at > lastSyncTime).map((r) => r.record)
+    ? allRows.filter((r) => r.record.updated_at > lastSyncTime).map((r) => r.record)
     : activeRows.map((r) => r.record);
 
   return { serverTime: now, serverChanges };

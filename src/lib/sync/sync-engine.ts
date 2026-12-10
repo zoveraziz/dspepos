@@ -303,10 +303,15 @@ class SyncEngine {
         }
 
         if (Array.isArray(data.serverChanges)) {
+          // this.lastSyncTime still holds the value SENT with this request (it's only
+          // reassigned below, after this block) -- empty means the server replied with a
+          // full snapshot rather than a delta, which is the only case where "this id is
+          // absent from serverChanges" may be treated as "this id was deleted".
           await dbManager.reconcileServerSnapshot(
             data.serverChanges as TransactionRecord[],
             protectedInsertIds,
-            protectedDeleteIds
+            protectedDeleteIds,
+            !this.lastSyncTime
           );
         }
 
