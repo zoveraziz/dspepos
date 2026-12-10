@@ -4,6 +4,20 @@ import { FeatureFlags, normalizeFeatureFlags } from "../features";
 
 export type SyncState = "idle" | "syncing" | "offline" | "synced" | "error";
 
+// A bare Google Sheet ID (the token in docs.google.com/spreadsheets/d/<THIS>/edit) vs.
+// a full Apps Script Web App URL — same input box in the UI, auto-detected by shape, so
+// existing shops on the legacy GAS backend are unaffected and new ones just paste a Sheet ID.
+const SHEET_ID_PATTERN = /^[a-zA-Z0-9_-]{20,80}$/;
+
+type BackendResult = {
+  success?: boolean;
+  error?: string;
+  serverTime?: string;
+  serverChanges?: unknown[];
+  authConfig?: { managerPin?: string; adminPin?: string };
+  featureFlags?: Record<string, unknown>;
+} | null;
+
 class SyncEngine {
   private isRunning = false;
   private isClearing = false;
@@ -62,6 +76,65 @@ class SyncEngine {
     return Boolean(this.endpointUrl && this.endpointUrl.trim().length > 0);
   }
 
+  private backendMode(): "gas" | "sheets" | "none" {
+    if (!this.endpointUrl) return "none";
+    if (this.endpointUrl.startsWith("https://script.google.com/")) return "gas";
+    if (SHEET_ID_PATTERN.test(this.endpointUrl)) return "sheets";
+    return "none";
+  }
+
+  // Single network entry point for both backends. The GAS path keeps its historical
+  // proxy-then-direct-fetch fallback (script.google.com sometimes blocks server-to-server
+  // calls from certain hosts); the Sheets-API path has no external endpoint to fall back to
+  // — /api/sheets-sync IS the only hop, talking to Google's API with our own service account.
+  private async callBackend(payload: Record<string, unknown>): Promise<BackendResult> {
+    const mode = this.backendMode();
+
+    if (mode === "sheets") {
+      try {
+        const res = await fetch("/api/sheets-sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sheetId: this.endpointUrl, payload }),
+        });
+        const json = await res.json().catch(() => null);
+        return json;
+      } catch (err) {
+        console.warn("[SyncEngine] Sheets API call failed:", err);
+        return null;
+      }
+    }
+
+    if (mode === "gas") {
+      try {
+        const proxyRes = await fetch("/api/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpointUrl: this.endpointUrl, payload }),
+        });
+        if (proxyRes.ok) {
+          return await proxyRes.json();
+        }
+      } catch (proxyErr) {
+        console.warn("[SyncEngine] Proxy fetch error:", proxyErr);
+      }
+
+      try {
+        const directRes = await fetch(this.endpointUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload),
+        });
+        return await directRes.json();
+      } catch (directErr) {
+        console.warn("[SyncEngine] Direct fetch fallback failed:", directErr);
+        return null;
+      }
+    }
+
+    return null;
+  }
+
   subscribe(callback: (state: SyncState, message?: string) => void) {
     this.listeners.add(callback);
     return () => this.listeners.delete(callback);
@@ -87,7 +160,7 @@ class SyncEngine {
     }
   }
 
-  private applyFeatureFlags(rawFlags?: Record<string, any>) {
+  private applyFeatureFlags(rawFlags?: Record<string, unknown>) {
     if (!rawFlags || typeof rawFlags !== "object" || typeof window === "undefined") return;
     const normalized = normalizeFeatureFlags(rawFlags);
     try {
@@ -103,84 +176,26 @@ class SyncEngine {
         localStorage.setItem("dsp_feature_flags", JSON.stringify(normalized));
       } catch {}
     }
-    if (!this.endpointUrl) return false;
-    const requestPayload = {
-      action: "UPDATE_FEATURES",
-      featureFlags: normalized,
-    };
-    try {
-      const proxyRes = await fetch("/api/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          endpointUrl: this.endpointUrl,
-          payload: requestPayload,
-        }),
-      });
-      if (proxyRes.ok) {
-        const resJson = await proxyRes.json();
-        if (resJson && resJson.featureFlags) {
-          this.applyFeatureFlags(resJson.featureFlags);
-        }
-        return Boolean(resJson && resJson.success);
-      }
-    } catch {}
-
-    try {
-      const directRes = await fetch(this.endpointUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(requestPayload),
-      });
-      const directJson = await directRes.json();
-      if (directJson && directJson.featureFlags) {
-        this.applyFeatureFlags(directJson.featureFlags);
-      }
-      return Boolean(directJson && directJson.success);
-    } catch {
-      return false;
+    if (this.backendMode() === "none") return false;
+    const data = await this.callBackend({ action: "UPDATE_FEATURES", featureFlags: normalized });
+    if (data?.featureFlags) {
+      this.applyFeatureFlags(data.featureFlags);
     }
+    return Boolean(data && data.success);
   }
 
-  async updateRemotePasswords(managerPin: string, adminPin: string): Promise<boolean> {
-    if (!this.endpointUrl) return false;
-    const requestPayload = {
+  async updateRemotePasswords(managerPin: string, adminPin: string, currentAdminPin: string): Promise<boolean> {
+    if (this.backendMode() === "none") return false;
+    const data = await this.callBackend({
       action: "UPDATE_PASSWORDS",
       managerPin: managerPin.trim(),
       adminPin: adminPin.trim(),
-    };
-    try {
-      const proxyRes = await fetch("/api/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          endpointUrl: this.endpointUrl,
-          payload: requestPayload,
-        }),
-      });
-      if (proxyRes.ok) {
-        const resJson = await proxyRes.json();
-        if (resJson && resJson.authConfig) {
-          this.applyAuthConfig(resJson.authConfig);
-        }
-        return Boolean(resJson && resJson.success);
-      }
-    } catch {}
-
-    try {
-      const directRes = await fetch(this.endpointUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(requestPayload),
-      });
-      const directJson = await directRes.json();
-      if (directJson && directJson.authConfig) {
-        this.applyAuthConfig(directJson.authConfig);
-      }
-      return Boolean(directJson && directJson.success);
-    } catch {
-      return false;
+      currentAdminPin: currentAdminPin.trim(),
+    });
+    if (data?.authConfig) {
+      this.applyAuthConfig(data.authConfig);
     }
+    return Boolean(data && data.success);
   }
 
   private emit(state: SyncState, message?: string) {
@@ -222,18 +237,18 @@ class SyncEngine {
         action: "BATCH_SYNC",
         lastSyncTime: this.lastSyncTime,
         mutations: pendingMutations.map((m) => {
-          let parsedPayload: any = m.payload;
+          let parsedPayload: unknown = m.payload;
           let action = m.action;
 
           // Self-heal: If m.payload is missing/empty and m.action contains JSON string from previous bug
           if (
-            (!parsedPayload || (typeof parsedPayload === "object" && Object.keys(parsedPayload).length === 0)) &&
+            (!parsedPayload || (typeof parsedPayload === "object" && Object.keys(parsedPayload as object).length === 0)) &&
             typeof action === "string" &&
             (action.startsWith("{") || action.includes("amount"))
           ) {
             try {
               parsedPayload = JSON.parse(action);
-              action = parsedPayload.is_deleted ? "DELETE" : "INSERT";
+              action = (parsedPayload as { is_deleted?: unknown })?.is_deleted ? "DELETE" : "INSERT";
             } catch {}
           }
 
@@ -253,45 +268,7 @@ class SyncEngine {
         }),
       };
 
-      let data: any = null;
-      let errorMsg = "";
-
-      try {
-        const proxyRes = await fetch("/api/sync", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            endpointUrl: this.endpointUrl,
-            payload: requestPayload,
-          }),
-        });
-        if (proxyRes.ok) {
-          data = await proxyRes.json();
-        } else {
-          try {
-            const errJson = await proxyRes.json();
-            errorMsg = errJson.error || `HTTP ${proxyRes.status}`;
-          } catch {
-            errorMsg = `HTTP ${proxyRes.status}`;
-          }
-        }
-      } catch (proxyErr: any) {
-        console.warn("[SyncEngine] Proxy fetch error:", proxyErr);
-        errorMsg = proxyErr?.message || "Proxy request failed";
-      }
-
-      if (!data && this.endpointUrl) {
-        try {
-          const res = await fetch(this.endpointUrl, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify(requestPayload),
-          });
-          data = await res.json();
-        } catch (directErr) {
-          console.warn("[SyncEngine] Direct fetch fallback failed:", directErr);
-        }
-      }
+      const data = await this.callBackend(requestPayload);
 
       if (data && data.success) {
         // If a CLEAR_ALL_DATA happened while this sync was in flight, discard stale results!
@@ -344,11 +321,11 @@ class SyncEngine {
         this.emit("synced", `গুগল শিটে সিঙ্ক সম্পন্ন (${pendingMutations.length} এন্ট্রি)`);
         return true;
       } else {
-        const finalError = data?.error || errorMsg || "সিঙ্ক এরর";
+        const finalError = data?.error || "সিঙ্ক এরর";
         this.emit("error", finalError);
         return false;
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn("[SyncEngine] Sync error:", err);
       this.emit("error", "সার্ভার এরর বা নেটওয়ার্ক টাইমআউট");
       return false;
@@ -363,55 +340,31 @@ class SyncEngine {
     }
   }
 
-  async clearRemoteAndLocalData(): Promise<boolean> {
+  async clearRemoteAndLocalData(adminPin: string): Promise<boolean> {
     this.isClearing = true;
     this.pendingResync = false;
     this.syncEpoch += 1; // Invalidate any currently in-flight triggerSync()
     this.emit("syncing", "গুগল শিট ও লোকাল ডাটা পরিষ্কার করা হচ্ছে...");
     try {
-      // 1. Immediately clear local DB & outbox first (awaiting IndexedDB/SQLite completion)
-      await dbManager.clearAllData();
-
-      // 2. Clear remote Google Sheet if endpoint is configured
-      if (this.endpointUrl) {
-        const requestPayload = {
-          action: "CLEAR_ALL_DATA",
-        };
-        let remoteOk = false;
-
-        try {
-          const proxyRes = await fetch("/api/sync", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              endpointUrl: this.endpointUrl,
-              payload: requestPayload,
-            }),
-          });
-          if (proxyRes.ok) {
-            const resJson = await proxyRes.json();
-            remoteOk = Boolean(resJson && resJson.success);
-          }
-        } catch (e) {
-          console.warn("[SyncEngine] Proxy CLEAR_ALL_DATA failed, trying direct:", e);
-        }
-
-        if (!remoteOk) {
-          try {
-            const directRes = await fetch(this.endpointUrl, {
-              method: "POST",
-              headers: { "Content-Type": "text/plain;charset=utf-8" },
-              body: JSON.stringify(requestPayload),
-            });
-            const directJson = await directRes.json();
-            remoteOk = Boolean(directJson && directJson.success);
-          } catch (directErr) {
-            console.warn("[SyncEngine] Direct CLEAR_ALL_DATA failed:", directErr);
-          }
-        }
+      // The remote Google Sheet clear must be attempted (and confirmed) BEFORE wiping local
+      // data. On the legacy GAS backend, BATCH_SYNC always returns the full sheet snapshot
+      // regardless of lastSyncTime (it never actually filters by it) — so if local data were
+      // wiped first and the remote clear then failed (wrong PIN, network error), the very next
+      // periodic auto-sync would read the untouched sheet and silently resurrect everything
+      // locally. The Sheets-API backend does filter real deltas, but keeping this ordering
+      // costs nothing and stays safe under both backends.
+      let remoteOk = true; // no endpoint configured => nothing remote to clear, trivially fine
+      if (this.backendMode() !== "none") {
+        const data = await this.callBackend({ action: "CLEAR_ALL_DATA", adminPin: adminPin.trim() });
+        remoteOk = Boolean(data && data.success);
       }
 
-      // 3. Ensure local DB stays completely clean after remote clear completes
+      if (!remoteOk) {
+        this.emit("error", "গুগল শিট থেকে ডাটা মুছে ফেলা যায়নি (ভুল পাসওয়ার্ড বা নেটওয়ার্ক সমস্যা) — লোকাল ডাটা অক্ষত রাখা হয়েছে।");
+        return false;
+      }
+
+      // Remote clear confirmed (or no endpoint configured at all) -- now safe to clear local state.
       await dbManager.clearAllData();
       this.lastSyncTime = "";
       if (typeof window !== "undefined") {
@@ -420,7 +373,7 @@ class SyncEngine {
       }
       this.emit("synced", "ডাটাবেজ ও গুগল শিট সম্পূর্ণ ফ্রেশ করা হয়েছে");
       return true;
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn("[SyncEngine] Clear error:", err);
       this.emit("error", "ডাটা ক্লিয়ার করতে সমস্যা হয়েছে");
       return false;

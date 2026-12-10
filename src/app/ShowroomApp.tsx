@@ -23,6 +23,7 @@ import {
   formatLedgerDate,
   toEnglishDigits,
 } from "@/lib/i18n";
+import { escapeHtml } from "@/lib/sanitize";
 
 export default function ShowroomApp() {
   // Language & Digit Mode State
@@ -101,6 +102,10 @@ export default function ShowroomApp() {
   const [ledgerSearch, setLedgerSearch] = useState<string>("");
 
   const lastAddedSaleIdRef = useRef<string | null>(null);
+  // Guards against duplicate inserts from rapid double-submit: addSale()/addPurchase()
+  // read-then-write local state, so two in-flight calls on this device could race.
+  const isSavingSaleRef = useRef<boolean>(false);
+  const isSavingPurchaseRef = useRef<boolean>(false);
 
   const dateFilterPresetRef = useRef<"all" | "today" | "7days" | "month" | "custom">("all");
   const customFromDateRef = useRef<string>("");
@@ -940,7 +945,7 @@ export default function ShowroomApp() {
       const tr = document.createElement("tr");
       const timeDisplay = formatDigitString(p.time, curDigits);
       const amountDisplay = formatCurrency(p.amount, curDigits, { decimals: 2 });
-      const notesDisplay = p.notes || tCur.defaultPurchaseNote;
+      const notesDisplay = escapeHtml(p.notes || tCur.defaultPurchaseNote);
 
       tr.innerHTML = `
         <td class="text-slate-300">${timeDisplay}</td>
@@ -1034,6 +1039,7 @@ export default function ShowroomApp() {
       return;
     }
     if (!saleAmountInputRef.current) return;
+    if (isSavingSaleRef.current) return;
 
     const val = parseFloat(saleAmountInputRef.current.value);
     if (!val || val <= 0) {
@@ -1041,6 +1047,7 @@ export default function ShowroomApp() {
       return;
     }
 
+    isSavingSaleRef.current = true;
     try {
       const record = await dbManager.addSale(val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
       lastAddedSaleIdRef.current = record.id;
@@ -1064,6 +1071,8 @@ export default function ShowroomApp() {
       syncEngine.triggerSync();
     } catch (err: any) {
       alert("বিক্রি সেভ করতে সমস্যা হয়েছে: " + err.message);
+    } finally {
+      isSavingSaleRef.current = false;
     }
   };
 
@@ -1075,12 +1084,14 @@ export default function ShowroomApp() {
       return;
     }
     if (!purchaseAmountInputRef.current) return;
+    if (isSavingPurchaseRef.current) return;
 
     const amt = parseFloat(purchaseAmountInputRef.current.value);
     const notes = purchaseNotesInputRef.current?.value || "";
 
     if (!amt || amt <= 0) return;
 
+    isSavingPurchaseRef.current = true;
     try {
       await dbManager.addPurchase(
         amt,
@@ -1095,6 +1106,8 @@ export default function ShowroomApp() {
       alert("আজকের মাল ক্রয় সফলভাবে যুক্ত হয়েছে!");
     } catch (err: any) {
       alert("ক্রয় সেভ করতে সমস্যা হয়েছে: " + err.message);
+    } finally {
+      isSavingPurchaseRef.current = false;
     }
   };
 
@@ -1189,7 +1202,15 @@ export default function ShowroomApp() {
 
     try {
       if (actionToRun.type === "clear_all") {
-        await syncEngine.clearRemoteAndLocalData();
+        const cleared = await syncEngine.clearRemoteAndLocalData(adminPin);
+        if (!cleared) {
+          alert(
+            uiLang === "en"
+              ? "Could not clear the Google Sheet (wrong password or network error). Local data was left untouched."
+              : "গুগল শিট থেকে ডাটা মুছে ফেলা যায়নি (ভুল পাসওয়ার্ড বা নেটওয়ার্ক সমস্যা)। লোকাল ডাটা অক্ষত রাখা হয়েছে।"
+          );
+          return;
+        }
         todaySalesCacheRef.current = [];
         todayPurchasesCacheRef.current = [];
         setOpeningStock(0);
@@ -1262,7 +1283,7 @@ export default function ShowroomApp() {
       }
     }
     if (passwordChanged && syncEngine.hasEndpoint()) {
-      syncEngine.updateRemotePasswords(nextManagerPin, nextAdminPin);
+      syncEngine.updateRemotePasswords(nextManagerPin, nextAdminPin, adminPin);
     }
     setProfileSavedMsg(true);
     setTimeout(() => setProfileSavedMsg(false), 3000);
@@ -2463,7 +2484,7 @@ export default function ShowroomApp() {
                       </div>
                       <input
                         ref={gasUrlInputRef}
-                        type="url"
+                        type="text"
                         defaultValue={syncEngine.getEndpointUrl()}
                         placeholder={t.gasUrlPlaceholder}
                         className="sync-input-field"
@@ -2472,6 +2493,14 @@ export default function ShowroomApp() {
                       <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
                         {t.gasUrlHint}
                       </p>
+                      {process.env.NEXT_PUBLIC_SHEETS_SERVICE_ACCOUNT_EMAIL && (
+                        <p style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
+                          📧{" "}
+                          <code style={{ userSelect: "all" }}>
+                            {process.env.NEXT_PUBLIC_SHEETS_SERVICE_ACCOUNT_EMAIL}
+                          </code>
+                        </p>
+                      )}
                     </div>
 
                     <div className="sync-button-group">

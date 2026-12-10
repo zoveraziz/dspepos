@@ -1,0 +1,89 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import type { NextRequest } from "next/server";
+import { createFakeSheetsClient } from "../helpers/fake-sheets-client";
+
+const fake = createFakeSheetsClient();
+
+vi.mock("@/lib/sheets/auth", () => ({
+  getSheetsClient: async () => fake.client,
+  isPermissionError: () => false,
+}));
+
+import { POST } from "@/app/api/sheets-sync/route";
+
+const SHEET_ID = "a".repeat(44); // realistic-length fake Sheet ID
+
+function postTo(body: unknown, extraHeaders: Record<string, string> = {}) {
+  const payload = JSON.stringify(body);
+  const req = new Request("http://localhost/api/sheets-sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "content-length": String(Buffer.byteLength(payload)), ...extraHeaders },
+    body: payload,
+  });
+  return POST(req as unknown as NextRequest);
+}
+
+describe("POST /api/sheets-sync", () => {
+  beforeEach(() => fake._sheets.clear());
+
+  it("rejects a missing sheetId", async () => {
+    const res = await postTo({ payload: { action: "BATCH_SYNC" } });
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects a sheetId that doesn't look like a real Sheet ID", async () => {
+    const res = await postTo({ sheetId: "not a sheet id!", payload: { action: "BATCH_SYNC" } });
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects an oversized request body before even parsing it", async () => {
+    // "content-length" is a forbidden header name on a constructed Request/fetch call (the
+    // Fetch spec strips it) — duck-type a minimal request instead, as sync-route.test.ts does.
+    const fakeReq = {
+      headers: { get: (k: string) => (k === "content-length" ? String(3 * 1024 * 1024) : null) },
+      json: async () => ({ sheetId: SHEET_ID, payload: { action: "BATCH_SYNC" } }),
+    };
+    const res = await POST(fakeReq as unknown as NextRequest);
+    expect(res.status).toBe(413);
+  });
+
+  it("rejects an unknown action", async () => {
+    const res = await postTo({ sheetId: SHEET_ID, payload: { action: "DROP_TABLES" } });
+    expect(res.status).toBe(400);
+  });
+
+  it("BATCH_SYNC: inserts a sale and returns it in serverChanges", async () => {
+    const res = await postTo({
+      sheetId: SHEET_ID,
+      payload: { action: "BATCH_SYNC", mutations: [{ mutation_id: "m1", record_id: "ID1", action: "INSERT", payload: { type: "SALE", amount: 100, date: "2026-01-01", time: "10:00:00" } }] },
+    });
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.serverChanges.find((r: { id: string }) => r.id === "ID1").amount).toBe(100);
+  });
+
+  it("CLEAR_ALL_DATA: rejects without the correct admin pin", async () => {
+    const res = await postTo({ sheetId: SHEET_ID, payload: { action: "CLEAR_ALL_DATA", adminPin: "wrong" } });
+    expect(res.status).toBe(403);
+    const json = await res.json();
+    expect(json.success).toBe(false);
+  });
+
+  it("CLEAR_ALL_DATA: succeeds with the correct (default) admin pin", async () => {
+    const res = await postTo({ sheetId: SHEET_ID, payload: { action: "CLEAR_ALL_DATA", adminPin: "7788" } });
+    const json = await res.json();
+    expect(json.success).toBe(true);
+  });
+
+  it("UPDATE_PASSWORDS: rejects without the correct current admin pin", async () => {
+    const res = await postTo({ sheetId: SHEET_ID, payload: { action: "UPDATE_PASSWORDS", currentAdminPin: "wrong", adminPin: "9999" } });
+    expect(res.status).toBe(403);
+  });
+
+  it("UPDATE_PASSWORDS: succeeds with the correct current admin pin", async () => {
+    const res = await postTo({ sheetId: SHEET_ID, payload: { action: "UPDATE_PASSWORDS", currentAdminPin: "7788", adminPin: "9999" } });
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.authConfig.adminPin).toBe("9999");
+  });
+});

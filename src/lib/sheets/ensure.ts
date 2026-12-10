@@ -1,0 +1,58 @@
+import { sheets_v4 } from "googleapis";
+import { getSheetsClient } from "./auth";
+import { TABS, LOG_HEADER_ROW, SUMMARY_HEADER_ROW, DEFAULT_MANAGER_PIN, DEFAULT_ADMIN_PIN } from "./schema";
+import { FEATURE_DEFINITIONS } from "../features";
+
+// Idempotent: safe to call on every request, like gas-template.ts's ensureSheets().
+// Only touches the spreadsheet when a tab is actually missing.
+export async function ensureSheets(sheetId: string): Promise<Set<string>> {
+  const sheets = await getSheetsClient();
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
+  const existingTitles = new Set((meta.data.sheets || []).map((s) => s.properties?.title || ""));
+
+  const requests: sheets_v4.Schema$Request[] = [];
+  if (!existingTitles.has(TABS.LOG)) requests.push({ addSheet: { properties: { title: TABS.LOG, index: 0 } } });
+  if (!existingTitles.has(TABS.SUMMARY)) requests.push({ addSheet: { properties: { title: TABS.SUMMARY, index: 0 } } });
+  if (!existingTitles.has(TABS.SETTINGS)) requests.push({ addSheet: { properties: { title: TABS.SETTINGS } } });
+
+  if (requests.length > 0) {
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId: sheetId, requestBody: { requests } });
+  }
+
+  const valueUpdates: { range: string; values: unknown[][] }[] = [];
+  if (!existingTitles.has(TABS.LOG)) {
+    valueUpdates.push({ range: `${TABS.LOG}!A1:J1`, values: [LOG_HEADER_ROW] });
+  }
+  if (!existingTitles.has(TABS.SUMMARY)) {
+    valueUpdates.push({ range: `${TABS.SUMMARY}!A1:F1`, values: [SUMMARY_HEADER_ROW] });
+  }
+  if (!existingTitles.has(TABS.SETTINGS)) {
+    const featureRows = FEATURE_DEFINITIONS.map((f) => [f.labelBn, f.defaultOn ? "ON" : "OFF", f.key, f.descBn]);
+    valueUpdates.push({
+      range: `${TABS.SETTINGS}!A1:D${6 + featureRows.length}`,
+      values: [
+        ["🔐 DSP ePOS - ম্যানেজার ও অ্যাডমিন পাসওয়ার্ড নিয়ন্ত্রণ", "", "", ""],
+        ["রোল / পদবি", "পাসওয়ার্ড / পিন", "", ""],
+        ["ম্যানেজার পাসওয়ার্ড (Manager)", DEFAULT_MANAGER_PIN, "", ""],
+        ["অ্যাডমিন পাসওয়ার্ড (Admin)", DEFAULT_ADMIN_PIN, "", ""],
+        ["", "", "", ""],
+        ["🎛️ মেনু / মডিউল কন্ট্রোল (সুপার অ্যাডমিন)", "স্ট্যাটাস (ON / OFF)", "ফিচার কোড (বদলাবেন না)", "নির্দেশিকা"],
+        ...featureRows,
+      ],
+    });
+  }
+
+  for (const vu of valueUpdates) {
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: sheetId,
+      range: vu.range,
+      valueInputOption: "RAW",
+      requestBody: { values: vu.values },
+    });
+  }
+
+  existingTitles.add(TABS.LOG);
+  existingTitles.add(TABS.SUMMARY);
+  existingTitles.add(TABS.SETTINGS);
+  return existingTitles;
+}

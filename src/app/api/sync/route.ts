@@ -1,84 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
-
-function parseAmount(val: any): number {
-  if (typeof val === "number") return val;
-  let s = String(val || "").trim();
-  const bnDigits = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
-  for (let i = 0; i < 10; i++) {
-    s = s.split(bnDigits[i]).join(String(i));
-  }
-  s = s.replace(/[^0-9.]/g, "");
-  return parseFloat(s) || 0;
-}
-
-function extractDateFromId(id: any): string {
-  const m = String(id || "").trim().match(/^DSP-(\d{2})(\d{2})(\d{2})-[SP]/i);
-  if (!m) return "";
-  const year = 2000 + parseInt(m[1], 10);
-  const month = parseInt(m[2], 10);
-  const day = parseInt(m[3], 10);
-  if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-    return `${year}-${m[2]}-${m[3]}`;
-  }
-  return "";
-}
-
-function normalizeDate(d: any, recordId?: any): string {
-  const idDate = extractDateFromId(recordId);
-  if (idDate) return idDate;
-  if (!d) return "";
-  const str = String(d).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  const parts = str.split(/[\/\-.]/);
-  if (parts.length === 3) {
-    if (parts[0].length === 4) return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
-    if (parts[2].length === 4) {
-      const a = parseInt(parts[0], 10);
-      const b = parseInt(parts[1], 10);
-      // If first part > 12, it is definitely DD/MM/YYYY; otherwise Google Sheets default US locale is MM/DD/YYYY
-      if (a > 12) return `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
-      if (b > 12) return `${parts[2]}-${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
-      return `${parts[2]}-${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
-    }
-  }
-  const dateObj = new Date(str);
-  if (!isNaN(dateObj.getTime())) {
-    const fmt = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Dhaka",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-    return fmt.format(dateObj);
-  }
-  return str;
-}
-
-function normalizeTime(t: any): string {
-  if (!t) return "00:00:00";
-  const str = String(t).trim();
-  if (/^\d{1,2}:\d{2}(:\d{2})?(\s?[AP]M)?$/i.test(str)) return str;
-  const d = new Date(str);
-  if (!isNaN(d.getTime())) {
-    return d.toLocaleTimeString("en-US", {
-      timeZone: "Asia/Dhaka",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: true,
-    });
-  }
-  return str;
-}
+import { normalizeDate, normalizeTime, parseAmount } from "@/lib/sync/normalize";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
+// This route is a deliberate CORS proxy to a shop-supplied Google Apps Script URL
+// (the browser can't call script.google.com directly). That makes it inherently an
+// open relay to *any* script.google.com endpoint, not just the caller's own shop --
+// there's no way to scope it further without breaking the multi-tenant "bring your
+// own sheet" design. These two checks only bound the blast radius of abuse (oversized
+// bodies, garbage actions); they are not real authentication.
+const ALLOWED_ACTIONS = new Set(["BATCH_SYNC", "CLEAR_ALL_DATA", "UPDATE_PASSWORDS", "UPDATE_FEATURES"]);
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2MB
+
+// Off by default; only has any effect when a human/CI deliberately starts the server with
+// ALLOW_LOCAL_SYNC_ENDPOINT_FOR_LOAD_TEST=1 (see scripts/load-test.js). Even then it only
+// ever widens the allowlist to loopback addresses, never to an arbitrary host, so it cannot
+// turn this into a broader open relay even if the env var were somehow set in production.
+const ALLOW_LOCAL_TEST_ENDPOINT = process.env.ALLOW_LOCAL_SYNC_ENDPOINT_FOR_LOAD_TEST === "1";
+
+function isAllowedEndpoint(url: string): boolean {
+  if (url.startsWith("https://script.google.com/")) return true;
+  return ALLOW_LOCAL_TEST_ENDPOINT && url.startsWith("http://127.0.0.1:");
+}
+
 export async function POST(req: NextRequest) {
   try {
+    const contentLength = Number(req.headers.get("content-length") || 0);
+    if (contentLength > MAX_BODY_BYTES) {
+      return NextResponse.json({ success: false, error: "Request payload too large." }, { status: 413 });
+    }
+
     const body = await req.json();
     const endpointUrl = typeof body.endpointUrl === "string" ? body.endpointUrl.trim() : "";
-    if (!endpointUrl || !endpointUrl.startsWith("https://script.google.com/")) {
+    if (!endpointUrl || !isAllowedEndpoint(endpointUrl)) {
       return NextResponse.json(
         { success: false, error: "গুগল শিট Apps Script লিংক সংযুক্ত করা হয়নি।" },
         { status: 400 }
@@ -86,6 +41,9 @@ export async function POST(req: NextRequest) {
     }
 
     let payload = body.payload || body;
+    if (!payload || typeof payload.action !== "string" || !ALLOWED_ACTIONS.has(payload.action)) {
+      return NextResponse.json({ success: false, error: "Unknown or missing action." }, { status: 400 });
+    }
 
     // Normalize and unwrap mutations so Google Apps Script always receives clean objects
     if (payload && Array.isArray(payload.mutations)) {

@@ -59,6 +59,21 @@ function normalizeDate(d, recordId) {
   return str;
 }
 
+// Recognizes both canonical 24h output (HH:MM:SS) and legacy/Sheets-display AM/PM formats
+// as "already normalized" so a value is never reformatted twice.
+var ALREADY_NORMALIZED_TIME = /^([01]?\\d|2[0-3]):[0-5]\\d(:[0-5]\\d)?(\\s?[AP]M)?$/i;
+
+function normalizeTime(t) {
+  if (!t) return "";
+  var str = String(t).trim();
+  if (ALREADY_NORMALIZED_TIME.test(str)) return str;
+  var d = new Date(str);
+  if (!isNaN(d.getTime())) {
+    return Utilities.formatDate(d, "Asia/Dhaka", "HH:mm:ss");
+  }
+  return str;
+}
+
 /**
  * সমস্ত শিট, হেডার ও 'রোল_ও_নিয়মাবলী' ট্যাব স্বয়ংক্রিয়ভাবে নিশ্চিত করার ফাংশন
  */
@@ -397,6 +412,12 @@ function doPost(e) {
 
     // ০. অ্যাপ থেকে পাসওয়ার্ড আপডেট কমান্ড
     if (request.action === "UPDATE_PASSWORDS") {
+      var suppliedAdminPinUP = String(request.currentAdminPin || request.adminPin || "").trim();
+      if (suppliedAdminPinUP !== String(authConfig.adminPin || "").trim()) {
+        return ContentService.createTextOutput(
+          JSON.stringify({ success: false, error: "ভুল অ্যাডমিন পাসওয়ার্ড! পাসওয়ার্ড পরিবর্তন করা যায়নি।" })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
       var newM = String(request.managerPin || "").trim();
       var newA = String(request.adminPin || "").trim();
       if (newM.length >= 4) {
@@ -419,6 +440,12 @@ function doPost(e) {
 
     // ১. সম্পূর্ণ ডাটা ক্লিয়ার করার কমান্ড (পাসওয়ার্ড_ও_সেটিংস ট্যাব নিরাপদ থাকবে)
     if (request.action === "CLEAR_ALL_DATA") {
+      var suppliedAdminPinCA = String(request.adminPin || "").trim();
+      if (suppliedAdminPinCA !== String(authConfig.adminPin || "").trim()) {
+        return ContentService.createTextOutput(
+          JSON.stringify({ success: false, error: "ভুল অ্যাডমিন পাসওয়ার্ড! ডাটা ক্লিয়ার করা যায়নি।" })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
       var maxLogCols = Math.max(9, logSheet.getLastColumn());
       var currentLogLastRow = logSheet.getLastRow();
       if (currentLogLastRow > 1) {
@@ -536,6 +563,7 @@ function doPost(e) {
         var rowId = String(row[0] || "").trim();
         var existingAmt = parseAmount(row[4]);
         var existingDate = normalizeDate(row[1], rowId);
+        var existingTime = String(row[2] || "");
 
         if (!rowId || rowId === "undefined" || rowId === "null" || existingAmt <= 0 || !existingDate) {
           continue;
@@ -554,7 +582,7 @@ function doPost(e) {
             keptRows.push([
               rowId,
               normalizeDate(up.date, rowId) || existingDate,
-              String(up.time || ""),
+              normalizeTime(up.time) || existingTime,
               isPurch ? "মাল ক্রয়" : "বিক্রি",
               upAmt,
               Number(up.serial_no) || 0,
@@ -596,7 +624,7 @@ function doPost(e) {
           keptRows.push([
             newId,
             dateStr,
-            String(p.time || "00:00:00"),
+            normalizeTime(p.time) || "00:00:00",
             isPurch ? "মাল ক্রয়" : "বিক্রি",
             amt,
             Number(p.serial_no) || 0,
@@ -654,6 +682,7 @@ function doPost(e) {
         var logRange = logSheet.getRange(2, 1, keptRows.length, 9);
         // তারিখ ও সময় কলামকে Plain Text (@) রাখা যাতে গুগল শিট কখনো মাস/দিন উল্টে না দেয়
         logSheet.getRange(2, 2, keptRows.length, 2).setNumberFormat("@");
+        logSheet.getRange(2, 7, keptRows.length, 2).setNumberFormat("@");
         logRange.setValues(keptRows);
 
         // ১. প্রফেশনাল অ্যালাইনমেন্ট ও ফরম্যাটিং
