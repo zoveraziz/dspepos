@@ -1113,7 +1113,14 @@ export default function ShowroomApp() {
     const amt = parseFloat(purchaseAmountInputRef.current.value);
     const notes = purchaseNotesInputRef.current?.value || "";
 
-    if (!amt || amt <= 0) return;
+    if (!amt || amt <= 0) {
+      purchaseAmountInputRef.current.focus();
+      showToast(
+        uiLang === "en" ? "Please enter a valid purchase amount." : "অনুগ্রহ করে সঠিক ক্রয়ের টাকার পরিমাণ লিখুন।",
+        "error"
+      );
+      return;
+    }
 
     isSavingPurchaseRef.current = true;
     try {
