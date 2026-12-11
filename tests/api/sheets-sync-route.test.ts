@@ -120,3 +120,35 @@ describe("POST /api/sheets-sync", () => {
     }
   });
 });
+
+describe("POST /api/sheets-sync — বাকি খাতা through the real route", () => {
+  beforeEach(() => {
+    fake._sheets.clear();
+    _resetEnsureCacheForTests();
+    _resetRateLimitForTests();
+  });
+
+  it("a DUE mutation lands in the বাকি_খাতা tab and comes back in dueEntries", async () => {
+    const res = await postTo({
+      sheetId: SHEET_ID,
+      payload: {
+        action: "BATCH_SYNC",
+        lastSyncTime: "",
+        wantDue: true,
+        mutations: [
+          { mutation_id: "m1", record_id: "DSP-261211-SAAA", action: "INSERT", payload: { id: "DSP-261211-SAAA", date: "2026-12-11", time: "10:00:00", type: "SALE", amount: 500, serial_no: 1, notes: "বাকি: করিম" } },
+          { mutation_id: "m2", record_id: "DUE-DSP-261211-SAAA", action: "INSERT", payload: { kind: "DUE", id: "DUE-DSP-261211-SAAA", name: "করিম", amount: 500, date: "2026-12-11", time: "10:00:00", operator: "ম্যানেজার", sale_id: "DSP-261211-SAAA", payments: [], created_at: "x", updated_at: "x" } },
+        ],
+      },
+    });
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(json.dueEntries.map((d: any) => d.name)).toEqual(["করিম"]);
+    expect(fake._sheets.get("বাকি_খাতা")!.rows[1][2]).toBe("করিম");
+    // the sale itself still went to the normal log, and the due did NOT leak in as a sale
+    const log = fake._sheets.get("লেনদেন_বিস্তারিত")!.rows.slice(1);
+    expect(log.length).toBe(1);
+    expect(log[0][0]).toBe("DSP-261211-SAAA");
+  });
+});
