@@ -8,6 +8,8 @@ export const TABS = {
   LOG: "লেনদেন_বিস্তারিত",
   RULES: "রোল_ও_নিয়মাবলী",
   SETTINGS: "পাসওয়ার্ড_ও_সেটিংস",
+  // Created lazily, only once a shop with the Due Ledger add-on records its first বাকি.
+  DUE: "বাকি_খাতা",
 } as const;
 
 // লেনদেন_বিস্তারিত (log) columns, 1-indexed to match Sheets ranges.
@@ -28,6 +30,8 @@ export const LOG_COLUMNS = {
 export const LOG_HEADER_ROW = [
   "আইডি", "তারিখ", "সময়", "ধরন", "টাকার পরিমাণ", "কাস্টমার নং", "বিবরণ / নোট", "অপারেটর", "আপডেট সময়", "মুছে ফেলা হয়েছে",
 ];
+
+export const DUE_HEADER_ROW = ["তারিখ", "সময়", "কাস্টমারের নাম", "টাকার পরিমাণ (৳)", "অপারেটর", "রেকর্ড আইডি"];
 
 export const SUMMARY_HEADER_ROW = [
   "তারিখ", "মাল ক্রয় (৳)", "মাল বিক্রি (৳)", "অবশিষ্ট স্টক (৳)", "কাস্টমার সংখ্যা", "সর্বশেষ আপডেট",

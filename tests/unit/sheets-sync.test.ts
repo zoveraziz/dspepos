@@ -299,3 +299,46 @@ describe("Feature flags round-trip through the Settings tab", () => {
     expect(flags.addon_due_ledger).toBe(false);
   });
 });
+
+describe("Due Ledger (বাকি খাতা) tab", () => {
+  beforeEach(resetFakeSheets);
+
+  const mut = (id: string, amount: number, notes: string) => ({
+    mutation_id: `m-${id}`,
+    record_id: id,
+    action: "INSERT" as const,
+    payload: { id, date: "2026-12-11", time: "10:30:00", type: "SALE", amount, serial_no: 1, notes, operator: "ম্যানেজার" },
+  });
+
+  it("does NOT create the due tab for ordinary sales", async () => {
+    await ensureSheets(SHEET_ID);
+    await batchSync(SHEET_ID, [mut("DSP-261211-S1", 100, "কাস্টমার #1")], "");
+    expect(fake._sheets.has(TABS.DUE)).toBe(false);
+  });
+
+  it("a বাকি sale is a normal sale in the log AND a row (name, amount, date, time) in the due tab", async () => {
+    await ensureSheets(SHEET_ID);
+    await batchSync(SHEET_ID, [mut("DSP-261211-S2", 500, "বাকি: করিম সাহেব")], "");
+
+    const log = fake._sheets.get(TABS.LOG)!.rows;
+    expect(log.some((r) => r[0] === "DSP-261211-S2" && r[4] === 500)).toBe(true);
+
+    const due = fake._sheets.get(TABS.DUE)!.rows;
+    expect(due[0][2]).toBe("কাস্টমারের নাম");
+    expect(due[1].slice(0, 4)).toEqual(["2026-12-11", "10:30:00", "করিম সাহেব", 500]);
+    expect(due[2][0]).toBe("মোট বাকি");
+    expect(due[2][3]).toBe(500);
+  });
+
+  it("deleting the sale removes it from the due tab", async () => {
+    await ensureSheets(SHEET_ID);
+    await batchSync(SHEET_ID, [mut("DSP-261211-S3", 300, "বাকি: রহিম")], "");
+    await batchSync(
+      SHEET_ID,
+      [{ mutation_id: "d1", record_id: "DSP-261211-S3", action: "DELETE", payload: {} }],
+      ""
+    );
+    const due = fake._sheets.get(TABS.DUE)!.rows;
+    expect(due.length).toBe(1); // header only
+  });
+});

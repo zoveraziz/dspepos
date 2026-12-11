@@ -24,6 +24,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
+import { cleanDueName, dueNameFromNote, isDueNote } from "@/lib/due-ledger";
 
 interface ToastItem {
   id: number;
@@ -81,13 +82,19 @@ export default function ShowroomApp() {
   const [deletePinError, setDeletePinError] = useState<string>("");
   const userRoleRef = useRef<"guest" | "manager" | "admin">(userRole);
   userRoleRef.current = userRole;
-  const pendingTabRef = useRef<"counter" | "monthly" | "purchase" | "sync" | null>(null);
+  const pendingTabRef = useRef<"counter" | "due" | "monthly" | "purchase" | "sync" | null>(null);
   const managerPinInputRef = useRef<HTMLInputElement>(null);
   const adminPinInputRef = useRef<HTMLInputElement>(null);
 
   // Active Tab State (Explicit and reliable)
-  const [activeTab, setActiveTab] = useState<"counter" | "monthly" | "purchase" | "sync">("counter");
+  const [activeTab, setActiveTab] = useState<"counter" | "due" | "monthly" | "purchase" | "sync">("counter");
   const [gasCopied, setGasCopied] = useState(false);
+
+  // Due Ledger (বাকি খাতা) add-on
+  const [dueEntries, setDueEntries] = useState<TransactionRecord[]>([]);
+  const dueNameInputRef = useRef<HTMLInputElement>(null);
+  const dueAmountInputRef = useRef<HTMLInputElement>(null);
+  const isSavingDueRef = useRef(false);
 
   // Server-Verified Super Admin Lock (protects Apps Script URL & Setup Code; memory-only, auto-locks)
   const [superAdminUnlocked, setSuperAdminUnlocked] = useState<boolean>(false);
@@ -374,7 +381,7 @@ export default function ShowroomApp() {
     } catch {}
   };
 
-  const openLoginModal = (role: "manager" | "admin", pendingTab: "counter" | "monthly" | "purchase" | "sync" | null = null) => {
+  const openLoginModal = (role: "manager" | "admin", pendingTab: "counter" | "due" | "monthly" | "purchase" | "sync" | null = null) => {
     pendingTabRef.current = pendingTab;
     setLoginModalRole(role);
     setPinError("");
@@ -451,8 +458,8 @@ export default function ShowroomApp() {
     }
   };
 
-  const handleTabClick = (tab: "counter" | "monthly" | "purchase" | "sync") => {
-    if (tab === "counter" || tab === "purchase") {
+  const handleTabClick = (tab: "counter" | "due" | "monthly" | "purchase" | "sync") => {
+    if (tab === "counter" || tab === "purchase" || tab === "due") {
       setActiveTab(tab);
       return;
     }
@@ -596,6 +603,8 @@ export default function ShowroomApp() {
       setActiveTab("counter");
     } else if (activeTab === "monthly" && !featureFlags.monthly_tab) {
       setActiveTab("counter");
+    } else if (activeTab === "due" && !featureFlags.addon_due_ledger) {
+      setActiveTab("counter");
     }
   }, [activeTab, featureFlags]);
 
@@ -611,6 +620,9 @@ export default function ShowroomApp() {
       const purchases = await dbManager.getTodayPurchases();
       todayPurchasesCacheRef.current = purchases;
       renderTodayPurchases(purchases);
+
+      // 2b. Due Ledger entries (cheap; only shown when the add-on is switched on)
+      setDueEntries(await dbManager.getDueEntries());
 
       // 3. Compute Today's Totals
       const todaySalesTotal = sales.reduce((acc, curr) => acc + curr.amount, 0);
@@ -669,7 +681,9 @@ export default function ShowroomApp() {
       }
       const serialDisplay = formatDigitString(s.serial_no, curDigits);
       const timeDisplay = formatDigitString(s.time, curDigits);
-      const custLabel = `${tCur.customerPrefix} #${serialDisplay}`;
+      const custLabel = isDueNote(s.notes)
+        ? `📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})`
+        : `${tCur.customerPrefix} #${serialDisplay}`;
       const amountDisplay = formatCurrency(s.amount, curDigits, { decimals: 2 });
 
       tr.innerHTML = `
@@ -1097,6 +1111,51 @@ export default function ShowroomApp() {
       showToast("বিক্রি সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
     } finally {
       isSavingSaleRef.current = false;
+    }
+  };
+
+  // Due sale (বাকি): records a normal sale of the same amount AND a Due Ledger entry
+  // with the customer's name (Requires Manager or Admin login)
+  const handleDueSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!featureFlags.addon_due_ledger) return;
+    if (!dueNameInputRef.current || !dueAmountInputRef.current) return;
+    if (isSavingDueRef.current) return;
+
+    const name = cleanDueName(dueNameInputRef.current.value);
+    const val = parseFloat(dueAmountInputRef.current.value);
+    if (!name) {
+      showToast(uiLang === "en" ? "Please enter the customer's name." : "ক্রেতার নাম লিখুন।", "error");
+      dueNameInputRef.current.focus();
+      return;
+    }
+    if (!val || val <= 0) {
+      dueAmountInputRef.current.focus();
+      return;
+    }
+
+    isSavingDueRef.current = true;
+    try {
+      const record = await dbManager.addSale(val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার", name);
+      lastAddedSaleIdRef.current = record.id;
+      playCashChime();
+      dueNameInputRef.current.value = "";
+      dueAmountInputRef.current.value = "";
+      dueNameInputRef.current.focus();
+      await refreshAllData();
+      showToast(
+        uiLang === "en" ? `Due saved: ${name} — ${val}` : `বাকি সেভ হয়েছে: ${name} — ${val} টাকা`,
+        "success"
+      );
+      syncEngine.triggerSync();
+    } catch (err: any) {
+      showToast("বাকি সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      isSavingDueRef.current = false;
     }
   };
 
@@ -1807,6 +1866,17 @@ export default function ShowroomApp() {
             <span className="desktop-only">{t.tabCounter}</span>
             <span className="mobile-only">{t.tabCounterShort}</span>
           </button>
+          {featureFlags.addon_due_ledger && (
+            <button
+              type="button"
+              onClick={() => handleTabClick("due")}
+              className={`tab-btn ${activeTab === "due" ? "tab-btn-active" : ""}`}
+            >
+              <span className="tab-icon">📒</span>
+              <span className="desktop-only">{uiLang === "en" ? "Due Ledger" : "বাকি খাতা"}</span>
+              <span className="mobile-only">{uiLang === "en" ? "Due" : "বাকি"}</span>
+            </button>
+          )}
           {featureFlags.purchase_tab && (
             <button
               type="button"
@@ -1945,6 +2015,108 @@ export default function ShowroomApp() {
                   </thead>
                   <tbody ref={todaySalesTableBodyRef}>
                     {/* Populated directly without React VDOM re-renders */}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* DUE LEDGER (বাকি খাতা) — add-on, only reachable when its feature flag is ON */}
+        {activeTab === "due" && featureFlags.addon_due_ledger && (
+          <div className="space-y-6 w-full">
+            <div className="table-card p-6 border-2 border-amber-500/40">
+              <h2 className="table-title mb-3">📒 {uiLang === "en" ? "Due Ledger (Credit Sale)" : "বাকি খাতা (বাকিতে বিক্রি)"}</h2>
+
+              {userRole === "guest" && (
+                <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
+                  <div className="login-lock-text">
+                    <span>🔒</span>
+                    <span>
+                      {uiLang === "en"
+                        ? "Locked — login via 'Manager' or 'Admin' tab above to enter dues."
+                        : "লক করা — বাকি এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleDueSubmit} className="space-y-4">
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Customer name" : "ক্রেতার নাম"}</label>
+                  <input
+                    ref={dueNameInputRef}
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    maxLength={60}
+                    placeholder={uiLang === "en" ? "e.g. Mr. Karim" : "যেমন: করিম সাহেব"}
+                    className="form-input"
+                    required
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
+                  <input
+                    ref={dueAmountInputRef}
+                    type="number"
+                    step="any"
+                    min="1"
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder="500"
+                    className="form-input text-lg font-bold text-amber-400"
+                    required
+                    autoComplete="off"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={userRole === "guest"}
+                  className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
+                >
+                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "Save Due (also counts as a sale)" : "বাকি সেভ করুন (বিক্রিতেও যোগ হবে)"}
+                </button>
+              </form>
+            </div>
+
+            <div className="table-card">
+              <div className="table-header">
+                <h3 className="table-title">{uiLang === "en" ? "Due list" : "বাকির তালিকা"}</h3>
+                <div className="table-header-total">
+                  <span className="table-header-total-label">{uiLang === "en" ? "Total due" : "মোট বাকি"}</span>
+                  <span className="table-header-total-amount">
+                    {formatCurrency(dueEntries.reduce((sum, d) => sum + d.amount, 0), digitMode)}
+                  </span>
+                </div>
+              </div>
+              <div className="table-wrapper">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
+                      <th>{t.colTime}</th>
+                      <th>{uiLang === "en" ? "Customer" : "ক্রেতা"}</th>
+                      <th>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dueEntries.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="text-center py-8 text-slate-400">
+                          {uiLang === "en" ? "No dues yet." : "এখনো কোনো বাকি নেই।"}
+                        </td>
+                      </tr>
+                    ) : (
+                      dueEntries.map((d) => (
+                        <tr key={d.id}>
+                          <td className="text-slate-300">{formatDigitString(d.date, digitMode)}</td>
+                          <td className="text-slate-300">{formatDigitString(d.time, digitMode)}</td>
+                          <td className="font-medium text-white">{dueNameFromNote(d.notes)}</td>
+                          <td className="amount-sale">{formatCurrency(d.amount, digitMode, { decimals: 2 })}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

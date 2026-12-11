@@ -1,6 +1,7 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
+import { DUE_NOTE_PREFIX, isDueNote, makeDueNote } from "../due-ledger";
 
 class DatabaseManager {
   private worker: Worker | null = null;
@@ -318,11 +319,14 @@ class DatabaseManager {
   }
 
   // Quick Customer Sale (Just Amount!)
-  async addSale(amount: number, operator: string = "ম্যানেজার"): Promise<TransactionRecord> {
-    return this.serialize(async () => this._addSaleUnsafe(amount, operator));
+  // dueCustomer: when given, this is a "বাকি" (credit) sale — it is a normal SALE
+  // (counts in today's sales) whose note carries the customer's name, which the Sheets
+  // backend also copies into the "বাকি_খাতা" tab.
+  async addSale(amount: number, operator: string = "ম্যানেজার", dueCustomer?: string): Promise<TransactionRecord> {
+    return this.serialize(async () => this._addSaleUnsafe(amount, operator, dueCustomer));
   }
 
-  private async _addSaleUnsafe(amount: number, operator: string = "ম্যানেজার"): Promise<TransactionRecord> {
+  private async _addSaleUnsafe(amount: number, operator: string = "ম্যানেজার", dueCustomer?: string): Promise<TransactionRecord> {
     const today = this.getTodayDateString();
     const todaySales = await this.getTodaySales();
     const maxSerial = todaySales.reduce((max, s) => Math.max(max, Number(s.serial_no) || 0), 0);
@@ -338,7 +342,7 @@ class DatabaseManager {
       type: "SALE",
       amount: Number(amount),
       serial_no: nextSerial,
-      notes: `কাস্টমার #${nextSerial}`,
+      notes: dueCustomer ? makeDueNote(dueCustomer) : `কাস্টমার #${nextSerial}`,
       operator: operator || "ম্যানেজার",
       created_at: nowIso,
       updated_at: nowIso,
@@ -444,6 +448,18 @@ class DatabaseManager {
       [today]
     );
     return all.filter((r) => r.date === today && r.type === "SALE" && !r.is_deleted);
+  }
+
+  // All (non-deleted) বাকি sales, newest first — feeds the Due Ledger tab.
+  async getDueEntries(limit = 300): Promise<TransactionRecord[]> {
+    const all = await this.query<TransactionRecord>(
+      `SELECT * FROM transactions WHERE type = 'SALE' AND is_deleted = 0 AND notes LIKE ? ORDER BY date DESC, time DESC LIMIT ?`,
+      [`${DUE_NOTE_PREFIX}%`, limit]
+    );
+    return all
+      .filter((r) => !r.is_deleted && isDueNote(r.notes))
+      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
+      .slice(0, limit);
   }
 
   // Get Today's Purchases

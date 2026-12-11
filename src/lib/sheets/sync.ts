@@ -1,6 +1,7 @@
 import { getSheetsClient } from "./auth";
 import { readAuthConfig } from "./settings";
-import { TABS, LOG_COLUMNS, TYPE_LABEL } from "./schema";
+import { TABS, LOG_COLUMNS, TYPE_LABEL, DUE_HEADER_ROW } from "./schema";
+import { isDueNote, dueNameFromNote } from "../due-ledger";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
 
 export interface SyncMutationInput {
@@ -101,6 +102,7 @@ export async function batchSync(
   const rowUpdates: { range: string; values: unknown[][] }[] = [];
   const newRows: unknown[][] = [];
   const touchedDates = new Set<string>();
+  let dueTouched = false; // any বাকি record added / edited / deleted in this batch
 
   for (const m of mutations) {
     const recId = String(m.record_id || "").trim();
@@ -113,6 +115,7 @@ export async function batchSync(
         existing.record.updated_at = now;
         rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(existing.record)] });
         touchedDates.add(existing.record.date);
+        if (isDueNote(existing.record.notes)) dueTouched = true;
       }
       continue;
     }
@@ -137,6 +140,7 @@ export async function batchSync(
       is_deleted: 0,
     };
     touchedDates.add(date);
+    if (isDueNote(record.notes)) dueTouched = true;
 
     const existing = byId.get(recId);
     if (existing) {
@@ -200,6 +204,10 @@ export async function batchSync(
 
   if (touchedDates.size > 0) {
     await rewriteSummaryForDates(sheetId);
+  }
+
+  if (dueTouched) {
+    await rewriteDueTab(sheetId);
   }
 
   const allRows = await readAllLogRows(sheetId);
@@ -276,6 +284,53 @@ async function rewriteSummaryForDates(sheetId: string): Promise<void> {
   }
 }
 
+// "বাকি_খাতা" tab: derived from the log's non-deleted SALE rows whose note is
+// "বাকি: <name>". Like the daily summary it is small and fully recomputed, so it can
+// never drift from the log (a deleted sale disappears from it automatically). The tab is
+// created on first use, so shops without the Due Ledger add-on never get an extra tab.
+async function rewriteDueTab(sheetId: string): Promise<void> {
+  const sheets = await getSheetsClient();
+  const rows = (await readAllLogRows(sheetId))
+    .filter((r) => !r.record.is_deleted && r.record.type === "SALE" && isDueNote(r.record.notes))
+    .map((r) => r.record)
+    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
+  const exists = (meta.data.sheets || []).some((s) => s.properties?.title === TABS.DUE);
+  if (!exists) {
+    await sheets.spreadsheets.batchUpdate({
+      spreadsheetId: sheetId,
+      requestBody: { requests: [{ addSheet: { properties: { title: TABS.DUE } } }] },
+    });
+  }
+  await sheets.spreadsheets.values.update({
+    spreadsheetId: sheetId,
+    range: `${TABS.DUE}!A1:F1`,
+    valueInputOption: "RAW",
+    requestBody: { values: [DUE_HEADER_ROW] },
+  });
+
+  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:F` });
+  if (rows.length === 0) return;
+
+  const values: unknown[][] = rows.map((r) => [
+    r.date,
+    r.time,
+    dueNameFromNote(r.notes),
+    r.amount,
+    r.operator,
+    r.id,
+  ]);
+  const total = rows.reduce((sum, r) => sum + r.amount, 0);
+  values.push(["মোট বাকি", "", "", total, "", ""]);
+  await sheets.spreadsheets.values.update({
+    spreadsheetId: sheetId,
+    range: `${TABS.DUE}!A2`,
+    valueInputOption: "RAW",
+    requestBody: { values },
+  });
+}
+
 // Gated the same way as gas-template.ts's CLEAR_ALL_DATA fix: caller must supply the
 // current admin pin. Clears row content but leaves the Settings tab (PINs, feature
 // flags) untouched, matching existing behavior.
@@ -290,5 +345,11 @@ export async function clearAllData(
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.LOG}!A2:J` });
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.SUMMARY}!A2:F` });
+  try {
+    // Only exists for shops that used the Due Ledger; a missing tab is fine.
+    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:F` });
+  } catch {
+    // tab not present — nothing to clear
+  }
   return { ok: true };
 }
