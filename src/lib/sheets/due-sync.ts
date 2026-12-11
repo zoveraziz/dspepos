@@ -51,6 +51,7 @@ export async function ensureDueTab(sheetId: string): Promise<number> {
     const head = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: `${TABS.DUE}!A1:K1` });
     const row = (head.data.values && head.data.values[0]) || [];
     if (String(row[C.ID - 1] || "") === DUE_HEADER_ROW[C.ID - 1]) {
+      await ensureTotals(sheetId, false);
       ensuredDue.set(sheetId, Date.now());
       return existing.properties!.sheetId as number;
     }
@@ -81,19 +82,35 @@ export async function ensureDueTab(sheetId: string): Promise<number> {
     valueInputOption: "RAW",
     requestBody: { values: [DUE_HEADER_ROW] },
   });
-  // Totals (formulas, so they follow manual edits too). All in ROW 1, which is never
-  // deleted — putting them lower would lose them whenever a due row above is removed.
+  await ensureTotals(sheetId, true);
+  const meta2 = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
+  ensuredDue.set(sheetId, Date.now());
+  return (meta2.data.sheets || []).find((s) => s.properties?.title === TABS.DUE)!.properties!.sheetId as number;
+}
+
+// Totals (formulas, so they follow manual edits too). All in ROW 1, which is never deleted.
+// They use WHOLE-COLUMN references on purpose: a range like D2:D gets pushed down by Sheets
+// every time a row is inserted at row 2 (our appends), silently turning into D10:D … and
+// the totals read 0. Text (the header) is ignored by SUM, so D:D is safe.
+const TOTALS_ROW = ["মোট বাকি (সব)", "=SUM(D:D)", "মোট পরিশোধিত", "=SUM(F:F)", "এখনো বাকি", "=SUM(G:G)"];
+
+async function ensureTotals(sheetId: string, force: boolean): Promise<void> {
+  const sheets = await getSheetsClient();
+  if (!force) {
+    const cur = await sheets.spreadsheets.values.get({
+      spreadsheetId: sheetId,
+      range: `${TABS.DUE}!M1:R1`,
+      valueRenderOption: "FORMULA",
+    });
+    const row = (cur.data.values && cur.data.values[0]) || [];
+    if (row[1] === TOTALS_ROW[1] && row[3] === TOTALS_ROW[3] && row[5] === TOTALS_ROW[5]) return;
+  }
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
     range: `${TABS.DUE}!M1:R1`,
     valueInputOption: "USER_ENTERED",
-    requestBody: {
-      values: [["মোট বাকি (সব)", "=SUM(D2:D)", "মোট পরিশোধিত", "=SUM(F2:F)", "এখনো বাকি", "=SUM(G2:G)"]],
-    },
+    requestBody: { values: [TOTALS_ROW] },
   });
-  const meta2 = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
-  ensuredDue.set(sheetId, Date.now());
-  return (meta2.data.sheets || []).find((s) => s.properties?.title === TABS.DUE)!.properties!.sheetId as number;
 }
 
 interface DueRow {

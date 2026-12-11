@@ -41,6 +41,15 @@ describe("বাকি_খাতা server sync", () => {
     expect(rowOf("করিম").slice(0, 8)).toEqual(["2026-12-11", "10:30:00", "করিম", 500, "ম্যানেজার", 0, 500, ""]);
   });
 
+  it("totals use whole-column formulas (row inserts can't shift them) and a broken old formula self-heals", async () => {
+    await syncDues(SHEET, [due("DUE-1", "ক", 100)], false);
+    expect(rows()[0].slice(12, 18)).toEqual(["মোট বাকি (সব)", "=SUM(D:D)", "মোট পরিশোধিত", "=SUM(F:F)", "এখনো বাকি", "=SUM(G:G)"]);
+    rows()[0][13] = "=SUM(D10:D)"; // what a live sheet drifted to
+    _resetDueEnsureCacheForTests();
+    await syncDues(SHEET, [], true);
+    expect(rows()[0][13]).toBe("=SUM(D:D)");
+  });
+
   it("INSERT is idempotent (a retried push never duplicates)", async () => {
     const m = due("DUE-1", "করিম", 500);
     await syncDues(SHEET, [m], false);
