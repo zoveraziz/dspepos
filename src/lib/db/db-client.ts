@@ -1,6 +1,7 @@
-import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement, DueRecord } from "./types";
+import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement, DueRecord, ExpenseRecord } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
+import { cleanExpenseText } from "../expense";
 import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
 
 class DatabaseManager {
@@ -139,7 +140,7 @@ class DatabaseManager {
   private async _initIndexedDBFallback(): Promise<void> {
     this.isFallbackMode = true;
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("madhuban_showroom_idb_v1", 2);
+      const request = indexedDB.open("madhuban_showroom_idb_v1", 3);
       request.onupgradeneeded = (e: any) => {
         const db = e.target.result as IDBDatabase;
         if (!db.objectStoreNames.contains("transactions")) {
@@ -149,6 +150,9 @@ class DatabaseManager {
         }
         if (!db.objectStoreNames.contains("due_entries")) {
           db.createObjectStore("due_entries", { keyPath: "id" });
+        }
+        if (!db.objectStoreNames.contains("expense_entries")) {
+          db.createObjectStore("expense_entries", { keyPath: "id" });
         }
         if (!db.objectStoreNames.contains("sync_outbox")) {
           const store = db.createObjectStore("sync_outbox", { keyPath: "mutation_id" });
@@ -186,7 +190,7 @@ class DatabaseManager {
 
     if (this.idb) {
       return new Promise((resolve, reject) => {
-        const tx = this.idb!.transaction(["transactions", "sync_outbox", "due_entries"], "readwrite");
+        const tx = this.idb!.transaction(["transactions", "sync_outbox", "due_entries", "expense_entries"], "readwrite");
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
 
@@ -231,6 +235,14 @@ class DatabaseManager {
               id: p[0], name: p[1], amount: Number(p[2]) || 0, date: p[3], time: p[4], operator: p[5],
               sale_id: p[6], payments: p[7], created_at: p[8], updated_at: p[9],
             });
+          } else if (sql.startsWith("INSERT OR REPLACE INTO expense_entries")) {
+            const p = st.params!;
+            tx.objectStore("expense_entries").put({
+              id: p[0], description: p[1], amount: Number(p[2]) || 0, date: p[3], time: p[4], operator: p[5],
+              created_at: p[6], updated_at: p[7],
+            });
+          } else if (sql.startsWith("DELETE FROM expense_entries WHERE id")) {
+            tx.objectStore("expense_entries").delete(st.params![0]);
           } else if (sql.startsWith("DELETE FROM due_entries WHERE id")) {
             tx.objectStore("due_entries").delete(st.params![0]);
           } else if (sql.startsWith("INSERT INTO sync_outbox")) {
@@ -253,7 +265,7 @@ class DatabaseManager {
               payload: payloadData,
               status: "PENDING",
               retry_count: 0,
-              created_at: new Date().toISOString(),
+              created_at: this.nextOutboxTimestamp(),
             });
           } else if (sql.startsWith("DELETE FROM sync_outbox WHERE mutation_id IN")) {
             const matches = sql.match(/'([^']+)'/g);
@@ -293,7 +305,10 @@ class DatabaseManager {
 
     if (this.idb) {
       return new Promise((resolve) => {
-        if (sql.includes("FROM due_entries")) {
+        if (sql.includes("FROM expense_entries")) {
+          const req = this.idb!.transaction("expense_entries", "readonly").objectStore("expense_entries").getAll();
+          req.onsuccess = () => resolve(req.result as unknown as T[]);
+        } else if (sql.includes("FROM due_entries")) {
           const req = this.idb!.transaction("due_entries", "readonly").objectStore("due_entries").getAll();
           req.onsuccess = () => resolve(req.result as unknown as T[]);
         } else if (sql.includes("FROM transactions")) {
@@ -325,6 +340,15 @@ class DatabaseManager {
     }
 
     return [];
+  }
+
+  // Strictly increasing timestamps for outbox rows, so two changes made in the same
+  // millisecond (e.g. add then delete) are never replayed in the wrong order.
+  private lastOutboxTs = 0;
+  private nextOutboxTimestamp(): string {
+    const now = Date.now();
+    this.lastOutboxTs = now > this.lastOutboxTs ? now : this.lastOutboxTs + 1;
+    return new Date(this.lastOutboxTs).toISOString();
   }
 
   private generateShortId(type: "S" | "P", dateStr: string): string {
@@ -409,6 +433,104 @@ class DatabaseManager {
 
     await this.executeTransaction(statements);
     return record;
+  }
+
+  // ---- দৈনিক খরচ (independent of sales / purchases / stock) -------------------------------
+
+  private expenseUpsertSql = `INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+
+  private expenseParams(e: ExpenseRecord): any[] {
+    return [e.id, e.description, e.amount, e.date, e.time, e.operator, e.created_at, e.updated_at];
+  }
+
+  private toExpenseRecord(row: any): ExpenseRecord {
+    return {
+      id: String(row.id),
+      description: String(row.description || ""),
+      amount: Number(row.amount) || 0,
+      date: String(row.date || ""),
+      time: String(row.time || ""),
+      operator: String(row.operator || ""),
+      created_at: String(row.created_at || ""),
+      updated_at: String(row.updated_at || ""),
+    };
+  }
+
+  // Records an expense (row + the outbox mutation that syncs it, in one transaction).
+  async addExpense(description: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
+    return this.serialize(async () => {
+      const desc = cleanExpenseText(description);
+      const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
+      if (!desc || !Number.isFinite(amt) || amt <= 0) return null;
+      const nowIso = new Date().toISOString();
+      const rec: ExpenseRecord = {
+        id: `EXP-${crypto.randomUUID()}`,
+        description: desc,
+        amount: amt,
+        date: this.getTodayDateString(),
+        time: this.getTodayTimeString(),
+        operator,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      await this.executeTransaction([
+        { sql: this.expenseUpsertSql, params: this.expenseParams(rec) },
+        {
+          sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+          params: [crypto.randomUUID(), rec.id, "INSERT", JSON.stringify({ kind: "EXPENSE", ...rec })],
+        },
+      ]);
+      return rec;
+    });
+  }
+
+  // All expenses, newest first.
+  async getExpenseEntries(): Promise<ExpenseRecord[]> {
+    await this.init();
+    const rows = await this.query<any>(`SELECT * FROM expense_entries ORDER BY date DESC, time DESC`);
+    return rows
+      .map((r) => this.toExpenseRecord(r))
+      .sort((a, b) => (b.date + " " + b.time).localeCompare(a.date + " " + a.time) || b.created_at.localeCompare(a.created_at));
+  }
+
+  async deleteExpense(id: string): Promise<void> {
+    return this.serialize(async () => {
+      await this.executeTransaction([
+        { sql: `DELETE FROM expense_entries WHERE id = ?`, params: [id] },
+        {
+          sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+          params: [crypto.randomUUID(), id, "DELETE", JSON.stringify({ kind: "EXPENSE", id })],
+        },
+      ]);
+    });
+  }
+
+  // Google Sheet is the source of truth (same rule as dues): match its snapshot, except ids
+  // with a not-yet-synced local change.
+  async reconcileExpenseSnapshot(serverRows: ExpenseRecord[], protectedIds: Set<string>): Promise<void> {
+    return this.serialize(async () => {
+      const local = new Map(
+        (await this.query<any>(`SELECT * FROM expense_entries`)).map((r) => {
+          const e = this.toExpenseRecord(r);
+          return [e.id, e] as const;
+        })
+      );
+      const statements: DbTransactionStatement[] = [];
+      const serverIds = new Set<string>();
+      for (const se of serverRows) {
+        serverIds.add(se.id);
+        if (protectedIds.has(se.id)) continue;
+        const cur = local.get(se.id);
+        if (cur && JSON.stringify(this.expenseParams(cur)) === JSON.stringify(this.expenseParams(se))) continue;
+        statements.push({ sql: this.expenseUpsertSql, params: this.expenseParams(se) });
+      }
+      for (const id of local.keys()) {
+        if (!serverIds.has(id) && !protectedIds.has(id)) {
+          statements.push({ sql: `DELETE FROM expense_entries WHERE id = ?`, params: [id] });
+        }
+      }
+      if (statements.length > 0) await this.executeTransaction(statements);
+    });
   }
 
   // ---- বাকি খাতা (independent of sales) ---------------------------------------------------
@@ -775,7 +897,7 @@ class DatabaseManager {
   // Pending Outbox & Sync methods
   async getPendingMutations(limit = 50): Promise<SyncMutation[]> {
     return this.query<SyncMutation>(
-      `SELECT * FROM sync_outbox WHERE status = 'PENDING' ORDER BY created_at ASC LIMIT ${limit}`
+      `SELECT * FROM sync_outbox WHERE status = 'PENDING' ORDER BY created_at ASC, rowid ASC LIMIT ${limit}`
     );
   }
 
@@ -947,15 +1069,16 @@ class DatabaseManager {
     if (!this.isFallbackMode && this.worker && this.dbId) {
       // বাকি খাতা is deliberately NOT cleared (its rows and its pending sync mutations stay).
       await this.post("exec", {
-        sql: `DELETE FROM transactions; DELETE FROM sync_outbox WHERE payload NOT LIKE '%"kind":"DUE"%';`,
+        sql: `DELETE FROM transactions; DELETE FROM expense_entries; DELETE FROM sync_outbox WHERE payload NOT LIKE '%"kind":"DUE"%';`,
       });
     }
     if (this.idb) {
       await new Promise<void>((resolve, reject) => {
-        const tx = this.idb!.transaction(["transactions", "sync_outbox"], "readwrite");
+        const tx = this.idb!.transaction(["transactions", "sync_outbox", "expense_entries"], "readwrite");
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.objectStore("transactions").clear();
+        tx.objectStore("expense_entries").clear();
         const ob = tx.objectStore("sync_outbox");
         const req = ob.getAll();
         req.onsuccess = () => {

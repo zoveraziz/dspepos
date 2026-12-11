@@ -10,6 +10,8 @@ export const TABS = {
   SETTINGS: "পাসওয়ার্ড_ও_সেটিংস",
   // Created lazily, only once a shop with the Due Ledger add-on records its first বাকি.
   DUE: "বাকি_খাতা",
+  // Created lazily, only once a shop with the Daily Expense add-on records its first খরচ.
+  EXPENSE: "খরচ_খাতা",
 } as const;
 
 // লেনদেন_বিস্তারিত (log) columns, 1-indexed to match Sheets ranges.
@@ -41,6 +43,10 @@ export const DUE_HEADER_ROW = [
   "তারিখ", "সময়", "কাস্টমারের নাম", "মোট বাকি (৳)", "অপারেটর", "পরিশোধিত (৳)", "অবশিষ্ট বাকি (৳)",
   "পরিশোধের বিবরণ", "বিক্রির আইডি", "আপডেট সময়", "আইডি",
 ];
+
+// খরচ_খাতা tab: source of truth for expenses. G (last) is the record id the app matches on.
+export const EXPENSE_COLUMNS = { DATE: 1, TIME: 2, DESC: 3, AMOUNT: 4, OPERATOR: 5, UPDATED_AT: 6, ID: 7 } as const;
+export const EXPENSE_HEADER_ROW = ["তারিখ", "সময়", "খরচের বিবরণ", "টাকা (৳)", "অপারেটর", "আপডেট সময়", "আইডি"];
 
 export const SUMMARY_HEADER_ROW = [
   "তারিখ", "মাল ক্রয় (৳)", "মাল বিক্রি (৳)", "অবশিষ্ট স্টক (৳)", "কাস্টমার সংখ্যা", "সর্বশেষ আপডেট",

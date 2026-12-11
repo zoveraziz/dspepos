@@ -5,7 +5,7 @@ import { dbManager } from "@/lib/db/db-client";
 import { syncEngine } from "@/lib/sync/sync-engine";
 import { printBridge } from "@/lib/print/print-bridge";
 import { initPWA } from "@/lib/pwa/pwa-client";
-import { TransactionRecord, DailySummaryRow, DueRecord } from "@/lib/db/types";
+import { TransactionRecord, DailySummaryRow, DueRecord, ExpenseRecord } from "@/lib/db/types";
 import {
   FeatureFlags,
   DEFAULT_FEATURE_FLAGS,
@@ -24,6 +24,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
+import { cleanExpenseText, computeTodayCash } from "@/lib/expense";
 import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
@@ -74,7 +75,7 @@ export default function ShowroomApp() {
   const [pinInput, setPinInput] = useState<string>("");
   const [pinError, setPinError] = useState<string>("");
   const [pendingDeleteAction, setPendingDeleteAction] = useState<{
-    type: "sale" | "purchase" | "clear_all" | "due" | "due_paid_all";
+    type: "sale" | "purchase" | "clear_all" | "due" | "due_paid_all" | "expense";
     recordId?: string;
     summary: string;
   } | null>(null);
@@ -82,12 +83,12 @@ export default function ShowroomApp() {
   const [deletePinError, setDeletePinError] = useState<string>("");
   const userRoleRef = useRef<"guest" | "manager" | "admin">(userRole);
   userRoleRef.current = userRole;
-  const pendingTabRef = useRef<"counter" | "due" | "monthly" | "purchase" | "sync" | null>(null);
+  const pendingTabRef = useRef<"counter" | "due" | "expense" | "monthly" | "purchase" | "sync" | null>(null);
   const managerPinInputRef = useRef<HTMLInputElement>(null);
   const adminPinInputRef = useRef<HTMLInputElement>(null);
 
   // Active Tab State (Explicit and reliable)
-  const [activeTab, setActiveTab] = useState<"counter" | "due" | "monthly" | "purchase" | "sync">("counter");
+  const [activeTab, setActiveTab] = useState<"counter" | "due" | "expense" | "monthly" | "purchase" | "sync">("counter");
   const [gasCopied, setGasCopied] = useState(false);
 
   // Due Ledger (বাকি খাতা) add-on
@@ -95,6 +96,12 @@ export default function ShowroomApp() {
   const dueNameInputRef = useRef<HTMLInputElement>(null);
   const dueAmountInputRef = useRef<HTMLInputElement>(null);
   const isSavingDueRef = useRef(false);
+  // Daily Expense (দৈনিক খরচ) add-on
+  const [expenseEntries, setExpenseEntries] = useState<ExpenseRecord[]>([]);
+  const [todaySalesTotal, setTodaySalesTotal] = useState(0);
+  const expenseDescInputRef = useRef<HTMLInputElement>(null);
+  const expenseAmountInputRef = useRef<HTMLInputElement>(null);
+  const isSavingExpenseRef = useRef(false);
   // Payment-received slip (opens when the manager taps "বাকি পাইলাম" / "রসিদ")
   const [dueSlipId, setDueSlipId] = useState<string | null>(null);
   const [dueSlipView, setDueSlipView] = useState<{ kind: "pay" } | { kind: "receipt"; idx: number }>({ kind: "pay" });
@@ -388,7 +395,7 @@ export default function ShowroomApp() {
     } catch {}
   };
 
-  const openLoginModal = (role: "manager" | "admin", pendingTab: "counter" | "due" | "monthly" | "purchase" | "sync" | null = null) => {
+  const openLoginModal = (role: "manager" | "admin", pendingTab: "counter" | "due" | "expense" | "monthly" | "purchase" | "sync" | null = null) => {
     pendingTabRef.current = pendingTab;
     setLoginModalRole(role);
     setPinError("");
@@ -465,8 +472,8 @@ export default function ShowroomApp() {
     }
   };
 
-  const handleTabClick = (tab: "counter" | "due" | "monthly" | "purchase" | "sync") => {
-    if (tab === "counter" || tab === "purchase" || tab === "due") {
+  const handleTabClick = (tab: "counter" | "due" | "expense" | "monthly" | "purchase" | "sync") => {
+    if (tab === "counter" || tab === "purchase" || tab === "due" || tab === "expense") {
       setActiveTab(tab);
       return;
     }
@@ -612,6 +619,8 @@ export default function ShowroomApp() {
       setActiveTab("counter");
     } else if (activeTab === "due" && !featureFlags.addon_due_ledger) {
       setActiveTab("counter");
+    } else if (activeTab === "expense" && !featureFlags.addon_expense) {
+      setActiveTab("counter");
     }
   }, [activeTab, featureFlags]);
 
@@ -630,6 +639,9 @@ export default function ShowroomApp() {
 
       // 2b. Due Ledger entries (cheap; only shown when the add-on is switched on)
       setDueEntries(await dbManager.getDueEntries());
+      // 2c. Daily Expense entries + today's sales total (for "আজকের ক্যাশ")
+      setExpenseEntries(await dbManager.getExpenseEntries());
+      setTodaySalesTotal(sales.reduce((acc, curr) => acc + curr.amount, 0));
 
       // 3. Compute Today's Totals
       const todaySalesTotal = sales.reduce((acc, curr) => acc + curr.amount, 0);
@@ -1121,6 +1133,50 @@ export default function ShowroomApp() {
     }
   };
 
+  // Daily expense (দৈনিক খরচ): description + amount. Never touches sales, purchases or stock.
+  const handleExpenseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!featureFlags.addon_expense) return;
+    if (!expenseDescInputRef.current || !expenseAmountInputRef.current) return;
+    if (isSavingExpenseRef.current) return;
+
+    const desc = cleanExpenseText(expenseDescInputRef.current.value);
+    const val = parseFloat(expenseAmountInputRef.current.value);
+    if (!desc) {
+      showToast(uiLang === "en" ? "Please enter the expense description." : "খরচের বিবরণ লিখুন।", "error");
+      expenseDescInputRef.current.focus();
+      return;
+    }
+    if (!val || val <= 0) {
+      showToast(uiLang === "en" ? "Please enter a valid amount." : "সঠিক টাকার পরিমাণ লিখুন।", "error");
+      expenseAmountInputRef.current.focus();
+      return;
+    }
+
+    isSavingExpenseRef.current = true;
+    try {
+      const rec = await dbManager.addExpense(desc, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      if (!rec) {
+        showToast(uiLang === "en" ? "Could not save the expense." : "খরচ সেভ করা যায়নি।", "error");
+        return;
+      }
+      expenseDescInputRef.current.value = "";
+      expenseAmountInputRef.current.value = "";
+      expenseDescInputRef.current.focus();
+      await refreshAllData();
+      showToast(uiLang === "en" ? `Expense saved: ${desc} — ${val}` : `খরচ সেভ হয়েছে: ${desc} — ${val} টাকা`, "success");
+      syncEngine.triggerSync();
+    } catch (err: any) {
+      showToast("খরচ সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      isSavingExpenseRef.current = false;
+    }
+  };
+
   // Due sale (বাকি): records a normal sale of the same amount AND a Due Ledger entry
   // with the customer's name (Requires Manager or Admin login)
   const handleDueSubmit = async (e: React.FormEvent) => {
@@ -1415,6 +1471,11 @@ export default function ShowroomApp() {
         } catch {}
         await refreshAllData();
         showToast("✓ সমস্ত ডাটা ও মাসের শুরুর স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।", "success");
+      } else if (actionToRun.type === "expense" && actionToRun.recordId) {
+        await dbManager.deleteExpense(actionToRun.recordId);
+        await refreshAllData();
+        syncEngine.triggerSync();
+        showToast(uiLang === "en" ? "Expense deleted." : "খরচের এন্ট্রি মুছে ফেলা হয়েছে।", "success");
       } else if (actionToRun.type === "due" && actionToRun.recordId) {
         await dbManager.deleteDue(actionToRun.recordId);
         await refreshAllData();
@@ -1638,10 +1699,29 @@ export default function ShowroomApp() {
     setPendingDeleteAction({
       type: "clear_all",
       summary: uiLang === "en"
-        ? "ALL sales, purchases & Google Sheet data (Full System Reset). The Due Ledger is kept."
-        : "সমস্ত বিক্রি, মাল ক্রয় ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট) বাকি খাতা মুছবে না — সুরক্ষিত থাকবে।",
+        ? "ALL sales, purchases, expenses & Google Sheet data (Full System Reset). The Due Ledger is kept."
+        : "সমস্ত বিক্রি, মাল ক্রয়, খরচ ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট)। বাকি খাতা মুছবে না — সুরক্ষিত থাকবে।",
     });
   };
+
+
+  // ---- Daily Expense add-on numbers (render-time, from state) ----
+  const expenseToday = dbManager.getTodayDateString();
+  const todayExpenses = expenseEntries.filter((x) => x.date === expenseToday);
+  const todayExpenseTotal = todayExpenses.reduce((sum, x) => sum + x.amount, 0);
+  const dueOn = featureFlags.addon_due_ledger;
+  const todayCash = computeTodayCash({
+    salesTotal: todaySalesTotal,
+    expenseTotal: todayExpenseTotal,
+    dueSalesToday: dueOn ? dueEntries.filter((d) => d.date === expenseToday).reduce((sum, d) => sum + d.amount, 0) : 0,
+    collectedToday: dueOn
+      ? dueEntries.reduce(
+          (sum, d) => sum + d.payments.filter((p) => p.at.startsWith(expenseToday)).reduce((x, p) => x + p.amount, 0),
+          0
+        )
+      : 0,
+  });
+  const kpiCount = 4 + (dueOn ? 1 : 0) + (featureFlags.addon_expense ? 2 : 0);
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
@@ -1941,7 +2021,7 @@ export default function ShowroomApp() {
 
       {/* TOP LIVE KPI DASHBOARD CARDS */}
       <div className="kpi-section">
-        <div className={`kpi-grid${featureFlags.addon_due_ledger ? " kpi-grid-5" : ""}`}>
+        <div className={`kpi-grid${kpiCount > 4 ? ` kpi-grid-${kpiCount}` : ""}`}>
           <div className="kpi-card kpi-card-emerald">
             <div className="kpi-label">{t.kpiSales}</div>
             <div ref={liveTodaySaleRef} className="kpi-value kpi-value-emerald">
@@ -1993,6 +2073,28 @@ export default function ShowroomApp() {
               </div>
             );
           })()}
+
+          {/* Daily Expense add-on: today's total expense + today's cash in hand */}
+          {featureFlags.addon_expense && (
+            <>
+              <div className="kpi-card kpi-card-orange" data-testid="kpi-today-expense">
+                <div className="kpi-label">{uiLang === "en" ? "Today's Expense" : "আজকের মোট খরচ"}</div>
+                <div className="kpi-value kpi-value-orange">{formatCurrency(todayExpenseTotal, digitMode)}</div>
+                <div className="kpi-label" style={{ marginTop: "0.25rem", marginBottom: 0, fontWeight: 500 }}>
+                  {formatDigitString(todayExpenses.length, digitMode)} {uiLang === "en" ? "entries" : "টি এন্ট্রি"}
+                </div>
+              </div>
+              <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
+                <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
+                <div className="kpi-value kpi-value-teal">{formatCurrency(todayCash, digitMode)}</div>
+                <div className="kpi-label" style={{ marginTop: "0.25rem", marginBottom: 0, fontWeight: 500 }}>
+                  {featureFlags.addon_due_ledger
+                    ? (uiLang === "en" ? "cash sales + collected − expense" : "নগদ বিক্রি + আদায় − খরচ")
+                    : (uiLang === "en" ? "sales − expense" : "বিক্রি − খরচ")}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -2017,6 +2119,17 @@ export default function ShowroomApp() {
               <span className="tab-icon">📒</span>
               <span className="desktop-only">{uiLang === "en" ? "Due Ledger" : "বাকি খাতা"}</span>
               <span className="mobile-only">{uiLang === "en" ? "Due" : "বাকি"}</span>
+            </button>
+          )}
+          {featureFlags.addon_expense && (
+            <button
+              type="button"
+              onClick={() => handleTabClick("expense")}
+              className={`tab-btn ${activeTab === "expense" ? "tab-btn-active" : ""}`}
+            >
+              <span className="tab-icon">💸</span>
+              <span className="desktop-only">{uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</span>
+              <span className="mobile-only">{uiLang === "en" ? "Expense" : "খরচ"}</span>
             </button>
           )}
           {featureFlags.purchase_tab && (
@@ -2614,6 +2727,122 @@ export default function ShowroomApp() {
                   </thead>
                   <tbody ref={purchasesTableBodyRef}>
                     {/* Rendered purchases */}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* DAILY EXPENSE (দৈনিক খরচ) — only for shops with the add-on */}
+        {activeTab === "expense" && featureFlags.addon_expense && (
+          <div className="space-y-6 w-full">
+            <div className="table-card p-6 border-2 border-orange-500/40">
+              <h2 className="table-title mb-1">💸 {uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</h2>
+              <div className="mb-4" data-testid="expense-today-total">
+                <span className="text-slate-400 text-sm">{uiLang === "en" ? "Today's total expense" : "আজকের মোট খরচ"}: </span>
+                <span className="text-2xl font-bold text-orange-400">{formatCurrency(todayExpenseTotal, digitMode)}</span>
+              </div>
+
+              {userRole === "guest" && (
+                <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
+                  <div className="login-lock-text">
+                    <span>🔒</span>
+                    <span>
+                      {uiLang === "en"
+                        ? "Expense entry locked — login via 'Manager' or 'Admin' tab above."
+                        : "খরচের ঘর লক করা — এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleExpenseSubmit} className="space-y-4">
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Expense description" : "খরচের বিবরণ"}</label>
+                  <input
+                    ref={expenseDescInputRef}
+                    maxLength={120}
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "e.g. Shop rent, tea & snacks" : "যেমন: দোকান ভাড়া, চা-নাস্তা")}
+                    className="form-input"
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
+                  <input
+                    ref={expenseAmountInputRef}
+                    type="number"
+                    step="any"
+                    min="1"
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "Amount" : "টাকা")}
+                    className="form-input text-lg font-bold text-orange-400"
+                    required
+                  />
+                </div>
+                <button type="submit" disabled={userRole === "guest"} className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
+                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "+ Add expense" : "+ খরচ যুক্ত করুন"}
+                </button>
+              </form>
+            </div>
+
+            <div className="table-card">
+              <div className="table-header">
+                <h3 className="table-title">{uiLang === "en" ? "Today's expenses" : "আজকের খরচের তালিকা"}</h3>
+              </div>
+              <div className="table-wrapper">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>{t.colTime}</th>
+                      <th>{uiLang === "en" ? "Description" : "খরচের বিবরণ"}</th>
+                      <th>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</th>
+                      <th className="text-right">{t.colAction}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {todayExpenses.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="text-center py-8 text-slate-400">
+                          {uiLang === "en" ? "No expenses today." : "আজ এখনো কোনো খরচ নেই।"}
+                        </td>
+                      </tr>
+                    ) : (
+                      todayExpenses.map((x) => (
+                        <tr key={x.id}>
+                          <td className="text-slate-300">{formatDigitString(x.time, digitMode)}</td>
+                          <td className="font-medium text-white">{x.description}</td>
+                          <td className="font-bold text-orange-400">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</td>
+                          <td className="text-right">
+                            {userRole === "admin" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeletePinInput("");
+                                  setDeletePinError("");
+                                  setPendingDeleteAction({
+                                    type: "expense",
+                                    recordId: x.id,
+                                    summary:
+                                      uiLang === "en"
+                                        ? `Delete expense: ${x.description} (${formatCurrency(x.amount, digitModeRef.current, { decimals: 2 })}).`
+                                        : `খরচ মুছুন: ${x.description} (${formatCurrency(x.amount, digitModeRef.current, { decimals: 2 })})।`,
+                                  });
+                                }}
+                                className="btn-table-danger"
+                                title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                              >
+                                🗑️
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

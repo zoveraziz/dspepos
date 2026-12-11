@@ -851,6 +851,26 @@ span.mobile-only {
   }
 }
 
+/* Daily Expense add-on cards (আজকের মোট খরচ / আজকের ক্যাশ) */
+.kpi-card-orange {
+  border-color: rgba(249, 115, 22, 0.35);
+  background: linear-gradient(145deg, rgba(249, 115, 22, 0.12), rgba(249, 115, 22, 0.03));
+}
+.kpi-value-orange { color: #fb923c; }
+.kpi-card-teal {
+  border-color: rgba(20, 184, 166, 0.35);
+  background: linear-gradient(145deg, rgba(20, 184, 166, 0.12), rgba(20, 184, 166, 0.03));
+}
+.kpi-value-teal { color: #2dd4bf; }
+
+/* mobile: 2 columns; an odd last card spans the full row */
+.kpi-grid-7 > :last-child { grid-column: span 2; }
+@media (min-width: 768px) {
+  .kpi-grid.kpi-grid-6 { grid-template-columns: repeat(3, 1fr); }
+  .kpi-grid.kpi-grid-7 { grid-template-columns: repeat(4, 1fr); }
+  .kpi-grid-7 > :last-child { grid-column: auto; }
+}
+
 .kpi-label {
   font-size: 0.84rem;
   font-weight: 600;
@@ -3089,7 +3109,9 @@ span.mobile-only {
 [data-theme="obsidian"] .kpi-card-blue,
 [data-theme="obsidian"] .kpi-card-amber,
 [data-theme="obsidian"] .kpi-card-purple,
-[data-theme="obsidian"] .kpi-card-rose {
+[data-theme="obsidian"] .kpi-card-rose,
+[data-theme="obsidian"] .kpi-card-orange,
+[data-theme="obsidian"] .kpi-card-teal {
   border-left: 1px solid #232938 !important;
   background-color: #121620;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
@@ -3127,7 +3149,9 @@ span.mobile-only {
 [data-theme="light"] .kpi-card-blue,
 [data-theme="light"] .kpi-card-amber,
 [data-theme="light"] .kpi-card-purple,
-[data-theme="light"] .kpi-card-rose {
+[data-theme="light"] .kpi-card-rose,
+[data-theme="light"] .kpi-card-orange,
+[data-theme="light"] .kpi-card-teal {
   border-left: 1px solid #e2e8f0 !important;
   background-color: #ffffff;
 }
@@ -3147,7 +3171,9 @@ span.mobile-only {
 [data-theme="royal"] .kpi-card-blue,
 [data-theme="royal"] .kpi-card-amber,
 [data-theme="royal"] .kpi-card-purple,
-[data-theme="royal"] .kpi-card-rose {
+[data-theme="royal"] .kpi-card-rose,
+[data-theme="royal"] .kpi-card-orange,
+[data-theme="royal"] .kpi-card-teal {
   border-left: 1px solid #25304d !important;
   background-color: #111930;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
@@ -3577,3 +3603,8 @@ span.mobile-only {
     display: none !important;
   }
 }
+
+/* readable on the white card of the light theme */
+[data-theme="light"] .kpi-value-orange { color: #c2410c; }
+[data-theme="light"] .kpi-value-teal { color: #0f766e; }
+[data-theme="light"] .kpi-value-rose { color: #be123c; }

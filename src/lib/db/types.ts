@@ -37,6 +37,19 @@ export interface DbTransactionStatement {
   params?: any[];
 }
 
+// A daily expense (দৈনিক খরচ). Independent of sales/purchases/stock: it only reduces the
+// day's cash. The Google Sheet tab "খরচ_খাতা" is its source of truth.
+export interface ExpenseRecord {
+  id: string; // "EXP-<uuid>"
+  description: string;
+  amount: number;
+  date: string;
+  time: string;
+  operator: string;
+  created_at: string;
+  updated_at: string;
+}
+
 // A customer's বাকি (credit). Separate from the sale it came from, so deleting the sale or
 // resetting sales data never removes it. The Google Sheet tab "বাকি_খাতা" is its source of truth.
 export interface DueRecord {

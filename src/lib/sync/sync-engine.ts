@@ -1,5 +1,5 @@
 import { dbManager } from "../db/db-client";
-import { TransactionRecord, DueRecord } from "../db/types";
+import { TransactionRecord, DueRecord, ExpenseRecord } from "../db/types";
 import { FeatureFlags, normalizeFeatureFlags } from "../features";
 
 export type SyncState = "idle" | "syncing" | "offline" | "synced" | "error";
@@ -17,6 +17,7 @@ type BackendResult = {
   authConfig?: { managerPin?: string; adminPin?: string };
   featureFlags?: Record<string, unknown>;
   dueEntries?: unknown[];
+  expenseEntries?: unknown[];
 } | null;
 
 class SyncEngine {
@@ -28,6 +29,7 @@ class SyncEngine {
   private listeners: Set<(state: SyncState, message?: string) => void> = new Set();
   private lastSyncTime: string = "";
   private lastDuePullAt = 0;
+  private lastExpensePullAt = 0;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -255,8 +257,9 @@ class SyncEngine {
       // would record them as sales). Fetch extra so they can't crowd real sales out.
       const isSheets = this.backendMode() === "sheets";
       const isDueId = (m: { record_id: string }) => String(m.record_id || "").startsWith("DUE-");
+      const isExpenseRid = (m: { record_id: string }) => String(m.record_id || "").startsWith("EXP-");
       const pendingMutations = (await dbManager.getPendingMutations(250))
-        .filter((m) => isSheets || !isDueId(m))
+        .filter((m) => isSheets || (!isDueId(m) && !isExpenseRid(m)))
         .slice(0, 50);
       const mutationIds = pendingMutations.map((m) => m.mutation_id);
 
@@ -270,10 +273,20 @@ class SyncEngine {
         isSheets &&
         (pendingMutations.some(isDueId) || (dueFlagOn && Date.now() - this.lastDuePullAt > 20000));
 
+      // Same for the দৈনিক খরচ (expense) add-on and its খরচ_খাতা tab.
+      let expenseFlagOn = false;
+      try {
+        expenseFlagOn = Boolean(JSON.parse(localStorage.getItem("dsp_feature_flags") || "{}").addon_expense);
+      } catch {}
+      const wantExpense =
+        isSheets &&
+        (pendingMutations.some(isExpenseRid) || (expenseFlagOn && Date.now() - this.lastExpensePullAt > 20000));
+
       const requestPayload = {
         action: "BATCH_SYNC",
         lastSyncTime: this.lastSyncTime,
         wantDue,
+        wantExpense,
         mutations: pendingMutations.map((m) => {
           let parsedPayload: unknown = m.payload;
           let action = m.action;
@@ -358,6 +371,17 @@ class SyncEngine {
           this.lastDuePullAt = Date.now();
           if (typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("dsp-dues-updated"));
+          }
+        }
+
+        if (Array.isArray(data.expenseEntries)) {
+          const protectedExpenseIds = new Set(
+            remainingPending.map((r) => String(r.record_id || "")).filter((id) => id.startsWith("EXP-"))
+          );
+          await dbManager.reconcileExpenseSnapshot(data.expenseEntries as ExpenseRecord[], protectedExpenseIds);
+          this.lastExpensePullAt = Date.now();
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dsp-expenses-updated"));
           }
         }
 

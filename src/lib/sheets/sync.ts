@@ -1,5 +1,6 @@
 import { getSheetsClient } from "./auth";
 import { readAuthConfig } from "./settings";
+import { clearExpenseRows } from "./expense-sync";
 import { TABS, LOG_COLUMNS, TYPE_LABEL } from "./schema";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
 
@@ -295,5 +296,6 @@ export async function clearAllData(
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.LOG}!A2:J` });
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.SUMMARY}!A2:F` });
   // বাকি খাতা tab is deliberately left alone: dues are not sales data.
+  await clearExpenseRows(sheetId);
   return { ok: true };
 }

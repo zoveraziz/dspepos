@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { batchSync, clearAllData } from "@/lib/sheets/sync";
 import { syncDues, isDueMutation } from "@/lib/sheets/due-sync";
+import { syncExpenses, isExpenseMutation } from "@/lib/sheets/expense-sync";
 import {
   readAuthConfig,
   writeAuthConfig,
@@ -122,15 +123,19 @@ export async function POST(req: NextRequest) {
     const mutations = Array.isArray(payload.mutations) ? payload.mutations : [];
     const lastSyncTime = typeof payload.lastSyncTime === "string" ? payload.lastSyncTime : "";
     // বাকি খাতা mutations (payload.kind === "DUE") are handled separately from sales.
+    // দৈনিক খরচ mutations (payload.kind === "EXPENSE") likewise.
     const dueMutations = mutations.filter(isDueMutation);
-    const saleMutations = mutations.filter((m: { payload?: unknown }) => !isDueMutation(m));
+    const expenseMutations = mutations.filter(isExpenseMutation);
+    const saleMutations = mutations.filter((m: { payload?: unknown }) => !isDueMutation(m) && !isExpenseMutation(m));
     const result = await batchSync(sheetId, saleMutations, lastSyncTime);
     const dueEntries = await syncDues(sheetId, dueMutations, payload.wantDue === true);
+    const expenseEntries = await syncExpenses(sheetId, expenseMutations, payload.wantExpense === true);
     return NextResponse.json({
       success: true,
       serverTime: result.serverTime,
       serverChanges: result.serverChanges,
       ...(dueEntries ? { dueEntries } : {}),
+      ...(expenseEntries ? { expenseEntries } : {}),
       ...(await readAuthAndFeatureFlags(sheetId)),
     });
   } catch (error: unknown) {
