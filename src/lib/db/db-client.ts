@@ -1,7 +1,7 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
-import { DUE_NOTE_PREFIX, isDueNote, makeDueNote, markDueNotePaid } from "../due-ledger";
+import { DUE_NOTE_PREFIX, isDueNote, makeDueNote, addDuePaymentToNote } from "../due-ledger";
 
 class DatabaseManager {
   private worker: Worker | null = null;
@@ -475,10 +475,11 @@ class DatabaseManager {
       .slice(0, limit);
   }
 
-  // Customer paid their বাকি: stamps the payment time onto the due's note and syncs it
-  // as an UPDATE. Not a sale — sales/stock totals are unaffected. Returns the updated
-  // record (or null if it is missing / not a due / already paid).
-  async markDuePaid(id: string): Promise<TransactionRecord | null> {
+  // Customer paid (part of) their বাকি: appends a payment (amount + time) to the due's
+  // note and syncs it as an UPDATE. Not a sale — sales/stock totals are unaffected.
+  // Returns the updated record, or null if the due is missing, the amount is not
+  // positive, or it is more than what is still owed.
+  async markDuePaid(id: string, amount: number): Promise<TransactionRecord | null> {
     return this.serialize(async () => {
       const rows = await this.query<TransactionRecord>(
         `/*include-deleted*/ SELECT * FROM transactions WHERE id = ?`,
@@ -488,8 +489,8 @@ class DatabaseManager {
       if (!row || !isDueNote(row.notes)) return null;
 
       const paidAt = `${this.getTodayDateString()} ${this.getTodayTimeString()}`;
-      const notes = markDueNotePaid(row.notes || "", paidAt);
-      if (notes === row.notes) return null;
+      const notes = addDuePaymentToNote(row.notes || "", amount, paidAt, row.amount);
+      if (!notes) return null;
 
       const updated: TransactionRecord = { ...row, notes, updated_at: new Date().toISOString() };
       await this.executeTransaction([

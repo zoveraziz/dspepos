@@ -326,8 +326,8 @@ describe("Due Ledger (বাকি খাতা) tab", () => {
     const due = fake._sheets.get(TABS.DUE)!.rows;
     expect(due[0][2]).toBe("কাস্টমারের নাম");
     expect(due[1].slice(0, 4)).toEqual(["2026-12-11", "10:30:00", "করিম সাহেব", 500]);
-    expect(due[1][7]).toBe("বাকি আছে");
-    expect(due[2][0]).toContain("মোট বাকি");
+    expect(due[1].slice(7, 9)).toEqual([0, 500]); // paid, remaining
+    expect(due[2][0]).toBe("সর্বমোট");
     expect(due[2][3]).toBe(500);
   });
 
@@ -344,6 +344,7 @@ describe("Due Ledger (বাকি খাতা) tab", () => {
     expect(due[1][2]).toBe("রহিম");
     expect(due[1][6]).toBe("বিক্রি মোছা হয়েছে");
     expect(due[2][3]).toBe(300);
+    expect(due[2][8]).toBe(300);
   });
 });
 
@@ -366,7 +367,7 @@ describe("Due Ledger — payment received", () => {
         mutation_id: "b",
         record_id: "DSP-261211-S9",
         action: "UPDATE",
-        payload: { ...noOp, notes: "বাকি: করিম ‖ পরিশোধ: 2026-12-12 09:00:00" },
+        payload: { ...noOp, notes: "বাকি: করিম ‖ পরিশোধ: 200@2026-12-12 09:00:00" },
       }],
       ""
     );
@@ -375,7 +376,7 @@ describe("Due Ledger — payment received", () => {
     expect(logRows[0][7]).toBe("অ্যাডমিন"); // operator preserved
     const due = fake._sheets.get(TABS.DUE)!.rows;
     expect(due[1][2]).toBe("করিম");
-    expect(due[1][7]).toBe("2026-12-12 09:00:00");
-    expect(due[2][3]).toBe(0);
+    expect(due[1].slice(7, 9)).toEqual([200, 300]); // paid 200, 300 still due
+    expect(due[2][8]).toBe(300);
   });
 });

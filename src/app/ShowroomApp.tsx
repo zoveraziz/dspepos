@@ -24,7 +24,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanDueName, dueNameFromNote, duePaidAtFromNote, isDueNote } from "@/lib/due-ledger";
+import { cleanDueName, dueNameFromNote, duePaymentsFromNote, duePaidTotal, dueRemaining, isDueNote } from "@/lib/due-ledger";
 
 interface ToastItem {
   id: number;
@@ -96,9 +96,12 @@ export default function ShowroomApp() {
   const dueAmountInputRef = useRef<HTMLInputElement>(null);
   const isSavingDueRef = useRef(false);
   // Payment-received slip (opens when the manager taps "বাকি পাইলাম" / "রসিদ")
-  const [dueSlip, setDueSlip] = useState<TransactionRecord | null>(null);
+  const [dueSlipId, setDueSlipId] = useState<string | null>(null);
+  const [dueSlipView, setDueSlipView] = useState<{ kind: "pay" } | { kind: "receipt"; idx: number }>({ kind: "pay" });
+  const [duePayAmount, setDuePayAmount] = useState("");
   const [dueSlipPhone, setDueSlipPhone] = useState("");
   const [dueSlipSaving, setDueSlipSaving] = useState(false);
+  const dueSlip = dueSlipId ? dueEntries.find((d) => d.id === dueSlipId) || null : null;
 
   // Server-Verified Super Admin Lock (protects Apps Script URL & Setup Code; memory-only, auto-locks)
   const [superAdminUnlocked, setSuperAdminUnlocked] = useState<boolean>(false);
@@ -1163,27 +1166,45 @@ export default function ShowroomApp() {
     }
   };
 
-  const openDueSlip = (d: TransactionRecord) => {
+  const openDueSlip = (d: TransactionRecord, view: { kind: "pay" } | { kind: "receipt"; idx: number }) => {
     if (userRoleRef.current === "guest") {
       openLoginModal("manager");
       return;
     }
     setDueSlipPhone("");
-    setDueSlip(d);
+    setDuePayAmount(view.kind === "pay" ? String(dueRemaining(d.notes, d.amount)) : "");
+    setDueSlipView(view);
+    setDueSlipId(d.id);
   };
 
-  // Manager confirms the customer has paid: stamps the due as paid (NOT a new sale).
+  // Manager confirms the customer paid (part of) the due: records a payment (NOT a new sale).
   const handleConfirmDuePaid = async () => {
     if (!dueSlip || dueSlipSaving) return;
+    const amt = parseFloat(duePayAmount);
+    const remaining = dueRemaining(dueSlip.notes, dueSlip.amount);
+    if (!amt || amt <= 0) {
+      showToast(uiLang === "en" ? "Enter the amount received." : "কত টাকা পেয়েছেন তা লিখুন।", "error");
+      return;
+    }
+    if (amt > remaining + 0.001) {
+      showToast(
+        uiLang === "en" ? `Cannot be more than the remaining due (${remaining}).` : `বাকি আছে মাত্র ${remaining} টাকা — এর বেশি নেওয়া যাবে না।`,
+        "error"
+      );
+      return;
+    }
     setDueSlipSaving(true);
     try {
-      const updated = await dbManager.markDuePaid(dueSlip.id);
-      if (updated) {
-        setDueSlip(updated);
-        await refreshAllData();
-        syncEngine.triggerSync();
-        showToast(uiLang === "en" ? "Payment recorded." : "বাকি পরিশোধ হিসেবে সেভ হয়েছে।", "success");
+      const updated = await dbManager.markDuePaid(dueSlip.id, amt);
+      if (!updated) {
+        showToast(uiLang === "en" ? "Could not save the payment." : "পেমেন্ট সেভ করা যায়নি।", "error");
+        return;
       }
+      await refreshAllData();
+      const count = duePaymentsFromNote(updated.notes, updated.amount).length;
+      setDueSlipView({ kind: "receipt", idx: count - 1 });
+      syncEngine.triggerSync();
+      showToast(uiLang === "en" ? "Payment recorded." : "পেমেন্ট সেভ হয়েছে।", "success");
     } catch (err: any) {
       showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
     } finally {
@@ -1191,30 +1212,48 @@ export default function ShowroomApp() {
     }
   };
 
-  const dueSlipText = (d: TransactionRecord) =>
+  // Everything one payment receipt shows (used by the on-screen slip, WhatsApp and print).
+  const dueReceiptInfo = (d: TransactionRecord, idx: number) => {
+    const payments = duePaymentsFromNote(d.notes, d.amount);
+    const pay = payments[idx];
+    if (!pay) return null;
+    const paidSoFar = Math.round(payments.slice(0, idx + 1).reduce((x, p) => x + p.amount, 0) * 100) / 100;
+    return {
+      name: dueNameFromNote(d.notes),
+      dueDate: d.date,
+      total: d.amount,
+      amount: pay.amount,
+      paidAt: pay.at,
+      paidSoFar,
+      remaining: Math.max(0, Math.round((d.amount - paidSoFar) * 100) / 100),
+    };
+  };
+
+  const dueSlipText = (info: NonNullable<ReturnType<typeof dueReceiptInfo>>) =>
     [
       `🏪 *${shopName}*${shopSubtitle ? ` (${shopSubtitle})` : ""}`,
       shopPhone ? `📞 ${shopPhone}` : "",
       `🧾 *বাকি পরিশোধ রসিদ*`,
       `━━━━━━━━━━━━━━━━━━━━`,
-      `👤 ক্রেতা: ${dueNameFromNote(d.notes)}`,
-      `📅 বাকির তারিখ: ${d.date}`,
-      `✅ পরিশোধের সময়: ${duePaidAtFromNote(d.notes)}`,
-      `💰 পরিশোধিত টাকা: ৳${d.amount.toFixed(2)}`,
+      `👤 ক্রেতা: ${info.name}`,
+      `📅 বাকির তারিখ: ${info.dueDate}`,
+      `💳 মোট বাকি ছিল: ৳${info.total.toFixed(2)}`,
+      `✅ এবার পরিশোধ: ৳${info.amount.toFixed(2)} (${info.paidAt})`,
+      `📊 এ পর্যন্ত পরিশোধ: ৳${info.paidSoFar.toFixed(2)}`,
+      info.remaining > 0 ? `⏳ এখনো বাকি: ৳${info.remaining.toFixed(2)}` : `🎉 সম্পূর্ণ বাকি পরিশোধিত`,
       `━━━━━━━━━━━━━━━━━━━━`,
       `ধন্যবাদ! আবার আসবেন।`,
     ]
       .filter(Boolean)
       .join("\n");
 
-  const handleDueSlipWhatsApp = () => {
-    if (!dueSlip) return;
+  const handleDueSlipWhatsApp = (info: NonNullable<ReturnType<typeof dueReceiptInfo>>) => {
     // Optional customer number → opens that chat directly; otherwise WhatsApp lets the
     // manager pick the contact. Bangladeshi numbers: 01XXXXXXXXX → 8801XXXXXXXXX.
     let digits = dueSlipPhone.replace(/\D/g, "");
     if (digits.startsWith("00")) digits = digits.slice(2);
     if (digits.startsWith("0")) digits = "88" + digits;
-    const text = encodeURIComponent(dueSlipText(dueSlip));
+    const text = encodeURIComponent(dueSlipText(info));
     const url =
       digits.length >= 11
         ? `https://wa.me/${digits}?text=${text}`
@@ -1222,17 +1261,8 @@ export default function ShowroomApp() {
     window.open(url, "_blank");
   };
 
-  const handleDueSlipPrint = () => {
-    if (!dueSlip) return;
-    printBridge.printDueReceipt(
-      {
-        name: dueNameFromNote(dueSlip.notes),
-        amount: dueSlip.amount,
-        dueDate: dueSlip.date,
-        paidAt: duePaidAtFromNote(dueSlip.notes),
-      },
-      { shopName, subtitle: shopSubtitle, phone: shopPhone }
-    );
+  const handleDueSlipPrint = (info: NonNullable<ReturnType<typeof dueReceiptInfo>>) => {
+    printBridge.printDueReceipt(info, { shopName, subtitle: shopSubtitle, phone: shopPhone });
   };
 
   // Handle Quick Purchase Entry (Requires Manager or Admin login)
@@ -2163,7 +2193,7 @@ export default function ShowroomApp() {
                   <span className="table-header-total-label">{uiLang === "en" ? "Total due" : "মোট বাকি"}</span>
                   <span className="table-header-total-amount">
                     {formatCurrency(
-                      dueEntries.filter((d) => !duePaidAtFromNote(d.notes)).reduce((sum, d) => sum + d.amount, 0),
+                      dueEntries.reduce((sum, d) => sum + dueRemaining(d.notes, d.amount), 0),
                       digitMode
                     )}
                   </span>
@@ -2176,14 +2206,16 @@ export default function ShowroomApp() {
                       <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
                       <th>{t.colTime}</th>
                       <th>{uiLang === "en" ? "Customer" : "ক্রেতা"}</th>
-                      <th>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</th>
+                      <th>{uiLang === "en" ? "Due (৳)" : "বাকি (৳)"}</th>
+                      <th>{uiLang === "en" ? "Paid (৳)" : "পরিশোধ (৳)"}</th>
+                      <th>{uiLang === "en" ? "Remaining (৳)" : "অবশিষ্ট (৳)"}</th>
                       <th className="text-right">{t.colAction}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {dueEntries.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="text-center py-8 text-slate-400">
+                        <td colSpan={7} className="text-center py-8 text-slate-400">
                           {uiLang === "en" ? "No dues yet." : "এখনো কোনো বাকি নেই।"}
                         </td>
                       </tr>
@@ -2199,17 +2231,27 @@ export default function ShowroomApp() {
                             ) : null}
                           </td>
                           <td className="amount-sale">{formatCurrency(d.amount, digitMode, { decimals: 2 })}</td>
+                          <td className="text-emerald-400">{formatCurrency(duePaidTotal(d.notes, d.amount), digitMode, { decimals: 2 })}</td>
+                          <td className="font-bold text-amber-400">
+                            {dueRemaining(d.notes, d.amount) > 0
+                              ? formatCurrency(dueRemaining(d.notes, d.amount), digitMode, { decimals: 2 })
+                              : `✔ ${uiLang === "en" ? "Cleared" : "পরিশোধ"}`}
+                          </td>
                           <td className="text-right">
-                            {duePaidAtFromNote(d.notes) ? (
-                              <>
-                                <span className="text-xs text-emerald-400 mr-2">✔ {uiLang === "en" ? "Paid" : "পরিশোধ"}</span>
-                                <button type="button" onClick={() => openDueSlip(d)} className="btn-table-action">
-                                  🧾 {uiLang === "en" ? "Slip" : "রসিদ"}
-                                </button>
-                              </>
-                            ) : (
-                              <button type="button" onClick={() => openDueSlip(d)} className="btn-table-action">
+                            {dueRemaining(d.notes, d.amount) > 0 && (
+                              <button type="button" onClick={() => openDueSlip(d, { kind: "pay" })} className="btn-table-action mr-1.5">
                                 ✅ {uiLang === "en" ? "Received" : "বাকি পাইলাম"}
+                              </button>
+                            )}
+                            {duePaymentsFromNote(d.notes, d.amount).length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openDueSlip(d, { kind: "receipt", idx: duePaymentsFromNote(d.notes, d.amount).length - 1 })
+                                }
+                                className="btn-table-action"
+                              >
+                                🧾 {uiLang === "en" ? "Slip" : "রসিদ"}
                               </button>
                             )}
                           </td>
@@ -3236,82 +3278,139 @@ export default function ShowroomApp() {
         </div>
       )}
 
-      {/* DUE PAYMENT-RECEIVED SLIP (share on WhatsApp / print) */}
-      {dueSlip && (
-        <div className="modal-backdrop" onClick={() => setDueSlip(null)}>
-          <div className="modal-card" style={{ borderColor: "rgba(16, 185, 129, 0.55)" }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <span style={{ fontSize: "1.5rem" }}>🧾</span>
-                <h3 style={{ fontSize: "1.08rem", fontWeight: 700 }}>
-                  {uiLang === "en" ? "Due Payment Slip" : "বাকি পরিশোধ রসিদ"}
-                </h3>
-              </div>
-              <button type="button" onClick={() => setDueSlip(null)} className="modal-close-btn">✕</button>
-            </div>
-
-            <div
-              style={{
-                marginTop: "0.9rem",
-                padding: "0.9rem",
-                borderRadius: "8px",
-                border: "1px dashed rgba(148, 163, 184, 0.5)",
-                lineHeight: 1.8,
-                fontSize: "0.92rem",
-              }}
-            >
-              <div style={{ fontWeight: 700, textAlign: "center" }}>{shopName}</div>
-              <div>👤 {uiLang === "en" ? "Customer" : "ক্রেতা"}: <b>{dueNameFromNote(dueSlip.notes)}</b></div>
-              <div>📅 {uiLang === "en" ? "Due date" : "বাকির তারিখ"}: {dueSlip.date}</div>
-              {duePaidAtFromNote(dueSlip.notes) && (
-                <div>✅ {uiLang === "en" ? "Paid on" : "পরিশোধ"}: {duePaidAtFromNote(dueSlip.notes)}</div>
-              )}
-              <div style={{ textAlign: "center", fontSize: "1.5rem", fontWeight: 800, color: "#34d399" }}>
-                {formatCurrency(dueSlip.amount, digitMode, { decimals: 2 })}
-              </div>
-            </div>
-
-            {!duePaidAtFromNote(dueSlip.notes) ? (
-              <div style={{ marginTop: "1rem" }}>
-                <p style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.6rem", textAlign: "center" }}>
-                  {uiLang === "en"
-                    ? "Confirm only after you have actually received the money."
-                    : "টাকা হাতে পাওয়ার পরই নিশ্চিত করুন।"}
-                </p>
-                <button
-                  type="button"
-                  onClick={handleConfirmDuePaid}
-                  disabled={dueSlipSaving}
-                  className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
-                >
-                  ✅ {uiLang === "en" ? "Yes, money received" : "হ্যাঁ, টাকা পেয়েছি"}
-                </button>
-              </div>
-            ) : (
-              <div style={{ marginTop: "1rem" }} className="space-y-3">
-                <div className="form-group">
-                  <label>{uiLang === "en" ? "Customer's WhatsApp number (optional)" : "ক্রেতার হোয়াটসঅ্যাপ নম্বর (ঐচ্ছিক)"}</label>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    value={dueSlipPhone}
-                    onChange={(e) => setDueSlipPhone(e.target.value)}
-                    placeholder="01XXXXXXXXX"
-                    className="form-input"
-                    autoComplete="off"
-                  />
+      {/* DUE PAYMENT SLIP: enter the amount received, then share the receipt on WhatsApp / print */}
+      {dueSlip && (() => {
+        const payments = duePaymentsFromNote(dueSlip.notes, dueSlip.amount);
+        const remaining = dueRemaining(dueSlip.notes, dueSlip.amount);
+        const info = dueSlipView.kind === "receipt" ? dueReceiptInfo(dueSlip, dueSlipView.idx) : null;
+        const closeSlip = () => setDueSlipId(null);
+        return (
+          <div className="modal-backdrop" onClick={closeSlip}>
+            <div className="modal-card" style={{ borderColor: "rgba(16, 185, 129, 0.55)" }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <span style={{ fontSize: "1.5rem" }}>🧾</span>
+                  <h3 style={{ fontSize: "1.08rem", fontWeight: 700 }}>
+                    {info ? (uiLang === "en" ? "Payment Receipt" : "বাকি পরিশোধ রসিদ") : (uiLang === "en" ? "Receive Due Payment" : "বাকি টাকা গ্রহণ")}
+                  </h3>
                 </div>
-                <button type="button" onClick={handleDueSlipWhatsApp} className="btn-share-whatsapp w-full justify-center py-3 cursor-pointer">
-                  📲 {uiLang === "en" ? "Send on WhatsApp" : "হোয়াটসঅ্যাপে পাঠান"}
-                </button>
-                <button type="button" onClick={handleDueSlipPrint} className="btn-table-action w-full justify-center py-2 cursor-pointer">
-                  🖨️ {uiLang === "en" ? "Print slip" : "রসিদ প্রিন্ট"}
-                </button>
+                <button type="button" onClick={closeSlip} className="modal-close-btn">✕</button>
               </div>
-            )}
+
+              <div
+                style={{
+                  marginTop: "0.9rem",
+                  padding: "0.9rem",
+                  borderRadius: "8px",
+                  border: "1px dashed rgba(148, 163, 184, 0.5)",
+                  lineHeight: 1.8,
+                  fontSize: "0.92rem",
+                }}
+              >
+                <div style={{ fontWeight: 700, textAlign: "center" }}>{shopName}</div>
+                <div>👤 {uiLang === "en" ? "Customer" : "ক্রেতা"}: <b>{dueNameFromNote(dueSlip.notes)}</b></div>
+                <div>📅 {uiLang === "en" ? "Due date" : "বাকির তারিখ"}: {dueSlip.date}</div>
+                <div>💳 {uiLang === "en" ? "Total due" : "মোট বাকি"}: {formatCurrency(dueSlip.amount, digitMode, { decimals: 2 })}</div>
+                {info ? (
+                  <>
+                    <div>✅ {uiLang === "en" ? "Paid now" : "এবার পরিশোধ"}: <b>{formatCurrency(info.amount, digitMode, { decimals: 2 })}</b> ({info.paidAt})</div>
+                    <div>📊 {uiLang === "en" ? "Paid so far" : "এ পর্যন্ত পরিশোধ"}: {formatCurrency(info.paidSoFar, digitMode, { decimals: 2 })}</div>
+                    <div style={{ textAlign: "center", fontSize: "1.3rem", fontWeight: 800, color: info.remaining > 0 ? "#fbbf24" : "#34d399" }}>
+                      {info.remaining > 0
+                        ? `${uiLang === "en" ? "Still due" : "এখনো বাকি"}: ${formatCurrency(info.remaining, digitMode, { decimals: 2 })}`
+                        : `🎉 ${uiLang === "en" ? "Fully paid" : "সম্পূর্ণ পরিশোধিত"}`}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ textAlign: "center", fontSize: "1.3rem", fontWeight: 800, color: "#fbbf24" }}>
+                    {uiLang === "en" ? "Remaining" : "অবশিষ্ট বাকি"}: {formatCurrency(remaining, digitMode, { decimals: 2 })}
+                  </div>
+                )}
+              </div>
+
+              {!info ? (
+                <div style={{ marginTop: "1rem" }} className="space-y-3">
+                  <div className="form-group">
+                    <label>{uiLang === "en" ? "Amount received now (৳)" : "এখন কত টাকা পেলেন (৳)"}</label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="1"
+                      max={remaining}
+                      value={duePayAmount}
+                      onChange={(e) => setDuePayAmount(e.target.value)}
+                      className="form-input text-lg font-bold text-emerald-400"
+                      autoComplete="off"
+                    />
+                    <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "0.3rem" }}>
+                      {uiLang === "en"
+                        ? "Full or part payment is fine. Confirm only after you have actually received the money."
+                        : "পুরো বা আংশিক — যা পেয়েছেন তা লিখুন। টাকা হাতে পাওয়ার পরই নিশ্চিত করুন।"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDuePaid}
+                    disabled={dueSlipSaving}
+                    className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
+                  >
+                    ✅ {uiLang === "en" ? "Yes, money received" : "হ্যাঁ, টাকা পেয়েছি"}
+                  </button>
+                </div>
+              ) : (
+                <div style={{ marginTop: "1rem" }} className="space-y-3">
+                  <div className="form-group">
+                    <label>{uiLang === "en" ? "Customer's WhatsApp number (optional)" : "ক্রেতার হোয়াটসঅ্যাপ নম্বর (ঐচ্ছিক)"}</label>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      value={dueSlipPhone}
+                      onChange={(e) => setDueSlipPhone(e.target.value)}
+                      placeholder="01XXXXXXXXX"
+                      className="form-input"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <button type="button" onClick={() => handleDueSlipWhatsApp(info)} className="btn-share-whatsapp w-full justify-center py-3 cursor-pointer">
+                    📲 {uiLang === "en" ? "Send on WhatsApp" : "হোয়াটসঅ্যাপে পাঠান"}
+                  </button>
+                  <button type="button" onClick={() => handleDueSlipPrint(info)} className="btn-table-action w-full justify-center py-2 cursor-pointer">
+                    🖨️ {uiLang === "en" ? "Print slip" : "রসিদ প্রিন্ট"}
+                  </button>
+                  {remaining > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDuePayAmount(String(remaining));
+                        setDueSlipView({ kind: "pay" });
+                      }}
+                      className="btn-table-action w-full justify-center py-2 cursor-pointer"
+                    >
+                      ➕ {uiLang === "en" ? "Receive another payment" : "আরেকটি পেমেন্ট নিন"}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {payments.length > 0 && (
+                <div style={{ marginTop: "1rem", fontSize: "0.82rem" }}>
+                  <div style={{ color: "var(--text-muted)", marginBottom: "0.3rem" }}>
+                    {uiLang === "en" ? "Payment history" : "পরিশোধের ইতিহাস"}
+                  </div>
+                  {payments.map((pm, i) => (
+                    <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0.2rem 0" }}>
+                      <span>{formatCurrency(pm.amount, digitMode, { decimals: 2 })} · {pm.at}</span>
+                      <button type="button" className="btn-table-action" onClick={() => setDueSlipView({ kind: "receipt", idx: i })}>
+                        🧾
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* DELETE CONFIRMATION WITH ADMIN PASSWORD MODAL */}
       {pendingDeleteAction && (

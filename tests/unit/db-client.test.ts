@@ -304,10 +304,10 @@ describe("Due Ledger (local DB)", () => {
     expect(due.notes).toBe("বাকি: করিম সাহেব");
     expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(500);
 
-    const paid = await dbManager.markDuePaid(due.id);
-    expect(paid?.notes).toMatch(/^বাকি: করিম সাহেব ‖ পরিশোধ: \d{4}-\d{2}-\d{2} /);
+    const paid = await dbManager.markDuePaid(due.id, 500);
+    expect(paid?.notes).toMatch(/^বাকি: করিম সাহেব ‖ পরিশোধ: 500@\d{4}-\d{2}-\d{2} /);
     expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(500); // unchanged
-    expect(await dbManager.markDuePaid(due.id)).toBeNull();
+    expect(await dbManager.markDuePaid(due.id, 1)).toBeNull(); // nothing left to pay
 
     const pending = await dbManager.getPendingMutations();
     expect(pending.some((m) => m.record_id === due.id && m.action === "UPDATE")).toBe(true);

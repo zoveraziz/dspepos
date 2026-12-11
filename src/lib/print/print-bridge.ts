@@ -121,7 +121,7 @@ class PrintBridge {
 
   // "বাকি পরিশোধ রসিদ" — receipt given to a customer who has just paid off a due.
   printDueReceipt(
-    info: { name: string; amount: number; dueDate: string; paidAt: string },
+    info: { name: string; amount: number; dueDate: string; paidAt: string; total: number; paidSoFar: number; remaining: number },
     profile?: ReceiptProfile
   ) {
     if (typeof document === "undefined") return;
@@ -142,10 +142,13 @@ class PrintBridge {
         <div class="print-divider">================================</div>
         <div class="flex-between"><span>ক্রেতা:</span><span class="font-bold">${escapeHtml(info.name)}</span></div>
         <div class="flex-between"><span>বাকির তারিখ:</span><span>${escapeHtml(info.dueDate)}</span></div>
-        <div class="flex-between"><span>পরিশোধ:</span><span>${escapeHtml(info.paidAt)}</span></div>
+        <div class="flex-between"><span>মোট বাকি ছিল:</span><span>৳${info.total.toFixed(2)}</span></div>
+        <div class="flex-between"><span>পরিশোধের সময়:</span><span>${escapeHtml(info.paidAt)}</span></div>
         <div class="print-divider">--------------------------------</div>
+        <div class="text-center text-xs">এবার পরিশোধ</div>
         <div class="text-center font-bold text-2xl my-2">৳${info.amount.toFixed(2)}</div>
-        <div class="text-center text-xs">বাকি টাকা পরিশোধিত</div>
+        <div class="flex-between"><span>এ পর্যন্ত পরিশোধ:</span><span>৳${info.paidSoFar.toFixed(2)}</span></div>
+        <div class="text-center font-bold">${info.remaining > 0 ? `এখনো বাকি: ৳${info.remaining.toFixed(2)}` : "সম্পূর্ণ বাকি পরিশোধিত"}</div>
         <div class="print-divider">================================</div>
         <div class="text-center text-xs mt-2">ধন্যবাদ, আবার আসবেন!</div>
       </div>

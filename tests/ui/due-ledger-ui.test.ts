@@ -1,0 +1,133 @@
+// Drives the REAL ShowroomApp component (happy-dom) like a manager would:
+// open বাকি খাতা, enter 5 customers, take part/full payments, open the WhatsApp slip.
+import { describe, it, expect, vi, beforeAll } from "vitest";
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { act } from "react";
+import ShowroomApp from "@/app/ShowroomApp";
+import { dbManager } from "@/lib/db/db-client";
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+const wait = (ms = 60) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const q = <T extends Element>(sel: string) => document.querySelector(sel) as T | null;
+const byText = (sel: string, text: string) =>
+  Array.from(document.querySelectorAll(sel)).find((e) => (e.textContent || "").includes(text)) as HTMLElement | undefined;
+
+async function setValue(el: HTMLInputElement, value: string) {
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function click(el: Element) {
+  await act(async () => { (el as HTMLElement).click(); });
+  await wait();
+}
+async function submit(form: Element) {
+  await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  await wait(120);
+}
+
+describe("Due Ledger UI (real component)", () => {
+  beforeAll(async () => {
+    await dbManager.init();
+    await dbManager.clearAllData();
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    (window as any).open = vi.fn();
+    (window as any).print = vi.fn();
+    (window as any).matchMedia ||= (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
+    // no sheet configured: keep the network out of it
+    (globalThis as any).fetch = vi.fn(async () => new Response("{}", { status: 500 }));
+  });
+
+  it("5 customers: add dues, partial + full payments, slip + WhatsApp", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(React.createElement(ShowroomApp)); });
+    await wait(400);
+
+    // the tab exists only because the flag is ON
+    const dueTab = byText("button.tab-btn", "বাকি খাতা");
+    expect(dueTab).toBeTruthy();
+    await click(dueTab!);
+
+    const customers: [string, string][] = [
+      ["করিম সাহেব", "500"], ["রহিম", "1200"], ["সালমা বেগম", "300"], ["জব্বার", "750"], ["নাসরিন", "2000"],
+    ];
+    for (const [name, amt] of customers) {
+      const inputs = document.querySelectorAll<HTMLInputElement>(".form-input");
+      await setValue(inputs[0], name);
+      await setValue(inputs[1], amt);
+      await submit(inputs[0].closest("form")!);
+    }
+
+    // list shows all 5; sales hold the same 5 amounts
+    let text = document.body.textContent || "";
+    for (const [name] of customers) expect(text).toContain(name);
+    expect((await dbManager.getDueEntries()).length).toBe(5);
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750);
+
+    // Rahim pays 200 of 1200 through the slip
+    const rahimRow = byText("tbody tr", "রহিম")!;
+    await click(rahimRow.querySelector("button")!);
+    expect(document.body.textContent).toContain("বাকি টাকা গ্রহণ");
+    let amountInput = document.querySelector<HTMLInputElement>('.modal-card input[type="number"]')!;
+    expect(amountInput.value).toBe("1200"); // defaults to what is still owed
+    await setValue(amountInput, "200");
+    await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
+
+    // receipt view with the new balance + WhatsApp / print buttons
+    expect(document.body.textContent).toContain("বাকি পরিশোধ রসিদ");
+    expect(document.body.textContent).toContain("এখনো বাকি");
+    const wa = byText(".modal-card button", "হোয়াটসঅ্যাপে পাঠান")!;
+    expect(wa).toBeTruthy();
+    const tel = document.querySelector<HTMLInputElement>('.modal-card input[type="tel"]')!;
+    await setValue(tel, "01712345678");
+    await click(wa);
+    const url = String((window.open as any).mock.calls.at(-1)[0]);
+    expect(url).toContain("wa.me/8801712345678");
+    const msg = decodeURIComponent(url.split("text=")[1]);
+    expect(msg).toContain("রহিম");
+    expect(msg).toContain("200.00");
+    expect(msg).toContain("1000.00"); // still due
+
+    await click(byText(".modal-card button", "রসিদ প্রিন্ট")!);
+    expect((window.print as any).mock.calls.length).toBe(1);
+
+    // over-payment is refused (the amount box is validated before saving)
+    await click(byText(".modal-card button", "আরেকটি পেমেন্ট নিন")!);
+    amountInput = document.querySelector<HTMLInputElement>('.modal-card input[type="number"]')!;
+    await setValue(amountInput, "5000");
+    await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
+    const rahimAfter = (await dbManager.getDueEntries()).find((d) => d.notes?.includes("রহিম"))!;
+    expect(rahimAfter.notes!.split("পরিশোধ:").length - 1).toBe(1); // still just the one payment
+
+    // the remainder (1000) in full
+    await setValue(amountInput, "1000");
+    await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
+    expect(document.body.textContent).toContain("সম্পূর্ণ পরিশোধিত");
+
+    // close slip → sales untouched by payments
+    await click(document.querySelector(".modal-card .modal-close-btn")!);
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750);
+    expect(document.body.textContent).toContain("✔ পরিশোধ");
+
+    await act(async () => { root.unmount(); });
+  });
+
+  it("the tab is hidden when the flag is OFF", async () => {
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: false }));
+    document.body.innerHTML = "";
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(React.createElement(ShowroomApp)); });
+    await wait(400);
+    expect(byText("button.tab-btn", "বাকি খাতা")).toBeUndefined();
+    await act(async () => { root.unmount(); });
+  });
+});

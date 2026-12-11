@@ -1,7 +1,7 @@
 import { getSheetsClient } from "./auth";
 import { readAuthConfig } from "./settings";
 import { TABS, LOG_COLUMNS, TYPE_LABEL, DUE_HEADER_ROW } from "./schema";
-import { isDueNote, dueNameFromNote, duePaidAtFromNote } from "../due-ledger";
+import { isDueNote, dueNameFromNote, duePaymentsFromNote, mergeDueNotes } from "../due-ledger";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
 
 export interface SyncMutationInput {
@@ -147,6 +147,10 @@ export async function batchSync(
     if (isDueNote(record.notes)) dueTouched = true;
 
     const existing = byId.get(recId);
+    if (existing && isDueNote(existing.record.notes) && isDueNote(record.notes)) {
+      // Two devices may each have recorded a payment against this due: keep both.
+      record.notes = mergeDueNotes(existing.record.notes, record.notes, record.amount);
+    }
     if (existing) {
       rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(record)] });
       existing.record = record;
@@ -310,27 +314,37 @@ async function rewriteDueTab(sheetId: string): Promise<void> {
   }
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
-    range: `${TABS.DUE}!A1:H1`,
+    range: `${TABS.DUE}!A1:J1`,
     valueInputOption: "RAW",
     requestBody: { values: [DUE_HEADER_ROW] },
   });
 
-  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:H` });
+  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:J` });
   if (rows.length === 0) return;
 
-  const values: unknown[][] = rows.map((r) => [
-    r.date,
-    r.time,
-    dueNameFromNote(r.notes),
-    r.amount,
-    r.operator,
-    r.id,
-    r.is_deleted ? "বিক্রি মোছা হয়েছে" : "চালু",
-    duePaidAtFromNote(r.notes) || "বাকি আছে",
-  ]);
-  // Total = what customers STILL owe (paid dues are excluded).
-  const total = rows.filter((r) => !duePaidAtFromNote(r.notes)).reduce((sum, r) => sum + r.amount, 0);
-  values.push(["মোট বাকি (অপরিশোধিত)", "", "", total, "", "", "", ""]);
+  let grandTotal = 0;
+  let grandPaid = 0;
+  const values: unknown[][] = rows.map((r) => {
+    const payments = duePaymentsFromNote(r.notes, r.amount);
+    const paid = Math.round(payments.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+    const remaining = Math.max(0, Math.round((r.amount - paid) * 100) / 100);
+    grandTotal += r.amount;
+    grandPaid += paid;
+    return [
+      r.date,
+      r.time,
+      dueNameFromNote(r.notes),
+      r.amount,
+      r.operator,
+      r.id,
+      r.is_deleted ? "বিক্রি মোছা হয়েছে" : "চালু",
+      paid,
+      remaining,
+      payments.map((p) => `৳${p.amount} (${p.at})`).join(" | "),
+    ];
+  });
+  const grandRemaining = Math.max(0, Math.round((grandTotal - grandPaid) * 100) / 100);
+  values.push(["সর্বমোট", "", "", grandTotal, "", "", "", grandPaid, grandRemaining, ""]);
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
     range: `${TABS.DUE}!A2`,
@@ -355,7 +369,7 @@ export async function clearAllData(
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.SUMMARY}!A2:F` });
   try {
     // Only exists for shops that used the Due Ledger; a missing tab is fine.
-    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:H` });
+    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:J` });
   } catch {
     // tab not present — nothing to clear
   }
