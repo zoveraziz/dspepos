@@ -330,7 +330,7 @@ describe("Due Ledger (বাকি খাতা) tab", () => {
     expect(due[2][3]).toBe(500);
   });
 
-  it("deleting the sale removes it from the due tab", async () => {
+  it("deleting the sale does NOT remove the due — it stays, marked as sale-deleted", async () => {
     await ensureSheets(SHEET_ID);
     await batchSync(SHEET_ID, [mut("DSP-261211-S3", 300, "বাকি: রহিম")], "");
     await batchSync(
@@ -339,6 +339,9 @@ describe("Due Ledger (বাকি খাতা) tab", () => {
       ""
     );
     const due = fake._sheets.get(TABS.DUE)!.rows;
-    expect(due.length).toBe(1); // header only
+    expect(due.length).toBe(3); // header + the due + total
+    expect(due[1][2]).toBe("রহিম");
+    expect(due[1][6]).toBe("বিক্রি মোছা হয়েছে");
+    expect(due[2][3]).toBe(300);
   });
 });

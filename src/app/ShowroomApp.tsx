@@ -2112,7 +2112,12 @@ export default function ShowroomApp() {
                         <tr key={d.id}>
                           <td className="text-slate-300">{formatDigitString(d.date, digitMode)}</td>
                           <td className="text-slate-300">{formatDigitString(d.time, digitMode)}</td>
-                          <td className="font-medium text-white">{dueNameFromNote(d.notes)}</td>
+                          <td className="font-medium text-white">
+                            {dueNameFromNote(d.notes)}
+                            {d.is_deleted ? (
+                              <span className="text-xs text-slate-400"> ({uiLang === "en" ? "sale deleted" : "বিক্রি মোছা"})</span>
+                            ) : null}
+                          </td>
                           <td className="amount-sale">{formatCurrency(d.amount, digitMode, { decimals: 2 })}</td>
                         </tr>
                       ))

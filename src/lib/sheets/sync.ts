@@ -284,14 +284,15 @@ async function rewriteSummaryForDates(sheetId: string): Promise<void> {
   }
 }
 
-// "বাকি_খাতা" tab: derived from the log's non-deleted SALE rows whose note is
-// "বাকি: <name>". Like the daily summary it is small and fully recomputed, so it can
-// never drift from the log (a deleted sale disappears from it automatically). The tab is
-// created on first use, so shops without the Due Ledger add-on never get an extra tab.
+// "বাকি_খাতা" tab: derived from the log's SALE rows whose note is "বাকি: <name>".
+// Deleted sales are KEPT (marked "বিক্রি মোছা হয়েছে"): a customer's debt must not
+// disappear just because the matching sale entry was removed. Small and fully
+// recomputed from the log, so it can't drift. Created on first use, so shops without
+// the Due Ledger add-on never get an extra tab.
 async function rewriteDueTab(sheetId: string): Promise<void> {
   const sheets = await getSheetsClient();
   const rows = (await readAllLogRows(sheetId))
-    .filter((r) => !r.record.is_deleted && r.record.type === "SALE" && isDueNote(r.record.notes))
+    .filter((r) => r.record.type === "SALE" && isDueNote(r.record.notes))
     .map((r) => r.record)
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
 
@@ -305,12 +306,12 @@ async function rewriteDueTab(sheetId: string): Promise<void> {
   }
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
-    range: `${TABS.DUE}!A1:F1`,
+    range: `${TABS.DUE}!A1:G1`,
     valueInputOption: "RAW",
     requestBody: { values: [DUE_HEADER_ROW] },
   });
 
-  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:F` });
+  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:G` });
   if (rows.length === 0) return;
 
   const values: unknown[][] = rows.map((r) => [
@@ -320,9 +321,10 @@ async function rewriteDueTab(sheetId: string): Promise<void> {
     r.amount,
     r.operator,
     r.id,
+    r.is_deleted ? "বিক্রি মোছা হয়েছে" : "চালু",
   ]);
   const total = rows.reduce((sum, r) => sum + r.amount, 0);
-  values.push(["মোট বাকি", "", "", total, "", ""]);
+  values.push(["মোট বাকি", "", "", total, "", "", ""]);
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
     range: `${TABS.DUE}!A2`,
@@ -347,7 +349,7 @@ export async function clearAllData(
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.SUMMARY}!A2:F` });
   try {
     // Only exists for shops that used the Due Ledger; a missing tab is fine.
-    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:F` });
+    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:G` });
   } catch {
     // tab not present — nothing to clear
   }

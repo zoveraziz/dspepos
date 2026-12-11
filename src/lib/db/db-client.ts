@@ -287,7 +287,8 @@ class DatabaseManager {
           const store = tx.objectStore("transactions");
           const req = store.getAll();
           req.onsuccess = () => {
-            let list = (req.result as TransactionRecord[]).filter((r) => !r.is_deleted);
+            const keepDeleted = sql.includes("/*include-deleted*/");
+            let list = (req.result as TransactionRecord[]).filter((r) => keepDeleted || !r.is_deleted);
             // Every current caller's SQL asks for ascending order (serial_no ASC / created_at ASC /
             // date ASC). This used to be hardcoded descending regardless of the query, which silently
             // reversed getTodaySales()/getTodayPurchases() on any browser using this fallback engine.
@@ -450,14 +451,16 @@ class DatabaseManager {
     return all.filter((r) => r.date === today && r.type === "SALE" && !r.is_deleted);
   }
 
-  // All (non-deleted) বাকি sales, newest first — feeds the Due Ledger tab.
+  // All বাকি entries, newest first — feeds the Due Ledger tab. Deliberately INCLUDES
+  // rows whose sale was later deleted (is_deleted = 1): a debt must not vanish just
+  // because the sale entry was removed. Callers can tell them apart via is_deleted.
   async getDueEntries(limit = 300): Promise<TransactionRecord[]> {
     const all = await this.query<TransactionRecord>(
-      `SELECT * FROM transactions WHERE type = 'SALE' AND is_deleted = 0 AND notes LIKE ? ORDER BY date DESC, time DESC LIMIT ?`,
+      `/*include-deleted*/ SELECT * FROM transactions WHERE type = 'SALE' AND notes LIKE ? ORDER BY date DESC, time DESC LIMIT ?`,
       [`${DUE_NOTE_PREFIX}%`, limit]
     );
     return all
-      .filter((r) => !r.is_deleted && isDueNote(r.notes))
+      .filter((r) => isDueNote(r.notes))
       .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
       .slice(0, limit);
   }
