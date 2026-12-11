@@ -265,7 +265,7 @@ class DatabaseManager {
               payload: payloadData,
               status: "PENDING",
               retry_count: 0,
-              created_at: this.nextOutboxTimestamp(),
+              created_at: this.nextTimestamp(),
             });
           } else if (sql.startsWith("DELETE FROM sync_outbox WHERE mutation_id IN")) {
             const matches = sql.match(/'([^']+)'/g);
@@ -321,7 +321,12 @@ class DatabaseManager {
             // Every current caller's SQL asks for ascending order (serial_no ASC / created_at ASC /
             // date ASC). This used to be hardcoded descending regardless of the query, which silently
             // reversed getTodaySales()/getTodayPurchases() on any browser using this fallback engine.
-            list.sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
+            list.sort(
+              (a, b) =>
+                (a.created_at || "").localeCompare(b.created_at || "") ||
+                (Number(a.serial_no) || 0) - (Number(b.serial_no) || 0) ||
+                String(a.id).localeCompare(String(b.id))
+            );
             resolve(list as unknown as T[]);
           };
         } else if (sql.includes("FROM sync_outbox")) {
@@ -342,10 +347,11 @@ class DatabaseManager {
     return [];
   }
 
-  // Strictly increasing timestamps for outbox rows, so two changes made in the same
-  // millisecond (e.g. add then delete) are never replayed in the wrong order.
+  // Strictly increasing ISO timestamps for new rows (sales, purchases, expenses, outbox rows),
+  // so two things created in the same millisecond keep the order they were made in (lists
+  // sorted by created_at, and the sync outbox replaying "add" before "delete").
   private lastOutboxTs = 0;
-  private nextOutboxTimestamp(): string {
+  private nextTimestamp(): string {
     const now = Date.now();
     this.lastOutboxTs = now > this.lastOutboxTs ? now : this.lastOutboxTs + 1;
     return new Date(this.lastOutboxTs).toISOString();
@@ -372,7 +378,7 @@ class DatabaseManager {
     const nextSerial = maxSerial + 1;
 
     const timeStr = this.getTodayTimeString();
-    const nowIso = new Date().toISOString();
+    const nowIso = this.nextTimestamp();
 
     const record: TransactionRecord = {
       id: this.generateShortId("S", today),
@@ -472,7 +478,7 @@ class DatabaseManager {
       const desc = cleanExpenseText(description);
       const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
       if (!desc || !Number.isFinite(amt) || amt <= 0) return null;
-      const nowIso = new Date().toISOString();
+      const nowIso = this.nextTimestamp();
       const rec: ExpenseRecord = {
         id: `${KIND_PREFIX[kind]}${crypto.randomUUID()}`,
         description: desc,
@@ -760,7 +766,7 @@ class DatabaseManager {
   private async _addPurchaseUnsafe(amount: number, notes?: string, operator: string = "অ্যাডমিন"): Promise<TransactionRecord> {
     const today = this.getTodayDateString();
     const timeStr = this.getTodayTimeString();
-    const nowIso = new Date().toISOString();
+    const nowIso = this.nextTimestamp();
 
     const record: TransactionRecord = {
       id: this.generateShortId("P", today),

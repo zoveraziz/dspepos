@@ -20,7 +20,21 @@ beforeEach(() => {
   syncEngine.setEndpointUrl("https://script.google.com/macros/s/fake-test-endpoint/exec");
 });
 
-afterEach(() => {
+// The engine schedules a follow-up sync 120 ms after a run that asked for one, and a
+// background poll can also fire. If such a background sync is still in flight when the
+// NEXT test calls triggerSync(), that call correctly returns false ("already running") and
+// the test fails at random, depending on machine load. So after every test, wait until the
+// engine is truly quiet (nothing running, nothing waiting to be re-run) before moving on.
+async function waitForEngineIdle() {
+  const eng = syncEngine as unknown as { isRunning: boolean; pendingResync: boolean };
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 150)); // longer than the 120 ms follow-up timer
+    if (!eng.isRunning && !eng.pendingResync) return;
+  }
+}
+
+afterEach(async () => {
+  await waitForEngineIdle(); // (while the test's own fetch mock is still installed)
   syncEngine.setEndpointUrl("");
   globalThis.fetch = originalFetch;
 });
