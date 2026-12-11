@@ -1,5 +1,5 @@
 import { dbManager } from "../db/db-client";
-import { TransactionRecord } from "../db/types";
+import { TransactionRecord, DueRecord } from "../db/types";
 import { FeatureFlags, normalizeFeatureFlags } from "../features";
 
 export type SyncState = "idle" | "syncing" | "offline" | "synced" | "error";
@@ -16,6 +16,7 @@ type BackendResult = {
   serverChanges?: unknown[];
   authConfig?: { managerPin?: string; adminPin?: string };
   featureFlags?: Record<string, unknown>;
+  dueEntries?: unknown[];
 } | null;
 
 class SyncEngine {
@@ -26,6 +27,7 @@ class SyncEngine {
   private endpointUrl: string = "";
   private listeners: Set<(state: SyncState, message?: string) => void> = new Set();
   private lastSyncTime: string = "";
+  private lastDuePullAt = 0;
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -248,12 +250,30 @@ class SyncEngine {
         }
       }
 
-      const pendingMutations = await dbManager.getPendingMutations(50);
+      // বাকি খাতা mutations only sync through the direct Sheets-API backend. On the legacy
+      // Apps Script backend they stay pending locally (they must never be sent there: GAS
+      // would record them as sales). Fetch extra so they can't crowd real sales out.
+      const isSheets = this.backendMode() === "sheets";
+      const isDueId = (m: { record_id: string }) => String(m.record_id || "").startsWith("DUE-");
+      const pendingMutations = (await dbManager.getPendingMutations(250))
+        .filter((m) => isSheets || !isDueId(m))
+        .slice(0, 50);
       const mutationIds = pendingMutations.map((m) => m.mutation_id);
+
+      // Pull the Sheet's বাকি_খাতা snapshot when the add-on is ON here and either we are
+      // pushing due changes or it has been a while (each pull is one extra Sheets read).
+      let dueFlagOn = false;
+      try {
+        dueFlagOn = Boolean(JSON.parse(localStorage.getItem("dsp_feature_flags") || "{}").addon_due_ledger);
+      } catch {}
+      const wantDue =
+        isSheets &&
+        (pendingMutations.some(isDueId) || (dueFlagOn && Date.now() - this.lastDuePullAt > 20000));
 
       const requestPayload = {
         action: "BATCH_SYNC",
         lastSyncTime: this.lastSyncTime,
+        wantDue,
         mutations: pendingMutations.map((m) => {
           let parsedPayload: unknown = m.payload;
           let action = m.action;
@@ -326,6 +346,19 @@ class SyncEngine {
             protectedDeleteIds,
             !this.lastSyncTime
           );
+        }
+
+        if (Array.isArray(data.dueEntries)) {
+          // The Sheet is the source of truth for dues — except ids with a local change that
+          // has not been pushed yet.
+          const protectedDueIds = new Set(
+            remainingPending.map((r) => String(r.record_id || "")).filter((id) => id.startsWith("DUE-"))
+          );
+          await dbManager.reconcileDueSnapshot(data.dueEntries as DueRecord[], protectedDueIds);
+          this.lastDuePullAt = Date.now();
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("dsp-dues-updated"));
+          }
         }
 
         if (data.authConfig) {

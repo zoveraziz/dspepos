@@ -31,7 +31,16 @@ export const LOG_HEADER_ROW = [
   "আইডি", "তারিখ", "সময়", "ধরন", "টাকার পরিমাণ", "কাস্টমার নং", "বিবরণ / নোট", "অপারেটর", "আপডেট সময়", "মুছে ফেলা হয়েছে",
 ];
 
-export const DUE_HEADER_ROW = ["তারিখ", "সময়", "কাস্টমারের নাম", "টাকার পরিমাণ (৳)", "অপারেটর", "রেকর্ড আইডি", "বিক্রির এন্ট্রি", "পরিশোধিত (৳)", "অবশিষ্ট বাকি (৳)", "পরিশোধের বিবরণ"];
+// বাকি_খাতা tab: the SOURCE OF TRUTH for dues. A..J are what people read; K (hidden-ish,
+// last) is the record id the app uses to match rows. Paid / remaining are recomputed by
+// the server from the payments cell on every write. Totals live in M:N (formulas).
+export const DUE_COLUMNS = {
+  DATE: 1, TIME: 2, NAME: 3, AMOUNT: 4, OPERATOR: 5, PAID: 6, REMAINING: 7, PAYMENTS: 8, SALE_ID: 9, UPDATED_AT: 10, ID: 11,
+} as const;
+export const DUE_HEADER_ROW = [
+  "তারিখ", "সময়", "কাস্টমারের নাম", "মোট বাকি (৳)", "অপারেটর", "পরিশোধিত (৳)", "অবশিষ্ট বাকি (৳)",
+  "পরিশোধের বিবরণ", "বিক্রির আইডি", "আপডেট সময়", "আইডি",
+];
 
 export const SUMMARY_HEADER_ROW = [
   "তারিখ", "মাল ক্রয় (৳)", "মাল বিক্রি (৳)", "অবশিষ্ট স্টক (৳)", "কাস্টমার সংখ্যা", "সর্বশেষ আপডেট",

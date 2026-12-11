@@ -1,7 +1,7 @@
-import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement } from "./types";
+import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement, DueRecord } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
-import { DUE_NOTE_PREFIX, isDueNote, makeDueNote, addDuePaymentToNote } from "../due-ledger";
+import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
 
 class DatabaseManager {
   private worker: Worker | null = null;
@@ -139,13 +139,16 @@ class DatabaseManager {
   private async _initIndexedDBFallback(): Promise<void> {
     this.isFallbackMode = true;
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open("madhuban_showroom_idb_v1", 1);
+      const request = indexedDB.open("madhuban_showroom_idb_v1", 2);
       request.onupgradeneeded = (e: any) => {
         const db = e.target.result as IDBDatabase;
         if (!db.objectStoreNames.contains("transactions")) {
           const store = db.createObjectStore("transactions", { keyPath: "id" });
           store.createIndex("date", "date", { unique: false });
           store.createIndex("type", "type", { unique: false });
+        }
+        if (!db.objectStoreNames.contains("due_entries")) {
+          db.createObjectStore("due_entries", { keyPath: "id" });
         }
         if (!db.objectStoreNames.contains("sync_outbox")) {
           const store = db.createObjectStore("sync_outbox", { keyPath: "mutation_id" });
@@ -183,7 +186,7 @@ class DatabaseManager {
 
     if (this.idb) {
       return new Promise((resolve, reject) => {
-        const tx = this.idb!.transaction(["transactions", "sync_outbox"], "readwrite");
+        const tx = this.idb!.transaction(["transactions", "sync_outbox", "due_entries"], "readwrite");
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
 
@@ -222,16 +225,14 @@ class DatabaseManager {
                 store.put(recObj);
               }
             }
-          } else if (sql.startsWith("UPDATE transactions SET notes")) {
-            const [notes, updatedAt, id] = st.params!;
-            const req = tx.objectStore("transactions").get(id);
-            req.onsuccess = () => {
-              if (req.result) {
-                req.result.notes = notes;
-                req.result.updated_at = updatedAt;
-                tx.objectStore("transactions").put(req.result);
-              }
-            };
+          } else if (sql.startsWith("INSERT OR REPLACE INTO due_entries")) {
+            const p = st.params!;
+            tx.objectStore("due_entries").put({
+              id: p[0], name: p[1], amount: Number(p[2]) || 0, date: p[3], time: p[4], operator: p[5],
+              sale_id: p[6], payments: p[7], created_at: p[8], updated_at: p[9],
+            });
+          } else if (sql.startsWith("DELETE FROM due_entries WHERE id")) {
+            tx.objectStore("due_entries").delete(st.params![0]);
           } else if (sql.startsWith("INSERT INTO sync_outbox")) {
             const p = st.params!;
             let action = "INSERT";
@@ -292,7 +293,10 @@ class DatabaseManager {
 
     if (this.idb) {
       return new Promise((resolve) => {
-        if (sql.includes("FROM transactions")) {
+        if (sql.includes("FROM due_entries")) {
+          const req = this.idb!.transaction("due_entries", "readonly").objectStore("due_entries").getAll();
+          req.onsuccess = () => resolve(req.result as unknown as T[]);
+        } else if (sql.includes("FROM transactions")) {
           const tx = this.idb!.transaction("transactions", "readonly");
           const store = tx.objectStore("transactions");
           const req = store.getAll();
@@ -363,7 +367,7 @@ class DatabaseManager {
     const mutationId = crypto.randomUUID();
     const payloadStr = JSON.stringify(record);
 
-    await this.executeTransaction([
+    const statements: DbTransactionStatement[] = [
       {
         sql: `INSERT INTO transactions (id, date, time, type, amount, serial_no, notes, created_at, updated_at) 
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -383,9 +387,227 @@ class DatabaseManager {
         sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, 'INSERT', ?)`,
         params: [mutationId, record.id, payloadStr],
       },
-    ]);
+    ];
 
+    // A বাকি sale also creates its own, independent due record — in the SAME transaction,
+    // so a sale and its due can never exist without each other at creation time.
+    if (dueCustomer) {
+      const due: DueRecord = {
+        id: `DUE-${record.id}`,
+        name: cleanDueName(dueCustomer),
+        amount: record.amount,
+        date: record.date,
+        time: record.time,
+        operator: record.operator || "ম্যানেজার",
+        sale_id: record.id,
+        payments: [],
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      statements.push(...this.dueUpsertStatements(due, "INSERT"));
+    }
+
+    await this.executeTransaction(statements);
     return record;
+  }
+
+  // ---- বাকি খাতা (independent of sales) ---------------------------------------------------
+
+  private dueUpsertSql = `INSERT OR REPLACE INTO due_entries (id, name, amount, date, time, operator, sale_id, payments, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+  private dueParams(d: DueRecord): any[] {
+    return [d.id, d.name, d.amount, d.date, d.time, d.operator, d.sale_id, JSON.stringify(d.payments), d.created_at, d.updated_at];
+  }
+
+  // The row + the outbox mutation that syncs it (kind:"DUE" tells the server it is a due).
+  private dueUpsertStatements(d: DueRecord, action: "INSERT" | "UPDATE"): DbTransactionStatement[] {
+    return [
+      { sql: this.dueUpsertSql, params: this.dueParams(d) },
+      {
+        sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+        params: [crypto.randomUUID(), d.id, action, JSON.stringify({ kind: "DUE", ...d })],
+      },
+    ];
+  }
+
+  private toDueRecord(row: any): DueRecord {
+    let payments: DuePayment[] = [];
+    try {
+      const raw = typeof row.payments === "string" ? JSON.parse(row.payments || "[]") : row.payments;
+      if (Array.isArray(raw)) {
+        payments = raw
+          .map((p: any) => ({ amount: Number(p?.amount) || 0, at: String(p?.at || "") }))
+          .filter((p) => p.amount > 0);
+      }
+    } catch {
+      payments = [];
+    }
+    return {
+      id: String(row.id),
+      name: String(row.name || ""),
+      amount: Number(row.amount) || 0,
+      date: String(row.date || ""),
+      time: String(row.time || ""),
+      operator: String(row.operator || ""),
+      sale_id: String(row.sale_id || ""),
+      payments,
+      created_at: String(row.created_at || ""),
+      updated_at: String(row.updated_at || ""),
+    };
+  }
+
+  private legacyDuesMigrated = false;
+  // Only sales created BEFORE the standalone Due Ledger shipped can hold a v1 due in their
+  // note. Newer ones never are converted — otherwise a due an admin deleted on purpose
+  // would be "migrated" back from its still-existing sale (e.g. on a freshly-synced device).
+  private static readonly LEGACY_DUE_CUTOFF = "2026-12-11T11:04:18.000Z";
+
+  // v1 stored dues inside the sale row's note. Convert them (once) into real due records.
+  // Ids are derived from the sale id ("DUE-<sale id>"), so every device converts the same
+  // sale to the same id and the server just upserts it — no duplicates.
+  private async migrateLegacyDues(): Promise<void> {
+    if (this.legacyDuesMigrated) return;
+    this.legacyDuesMigrated = true;
+    try {
+      if (typeof localStorage !== "undefined" && localStorage.getItem("dsp_due_migrated_v2")) return;
+      const sales = await this.query<TransactionRecord>(
+        `/*include-deleted*/ SELECT * FROM transactions WHERE type = 'SALE' AND notes LIKE ?`,
+        ["বাকি: %"]
+      );
+      const existing = new Set((await this.query<any>(`SELECT * FROM due_entries`)).map((r) => String(r.id)));
+      const statements: DbTransactionStatement[] = [];
+      for (const sale of sales) {
+        if (!isDueNote(sale.notes) || existing.has(`DUE-${sale.id}`)) continue;
+        if (!sale.created_at || sale.created_at >= DatabaseManager.LEGACY_DUE_CUTOFF) continue;
+        const nowIso = new Date().toISOString();
+        statements.push(
+          ...this.dueUpsertStatements(
+            {
+              id: `DUE-${sale.id}`,
+              name: dueNameFromNote(sale.notes),
+              amount: Number(sale.amount),
+              date: sale.date,
+              time: sale.time,
+              operator: sale.operator || "ম্যানেজার",
+              sale_id: sale.id,
+              payments: legacyPaymentsFromNote(sale.notes, Number(sale.amount)),
+              created_at: sale.created_at || nowIso,
+              updated_at: nowIso,
+            },
+            "INSERT"
+          )
+        );
+      }
+      if (statements.length > 0) await this.executeTransaction(statements);
+      if (typeof localStorage !== "undefined") localStorage.setItem("dsp_due_migrated_v2", "1");
+    } catch (e) {
+      this.legacyDuesMigrated = false; // retry on next call
+      console.warn("[DB] legacy due migration failed:", e);
+    }
+  }
+
+  // All due records, newest first.
+  async getDueEntries(): Promise<DueRecord[]> {
+    await this.init();
+    await this.serialize(() => this.migrateLegacyDues());
+    const rows = await this.query<any>(`SELECT * FROM due_entries ORDER BY date DESC, time DESC`);
+    return rows
+      .map((r) => this.toDueRecord(r))
+      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  }
+
+  // Customer paid (part of) their বাকি. Not a sale — sales/stock are unaffected. Returns the
+  // updated record, or null if the due is missing, the amount is not positive, or it is more
+  // than what is still owed.
+  async addDuePayment(id: string, amount: number): Promise<DueRecord | null> {
+    return this.serialize(async () => {
+      const rows = await this.query<any>(`SELECT * FROM due_entries WHERE id = ?`, [id]);
+      const row = rows.find((r) => String(r.id) === id);
+      if (!row) return null;
+      const due = this.toDueRecord(row);
+      const at = `${this.getTodayDateString()} ${this.getTodayTimeString()}`;
+      const payments = withPayment(due.amount, due.payments, amount, at);
+      if (!payments) return null;
+      const updated: DueRecord = { ...due, payments, updated_at: new Date().toISOString() };
+      await this.executeTransaction(this.dueUpsertStatements(updated, "UPDATE"));
+      return updated;
+    });
+  }
+
+  // Admin removes a due (also removed from the Google Sheet on the next sync).
+  async deleteDue(id: string): Promise<void> {
+    return this.serialize(async () => {
+      await this.executeTransaction([
+        { sql: `DELETE FROM due_entries WHERE id = ?`, params: [id] },
+        {
+          sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+          params: [crypto.randomUUID(), id, "DELETE", JSON.stringify({ kind: "DUE", id })],
+        },
+      ]);
+    });
+  }
+
+  // Google Sheet is the source of truth: make the local set match its snapshot, except for
+  // ids with a not-yet-synced local change (those win until they are pushed).
+  async reconcileDueSnapshot(serverDues: DueRecord[], protectedIds: Set<string>): Promise<void> {
+    return this.serialize(async () => {
+      const local = new Map(
+        (await this.query<any>(`SELECT * FROM due_entries`)).map((r) => {
+          const d = this.toDueRecord(r);
+          return [d.id, d] as const;
+        })
+      );
+      const statements: DbTransactionStatement[] = [];
+      const serverIds = new Set<string>();
+      for (const sd of serverDues) {
+        serverIds.add(sd.id);
+        if (protectedIds.has(sd.id)) continue;
+        const cur = local.get(sd.id);
+        if (cur && JSON.stringify(this.dueParams(cur)) === JSON.stringify(this.dueParams(sd))) continue;
+        statements.push({ sql: this.dueUpsertSql, params: this.dueParams(sd) });
+      }
+      for (const id of local.keys()) {
+        if (!serverIds.has(id) && !protectedIds.has(id)) {
+          statements.push({ sql: `DELETE FROM due_entries WHERE id = ?`, params: [id] });
+        }
+      }
+      if (statements.length > 0) await this.executeTransaction(statements);
+    });
+  }
+
+  // Test helper / explicit "delete every due" — NOT part of the normal "clear all data".
+  async clearDueEntries(): Promise<void> {
+    return this.serialize(async () => {
+      await this.init();
+      if (!this.isFallbackMode && this.worker && this.dbId) {
+        await this.post("exec", {
+          sql: `DELETE FROM due_entries; DELETE FROM sync_outbox WHERE payload LIKE '%"kind":"DUE"%';`,
+        });
+      }
+      if (this.idb) await this.idbClearDues();
+      if (typeof localStorage !== "undefined") localStorage.removeItem("dsp_due_migrated_v2");
+      this.legacyDuesMigrated = false;
+    });
+  }
+
+  private idbIsDueOutbox(m: any): boolean {
+    const p = m?.payload;
+    if (p && typeof p === "object") return p.kind === "DUE";
+    return typeof p === "string" && p.includes('"kind":"DUE"');
+  }
+
+  private idbClearDues(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const tx = this.idb!.transaction(["due_entries", "sync_outbox"], "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.objectStore("due_entries").clear();
+      const ob = tx.objectStore("sync_outbox");
+      const req = ob.getAll();
+      req.onsuccess = () => {
+        for (const m of req.result as any[]) if (this.idbIsDueOutbox(m)) ob.delete(m.mutation_id);
+      };
+    });
   }
 
   // Add Daily Purchase (মাল ক্রয়)
@@ -459,52 +681,6 @@ class DatabaseManager {
       [today]
     );
     return all.filter((r) => r.date === today && r.type === "SALE" && !r.is_deleted);
-  }
-
-  // All বাকি entries, newest first — feeds the Due Ledger tab. Deliberately INCLUDES
-  // rows whose sale was later deleted (is_deleted = 1): a debt must not vanish just
-  // because the sale entry was removed. Callers can tell them apart via is_deleted.
-  async getDueEntries(limit = 300): Promise<TransactionRecord[]> {
-    const all = await this.query<TransactionRecord>(
-      `/*include-deleted*/ SELECT * FROM transactions WHERE type = 'SALE' AND notes LIKE ? ORDER BY date DESC, time DESC LIMIT ?`,
-      [`${DUE_NOTE_PREFIX}%`, limit]
-    );
-    return all
-      .filter((r) => isDueNote(r.notes))
-      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
-      .slice(0, limit);
-  }
-
-  // Customer paid (part of) their বাকি: appends a payment (amount + time) to the due's
-  // note and syncs it as an UPDATE. Not a sale — sales/stock totals are unaffected.
-  // Returns the updated record, or null if the due is missing, the amount is not
-  // positive, or it is more than what is still owed.
-  async markDuePaid(id: string, amount: number): Promise<TransactionRecord | null> {
-    return this.serialize(async () => {
-      const rows = await this.query<TransactionRecord>(
-        `/*include-deleted*/ SELECT * FROM transactions WHERE id = ?`,
-        [id]
-      );
-      const row = rows.find((r) => r.id === id);
-      if (!row || !isDueNote(row.notes)) return null;
-
-      const paidAt = `${this.getTodayDateString()} ${this.getTodayTimeString()}`;
-      const notes = addDuePaymentToNote(row.notes || "", amount, paidAt, row.amount);
-      if (!notes) return null;
-
-      const updated: TransactionRecord = { ...row, notes, updated_at: new Date().toISOString() };
-      await this.executeTransaction([
-        {
-          sql: `UPDATE transactions SET notes = ?, updated_at = ? WHERE id = ?`,
-          params: [updated.notes, updated.updated_at, id],
-        },
-        {
-          sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
-          params: [crypto.randomUUID(), id, "UPDATE", JSON.stringify(updated)],
-        },
-      ]);
-      return updated;
-    });
   }
 
   // Get Today's Purchases
@@ -769,7 +945,10 @@ class DatabaseManager {
   private async _clearAllDataUnsafe(): Promise<void> {
     await this.init();
     if (!this.isFallbackMode && this.worker && this.dbId) {
-      await this.post("exec", { sql: "DELETE FROM transactions; DELETE FROM sync_outbox;" });
+      // বাকি খাতা is deliberately NOT cleared (its rows and its pending sync mutations stay).
+      await this.post("exec", {
+        sql: `DELETE FROM transactions; DELETE FROM sync_outbox WHERE payload NOT LIKE '%"kind":"DUE"%';`,
+      });
     }
     if (this.idb) {
       await new Promise<void>((resolve, reject) => {
@@ -777,7 +956,11 @@ class DatabaseManager {
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.objectStore("transactions").clear();
-        tx.objectStore("sync_outbox").clear();
+        const ob = tx.objectStore("sync_outbox");
+        const req = ob.getAll();
+        req.onsuccess = () => {
+          for (const m of req.result as any[]) if (!this.idbIsDueOutbox(m)) ob.delete(m.mutation_id);
+        };
       });
     }
     if (typeof localStorage !== "undefined") {

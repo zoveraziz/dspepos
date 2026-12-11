@@ -34,6 +34,7 @@ describe("Due Ledger UI (real component)", () => {
   beforeAll(async () => {
     await dbManager.init();
     await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: true }));
     sessionStorage.setItem("dsp_session_role", "manager");
     (window as any).open = vi.fn();
@@ -103,8 +104,8 @@ describe("Due Ledger UI (real component)", () => {
     amountInput = document.querySelector<HTMLInputElement>('.modal-card input[type="number"]')!;
     await setValue(amountInput, "5000");
     await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
-    const rahimAfter = (await dbManager.getDueEntries()).find((d) => d.notes?.includes("রহিম"))!;
-    expect(rahimAfter.notes!.split("পরিশোধ:").length - 1).toBe(1); // still just the one payment
+    const rahimAfter = (await dbManager.getDueEntries()).find((d) => d.name === "রহিম")!;
+    expect(rahimAfter.payments.length).toBe(1); // still just the one payment
 
     // the remainder (1000) in full
     await setValue(amountInput, "1000");
@@ -116,7 +117,32 @@ describe("Due Ledger UI (real component)", () => {
     expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750);
     expect(document.body.textContent).toContain("✔ পরিশোধ");
 
+    // manager sees NO delete button; admin does, and needs the admin PIN
+    expect(document.querySelector("tbody .btn-table-danger")).toBeNull();
+    sessionStorage.setItem("dsp_session_role", "admin");
     await act(async () => { root.unmount(); });
+    document.body.innerHTML = "";
+    const host2 = document.createElement("div");
+    document.body.appendChild(host2);
+    const root2 = createRoot(host2);
+    await act(async () => { root2.render(React.createElement(ShowroomApp)); });
+    await wait(400);
+    await click(byText("button.tab-btn", "বাকি খাতা")!);
+    const delBtn = byText("tbody tr", "জব্বার")!.querySelector<HTMLElement>(".btn-table-danger")!;
+    expect(delBtn).toBeTruthy();
+    await click(delBtn);
+    expect(document.body.textContent).toContain("বিক্রির এন্ট্রি অপরিবর্তিত থাকবে");
+    const pin = document.querySelector<HTMLInputElement>(".modal-card input")!;
+    await setValue(pin, "0000"); // wrong PIN → refused
+    await submit(pin.closest("form")!);
+    expect((await dbManager.getDueEntries()).length).toBe(5);
+    const adminPin = localStorage.getItem("dsp_admin_pin") || "7788";
+    await setValue(document.querySelector<HTMLInputElement>(".modal-card input")!, adminPin);
+    await submit(document.querySelector(".modal-card form")!);
+    expect((await dbManager.getDueEntries()).length).toBe(4);
+    expect((await dbManager.getDueEntries()).some((d) => d.name === "জব্বার")).toBe(false);
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750); // sale untouched
+    await act(async () => { root2.unmount(); });
   });
 
   it("the tab is hidden when the flag is OFF", async () => {

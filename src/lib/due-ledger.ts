@@ -1,17 +1,16 @@
-// "বাকি খাতা" (Due Ledger) helpers, shared by the browser DB layer and the Sheets sync.
+// "বাকি খাতা" (Due Ledger) shared helpers — browser DB layer, Sheets sync and UI.
 //
-// A due sale is stored as a perfectly normal SALE row (so it counts in today's sales,
-// stock and daily summary exactly like any other sale). The only marker is its note:
-//   "বাকি: <customer name>"
-// Each time the customer pays part (or all) of it, one payment token is appended:
-//   "বাকি: <name> ‖ পরিশোধ: 200@2026-12-11 14:30:00 ‖ পরিশোধ: 300@2026-12-12 10:00:00"
-// Receiving a payment is NOT a new sale (the sale was already counted when the due was
-// recorded), so it only changes this note — sales totals are untouched.
-// (Legacy token "‖ পরিশোধ: <datetime>" without "<amount>@" means "paid in full".)
+// A due is its OWN record (see DueRecord in db/types.ts), independent of the sale it came
+// from: deleting the sale, or resetting all sales data, never touches it. Its payments
+// are a list of { amount, at }. The Google Sheet tab "বাকি_খাতা" is the source of truth.
+//
+// The sale created alongside a due only carries the display note "বাকি: <name>".
 
 export const DUE_NOTE_PREFIX = "বাকি: ";
 export const MAX_DUE_NAME_LENGTH = 60;
-export const DUE_PAID_SEPARATOR = " ‖ পরিশোধ: ";
+// Legacy (v1) format only: payments used to be appended to the sale's note as
+//   "বাকি: <name> ‖ পরিশোধ: 200@2026-12-11 14:30:00"   (or "‖ পরিশোধ: <time>" = paid in full)
+export const LEGACY_PAID_SEPARATOR = " ‖ পরিশোধ: ";
 
 export interface DuePayment {
   amount: number;
@@ -23,102 +22,106 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export function cleanDueName(name: unknown): string {
   return String(name ?? "")
     .replace(/‖/g, " ")
-    .replace(/@/g, "＠") // keeps the "amount@time" token unambiguous even if a name had one
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, MAX_DUE_NAME_LENGTH);
 }
 
+// ---- the display note kept on the SALE row -------------------------------------------
 export function makeDueNote(name: unknown): string {
   return `${DUE_NOTE_PREFIX}${cleanDueName(name)}`;
 }
-
 export function isDueNote(notes: unknown): boolean {
   return typeof notes === "string" && notes.startsWith(DUE_NOTE_PREFIX);
 }
-
-function splitNote(notes: string): { name: string; tokens: string[] } {
-  const parts = notes.slice(DUE_NOTE_PREFIX.length).split(DUE_PAID_SEPARATOR);
-  return { name: (parts[0] || "").trim(), tokens: parts.slice(1).map((t) => t.trim()).filter(Boolean) };
-}
-
 export function dueNameFromNote(notes: unknown): string {
-  return isDueNote(notes) ? splitNote(String(notes)).name : "";
+  if (!isDueNote(notes)) return "";
+  const rest = String(notes).slice(DUE_NOTE_PREFIX.length);
+  const idx = rest.indexOf(LEGACY_PAID_SEPARATOR);
+  return (idx >= 0 ? rest.slice(0, idx) : rest).trim();
 }
 
-// Parsed payments, oldest first. `total` is the due's full amount (needed only to
-// resolve legacy "paid in full" tokens that carry no amount).
-export function duePaymentsFromNote(notes: unknown, total: number): DuePayment[] {
+// ---- legacy v1 notes → payments (one-time migration only) -----------------------------
+export function legacyPaymentsFromNote(notes: unknown, total: number): DuePayment[] {
   if (!isDueNote(notes)) return [];
-  const { tokens } = splitNote(String(notes));
+  const tokens = String(notes).slice(DUE_NOTE_PREFIX.length).split(LEGACY_PAID_SEPARATOR).slice(1);
   const out: DuePayment[] = [];
-  let paidSoFar = 0;
-  for (const tok of tokens) {
+  let paid = 0;
+  for (const raw of tokens) {
+    const tok = raw.trim();
     const at = tok.indexOf("@");
+    let amount: number;
+    let when: string;
     if (at > 0 && Number.isFinite(Number(tok.slice(0, at)))) {
-      const amount = round2(Number(tok.slice(0, at)));
-      if (amount > 0) {
-        out.push({ amount, at: tok.slice(at + 1).trim() });
-        paidSoFar += amount;
-      }
+      amount = round2(Number(tok.slice(0, at)));
+      when = tok.slice(at + 1).trim();
     } else {
-      const amount = round2(Math.max(0, total - paidSoFar)); // legacy full-payment token
-      if (amount > 0) {
-        out.push({ amount, at: tok });
-        paidSoFar += amount;
-      }
+      amount = round2(Math.max(0, total - paid));
+      when = tok;
+    }
+    if (amount > 0) {
+      out.push({ amount, at: when });
+      paid = round2(paid + amount);
     }
   }
   return out;
 }
 
-export function duePaidTotal(notes: unknown, total: number): number {
-  return round2(duePaymentsFromNote(notes, total).reduce((s, p) => s + p.amount, 0));
+// ---- payments arithmetic ---------------------------------------------------------------
+export function paidTotal(payments: DuePayment[]): number {
+  return round2(payments.reduce((s, p) => s + p.amount, 0));
+}
+export function remainingOf(amount: number, payments: DuePayment[]): number {
+  return Math.max(0, round2(amount - paidTotal(payments)));
+}
+export function isFullyPaid(amount: number, payments: DuePayment[]): boolean {
+  return remainingOf(amount, payments) <= 0;
 }
 
-export function dueRemaining(notes: unknown, total: number): number {
-  return Math.max(0, round2(total - duePaidTotal(notes, total)));
+// Returns the new payment list, or null if the amount is not positive or exceeds what is owed.
+export function withPayment(amount: number, payments: DuePayment[], pay: number, at: string): DuePayment[] | null {
+  const p = round2(Number(pay));
+  if (!(p > 0) || p > remainingOf(amount, payments)) return null;
+  return [...payments, { amount: p, at }];
 }
 
-export function isDueFullyPaid(notes: unknown, total: number): boolean {
-  return dueRemaining(notes, total) <= 0;
-}
-
-// Appends one payment. Returns null if the amount is invalid or exceeds what is still owed.
-export function addDuePaymentToNote(notes: string, amount: number, at: string, total: number): string | null {
-  if (!isDueNote(notes)) return null;
-  const amt = round2(Number(amount));
-  if (!(amt > 0) || amt > dueRemaining(notes, total)) return null;
-  return `${notes}${DUE_PAID_SEPARATOR}${amt}@${at}`;
-}
-
-// Used by the server when two devices each recorded a payment against the same due:
-// keeps the union of both devices' payments (deduplicated), so none is lost.
-export function mergeDueNotes(existingNotes: string, incomingNotes: string, total: number): string {
-  if (!isDueNote(existingNotes) || !isDueNote(incomingNotes)) return incomingNotes;
-  const a = splitNote(existingNotes);
-  const b = splitNote(incomingNotes);
-  if (a.name !== b.name) return incomingNotes;
-  const norm = (n: string, notes: string) =>
-    duePaymentsFromNote(notes, total).map((p) => `${p.amount}@${p.at}`);
+// Two devices (or a device and an admin's sheet edit) each recorded payments for the same
+// due: keep the union (deduplicated), oldest first, never collecting more than the due.
+export function mergePayments(amount: number, a: DuePayment[], b: DuePayment[]): DuePayment[] {
   const seen = new Set<string>();
-  const merged: string[] = [];
-  for (const tok of [...norm(a.name, existingNotes), ...norm(b.name, incomingNotes)]) {
-    if (!seen.has(tok)) {
-      seen.add(tok);
-      merged.push(tok);
+  const all: DuePayment[] = [];
+  for (const p of [...a, ...b]) {
+    const key = `${p.amount}@${p.at}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      all.push(p);
     }
   }
-  merged.sort((x, y) => x.slice(x.indexOf("@") + 1).localeCompare(y.slice(y.indexOf("@") + 1)));
-  // Never let merging over-collect: drop trailing payments beyond the due's total.
+  all.sort((x, y) => x.at.localeCompare(y.at));
+  const kept: DuePayment[] = [];
   let running = 0;
-  const kept: string[] = [];
-  for (const tok of merged) {
-    const amt = Number(tok.slice(0, tok.indexOf("@")));
-    if (running + amt > total + 0.001) continue;
-    running = round2(running + amt);
-    kept.push(tok);
+  for (const p of all) {
+    if (running + p.amount > amount + 0.001) continue;
+    running = round2(running + p.amount);
+    kept.push(p);
   }
-  return `${DUE_NOTE_PREFIX}${a.name}${kept.map((t) => `${DUE_PAID_SEPARATOR}${t}`).join("")}`;
+  return kept;
+}
+
+// ---- how payments are written in the Sheet's "পরিশোধের বিবরণ" cell ----------------------
+//   "200@2026-12-11 14:30:00 | 300@2026-12-12 10:00:00"
+export function formatPayments(payments: DuePayment[]): string {
+  return payments.map((p) => `${p.amount}@${p.at}`).join(" | ");
+}
+export function parsePayments(text: unknown): DuePayment[] {
+  const out: DuePayment[] = [];
+  for (const part of String(text ?? "").split("|")) {
+    const tok = part.trim();
+    const i = tok.indexOf("@");
+    if (i <= 0) continue;
+    const amount = round2(Number(tok.slice(0, i)));
+    if (Number.isFinite(amount) && amount > 0) out.push({ amount, at: tok.slice(i + 1).trim() });
+  }
+  return out;
 }

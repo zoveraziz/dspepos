@@ -1,7 +1,6 @@
 import { getSheetsClient } from "./auth";
 import { readAuthConfig } from "./settings";
-import { TABS, LOG_COLUMNS, TYPE_LABEL, DUE_HEADER_ROW } from "./schema";
-import { isDueNote, dueNameFromNote, duePaymentsFromNote, mergeDueNotes } from "../due-ledger";
+import { TABS, LOG_COLUMNS, TYPE_LABEL } from "./schema";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
 
 export interface SyncMutationInput {
@@ -102,7 +101,6 @@ export async function batchSync(
   const rowUpdates: { range: string; values: unknown[][] }[] = [];
   const newRows: unknown[][] = [];
   const touchedDates = new Set<string>();
-  let dueTouched = false; // any বাকি record added / edited / deleted in this batch
 
   for (const m of mutations) {
     const recId = String(m.record_id || "").trim();
@@ -115,7 +113,6 @@ export async function batchSync(
         existing.record.updated_at = now;
         rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(existing.record)] });
         touchedDates.add(existing.record.date);
-        if (isDueNote(existing.record.notes)) dueTouched = true;
       }
       continue;
     }
@@ -144,13 +141,8 @@ export async function batchSync(
       is_deleted: 0,
     };
     touchedDates.add(date);
-    if (isDueNote(record.notes)) dueTouched = true;
 
     const existing = byId.get(recId);
-    if (existing && isDueNote(existing.record.notes) && isDueNote(record.notes)) {
-      // Two devices may each have recorded a payment against this due: keep both.
-      record.notes = mergeDueNotes(existing.record.notes, record.notes, record.amount);
-    }
     if (existing) {
       rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(record)] });
       existing.record = record;
@@ -212,10 +204,6 @@ export async function batchSync(
 
   if (touchedDates.size > 0) {
     await rewriteSummaryForDates(sheetId);
-  }
-
-  if (dueTouched) {
-    await rewriteDueTab(sheetId);
   }
 
   const allRows = await readAllLogRows(sheetId);
@@ -292,67 +280,6 @@ async function rewriteSummaryForDates(sheetId: string): Promise<void> {
   }
 }
 
-// "বাকি_খাতা" tab: derived from the log's SALE rows whose note is "বাকি: <name>".
-// Deleted sales are KEPT (marked "বিক্রি মোছা হয়েছে"): a customer's debt must not
-// disappear just because the matching sale entry was removed. Small and fully
-// recomputed from the log, so it can't drift. Created on first use, so shops without
-// the Due Ledger add-on never get an extra tab.
-async function rewriteDueTab(sheetId: string): Promise<void> {
-  const sheets = await getSheetsClient();
-  const rows = (await readAllLogRows(sheetId))
-    .filter((r) => r.record.type === "SALE" && isDueNote(r.record.notes))
-    .map((r) => r.record)
-    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
-
-  const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
-  const exists = (meta.data.sheets || []).some((s) => s.properties?.title === TABS.DUE);
-  if (!exists) {
-    await sheets.spreadsheets.batchUpdate({
-      spreadsheetId: sheetId,
-      requestBody: { requests: [{ addSheet: { properties: { title: TABS.DUE } } }] },
-    });
-  }
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: sheetId,
-    range: `${TABS.DUE}!A1:J1`,
-    valueInputOption: "RAW",
-    requestBody: { values: [DUE_HEADER_ROW] },
-  });
-
-  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:J` });
-  if (rows.length === 0) return;
-
-  let grandTotal = 0;
-  let grandPaid = 0;
-  const values: unknown[][] = rows.map((r) => {
-    const payments = duePaymentsFromNote(r.notes, r.amount);
-    const paid = Math.round(payments.reduce((s, p) => s + p.amount, 0) * 100) / 100;
-    const remaining = Math.max(0, Math.round((r.amount - paid) * 100) / 100);
-    grandTotal += r.amount;
-    grandPaid += paid;
-    return [
-      r.date,
-      r.time,
-      dueNameFromNote(r.notes),
-      r.amount,
-      r.operator,
-      r.id,
-      r.is_deleted ? "বিক্রি মোছা হয়েছে" : "চালু",
-      paid,
-      remaining,
-      payments.map((p) => `৳${p.amount} (${p.at})`).join(" | "),
-    ];
-  });
-  const grandRemaining = Math.max(0, Math.round((grandTotal - grandPaid) * 100) / 100);
-  values.push(["সর্বমোট", "", "", grandTotal, "", "", "", grandPaid, grandRemaining, ""]);
-  await sheets.spreadsheets.values.update({
-    spreadsheetId: sheetId,
-    range: `${TABS.DUE}!A2`,
-    valueInputOption: "RAW",
-    requestBody: { values },
-  });
-}
-
 // Gated the same way as gas-template.ts's CLEAR_ALL_DATA fix: caller must supply the
 // current admin pin. Clears row content but leaves the Settings tab (PINs, feature
 // flags) untouched, matching existing behavior.
@@ -367,11 +294,6 @@ export async function clearAllData(
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.LOG}!A2:J` });
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.SUMMARY}!A2:F` });
-  try {
-    // Only exists for shops that used the Due Ledger; a missing tab is fine.
-    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:J` });
-  } catch {
-    // tab not present — nothing to clear
-  }
+  // বাকি খাতা tab is deliberately left alone: dues are not sales data.
   return { ok: true };
 }

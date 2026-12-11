@@ -297,27 +297,88 @@ describe("Due Ledger (local DB)", () => {
   beforeEach(async () => {
     await dbManager.init();
     await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
   });
 
-  it("a due counts as a sale; paying it does not add a sale, and it can't be paid twice", async () => {
-    const due = await dbManager.addSale(500, "ম্যানেজার", "করিম সাহেব");
-    expect(due.notes).toBe("বাকি: করিম সাহেব");
+  it("a due counts as a sale AND creates its own independent due record", async () => {
+    const sale = await dbManager.addSale(500, "ম্যানেজার", "করিম সাহেব");
+    expect(sale.notes).toBe("বাকি: করিম সাহেব");
     expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(500);
-
-    const paid = await dbManager.markDuePaid(due.id, 500);
-    expect(paid?.notes).toMatch(/^বাকি: করিম সাহেব ‖ পরিশোধ: 500@\d{4}-\d{2}-\d{2} /);
-    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(500); // unchanged
-    expect(await dbManager.markDuePaid(due.id, 1)).toBeNull(); // nothing left to pay
-
-    const pending = await dbManager.getPendingMutations();
-    expect(pending.some((m) => m.record_id === due.id && m.action === "UPDATE")).toBe(true);
+    const dues = await dbManager.getDueEntries();
+    expect(dues.length).toBe(1);
+    expect(dues[0]).toMatchObject({ name: "করিম সাহেব", amount: 500, sale_id: sale.id, payments: [] });
   });
 
-  it("a due stays in the ledger list after its sale is deleted", async () => {
-    const due = await dbManager.addSale(300, "ম্যানেজার", "রহিম");
-    await dbManager.deleteTransaction(due.id);
-    const list = await dbManager.getDueEntries();
-    expect(list.length).toBe(1);
-    expect(list[0].is_deleted).toBeTruthy();
+  it("partial payments add up; over-payment, zero and negative are refused; sales never change", async () => {
+    const sale = await dbManager.addSale(1000, "ম্যানেজার", "রহিম");
+    const id = `DUE-${sale.id}`;
+    expect((await dbManager.addDuePayment(id, 200))?.payments.length).toBe(1);
+    expect((await dbManager.addDuePayment(id, 300.5))?.payments.length).toBe(2);
+    expect(await dbManager.addDuePayment(id, 600)).toBeNull(); // only 499.5 left
+    expect(await dbManager.addDuePayment(id, 0)).toBeNull();
+    expect(await dbManager.addDuePayment(id, -1)).toBeNull();
+    expect(await dbManager.addDuePayment(id, 499.5)).not.toBeNull();
+    expect(await dbManager.addDuePayment(id, 1)).toBeNull(); // nothing left
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(1000);
+    const pending = await dbManager.getPendingMutations(100);
+    expect(pending.filter((m) => m.record_id === id && m.action === "UPDATE").length).toBe(3);
+  });
+
+  it("deleting the SALE does not delete the due", async () => {
+    const sale = await dbManager.addSale(300, "ম্যানেজার", "সালমা");
+    await dbManager.deleteTransaction(sale.id);
+    expect((await dbManager.getDueEntries()).length).toBe(1);
+  });
+
+  it("'clear all data' wipes sales but KEEPS dues and their pending sync", async () => {
+    await dbManager.addSale(100); // ordinary sale
+    const sale = await dbManager.addSale(500, "ম্যানেজার", "জব্বার");
+    await dbManager.clearAllData();
+    expect((await dbManager.getTodaySales()).length).toBe(0);
+    expect((await dbManager.getDueEntries()).length).toBe(1);
+    const pending = await dbManager.getPendingMutations(100);
+    expect(pending.some((m) => m.record_id === `DUE-${sale.id}`)).toBe(true); // due still queued
+    expect(pending.some((m) => m.record_id === sale.id)).toBe(false); // sale's gone
+  });
+
+  it("admin delete removes only that due and queues a DELETE", async () => {
+    const a = await dbManager.addSale(100, "ম্যানেজার", "ক");
+    await dbManager.addSale(200, "ম্যানেজার", "খ");
+    await dbManager.deleteDue(`DUE-${a.id}`);
+    const left = await dbManager.getDueEntries();
+    expect(left.map((d) => d.name)).toEqual(["খ"]);
+    expect((await dbManager.getPendingMutations(100)).some((m) => m.action === "DELETE" && m.record_id === `DUE-${a.id}`)).toBe(true);
+  });
+
+  it("snapshot from the Sheet replaces local dues, but local unsynced changes win", async () => {
+    const x = await dbManager.addSale(100, "ম্যানেজার", "স্থানীয়");
+    const keep = `DUE-${x.id}`;
+    await dbManager.reconcileDueSnapshot(
+      [{ id: "DUE-sheet-1", name: "শিট থেকে", amount: 50, date: "2026-12-01", time: "10:00:00", operator: "ম্যানেজার", sale_id: "", payments: [], created_at: "", updated_at: "" }],
+      new Set([keep]) // local one still has an unsynced mutation
+    );
+    let names = (await dbManager.getDueEntries()).map((d) => d.name).sort();
+    expect(names).toEqual(["শিট থেকে", "স্থানীয়"].sort());
+    // once synced (no longer protected) and absent from the sheet → admin deleted it there
+    await dbManager.reconcileDueSnapshot([], new Set());
+    expect((await dbManager.getDueEntries()).length).toBe(0);
+  });
+
+  it("converts a legacy due stored in a sale's note into a due record, once", async () => {
+    // simulate v1: a sale whose note holds the name and a payment
+    const sale = await dbManager.addSale(800, "ম্যানেজার");
+    await dbManager.clearDueEntries();
+    (dbManager as any).legacyDuesMigrated = false;
+    const rows = await (dbManager as any).query(`SELECT * FROM transactions WHERE id = ?`, [sale.id]);
+    await (dbManager as any).executeTransaction([
+      { sql: `INSERT INTO transactions (id, date, time, type, amount, serial_no, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, params: [ "DSP-LEGACY-S1", rows[0].date, "09:00:00", "SALE", 400, 9, "বাকি: পুরাতন ‖ পরিশোধ: 150@2026-12-01 10:00:00", "2026-12-01T04:00:00.000Z", "2026-12-01T04:00:00.000Z" ] },
+    ]);
+    const dues = await dbManager.getDueEntries();
+    const legacy = dues.find((d) => d.name === "পুরাতন")!;
+    expect(legacy.id).toBe("DUE-DSP-LEGACY-S1");
+    expect(legacy.payments).toEqual([{ amount: 150, at: "2026-12-01 10:00:00" }]);
+    expect((await dbManager.getDueEntries()).length).toBe(dues.length); // not duplicated
+    // a NEWER sale (v2) that carries a due note is never converted — its due may have been deleted on purpose
+    expect(dues.some((d) => d.sale_id === sale.id)).toBe(false);
   });
 });

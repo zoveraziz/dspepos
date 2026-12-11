@@ -48,6 +48,20 @@ export function createFakeSheetsClient(initialTabs: Record<string, unknown[][]> 
               sheets.set(props.title, { title: props.title, sheetId: nextSheetId++, rows: [] });
             }
           }
+          if (req.deleteDimension) {
+            const r = (req.deleteDimension as { range: { sheetId: number; startIndex: number; endIndex: number } }).range;
+            const found = [...sheets.values()].find((x) => x.sheetId === r.sheetId);
+            if (found) found.rows.splice(r.startIndex, r.endIndex - r.startIndex);
+          }
+          if (req.updateSheetProperties) {
+            const u = req.updateSheetProperties as { properties: { sheetId: number; title: string } };
+            const found = [...sheets.values()].find((x) => x.sheetId === u.properties.sheetId);
+            if (found) {
+              sheets.delete(found.title);
+              found.title = u.properties.title;
+              sheets.set(found.title, found);
+            }
+          }
           if (req.updateCells) {
             const sheetId = (req.updateCells as { range: { sheetId: number; startRowIndex: number } }).range.sheetId;
             const found = [...sheets.values()].find((s) => s.sheetId === sheetId);
@@ -97,9 +111,20 @@ export function createFakeSheetsClient(initialTabs: Record<string, unknown[][]> 
           return { data: {} };
         },
         append: async ({ range, requestBody }: { range: string; requestBody: { values: unknown[][] } }) => {
-          const { title } = parseRange(range);
+          const { title, startRow, startCol, endCol } = parseRange(range);
           const sheet = getSheet(title);
-          for (const row of requestBody.values) sheet.rows.push([...row]);
+          // Like the real API: the new rows go after the last non-empty row of the TABLE
+          // inside the given columns (cells outside those columns don't count).
+          let last = startRow - 2;
+          sheet.rows.forEach((r, i) => {
+            const cells = r.slice(startCol - 1, endCol ?? undefined);
+            if (i >= startRow - 1 && cells.some((c) => c !== undefined && c !== "")) last = i;
+          });
+          const at = Math.max(last + 1, startRow - 1);
+          requestBody.values.forEach((row, k) => {
+            while (sheet.rows.length <= at + k) sheet.rows.push([]);
+            row.forEach((v, c) => (sheet.rows[at + k][startCol - 1 + c] = v));
+          });
           return { data: {} };
         },
         clear: async ({ range }: { range: string }) => {

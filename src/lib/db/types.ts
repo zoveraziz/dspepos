@@ -36,3 +36,18 @@ export interface DbTransactionStatement {
   sql: string;
   params?: any[];
 }
+
+// A customer's বাকি (credit). Separate from the sale it came from, so deleting the sale or
+// resetting sales data never removes it. The Google Sheet tab "বাকি_খাতা" is its source of truth.
+export interface DueRecord {
+  id: string; // "DUE-<sale id>"
+  name: string;
+  amount: number; // original total due
+  date: string;
+  time: string;
+  operator: string;
+  sale_id: string;
+  payments: { amount: number; at: string }[];
+  created_at: string;
+  updated_at: string;
+}

@@ -5,7 +5,7 @@ import { dbManager } from "@/lib/db/db-client";
 import { syncEngine } from "@/lib/sync/sync-engine";
 import { printBridge } from "@/lib/print/print-bridge";
 import { initPWA } from "@/lib/pwa/pwa-client";
-import { TransactionRecord, DailySummaryRow } from "@/lib/db/types";
+import { TransactionRecord, DailySummaryRow, DueRecord } from "@/lib/db/types";
 import {
   FeatureFlags,
   DEFAULT_FEATURE_FLAGS,
@@ -24,7 +24,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanDueName, dueNameFromNote, duePaymentsFromNote, duePaidTotal, dueRemaining, isDueNote } from "@/lib/due-ledger";
+import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
   id: number;
@@ -74,7 +74,7 @@ export default function ShowroomApp() {
   const [pinInput, setPinInput] = useState<string>("");
   const [pinError, setPinError] = useState<string>("");
   const [pendingDeleteAction, setPendingDeleteAction] = useState<{
-    type: "sale" | "purchase" | "clear_all";
+    type: "sale" | "purchase" | "clear_all" | "due" | "due_paid_all";
     recordId?: string;
     summary: string;
   } | null>(null);
@@ -91,7 +91,7 @@ export default function ShowroomApp() {
   const [gasCopied, setGasCopied] = useState(false);
 
   // Due Ledger (বাকি খাতা) add-on
-  const [dueEntries, setDueEntries] = useState<TransactionRecord[]>([]);
+  const [dueEntries, setDueEntries] = useState<DueRecord[]>([]);
   const dueNameInputRef = useRef<HTMLInputElement>(null);
   const dueAmountInputRef = useRef<HTMLInputElement>(null);
   const isSavingDueRef = useRef(false);
@@ -1166,13 +1166,13 @@ export default function ShowroomApp() {
     }
   };
 
-  const openDueSlip = (d: TransactionRecord, view: { kind: "pay" } | { kind: "receipt"; idx: number }) => {
+  const openDueSlip = (d: DueRecord, view: { kind: "pay" } | { kind: "receipt"; idx: number }) => {
     if (userRoleRef.current === "guest") {
       openLoginModal("manager");
       return;
     }
     setDueSlipPhone("");
-    setDuePayAmount(view.kind === "pay" ? String(dueRemaining(d.notes, d.amount)) : "");
+    setDuePayAmount(view.kind === "pay" ? String(remainingOf(d.amount, d.payments)) : "");
     setDueSlipView(view);
     setDueSlipId(d.id);
   };
@@ -1181,7 +1181,7 @@ export default function ShowroomApp() {
   const handleConfirmDuePaid = async () => {
     if (!dueSlip || dueSlipSaving) return;
     const amt = parseFloat(duePayAmount);
-    const remaining = dueRemaining(dueSlip.notes, dueSlip.amount);
+    const remaining = remainingOf(dueSlip.amount, dueSlip.payments);
     if (!amt || amt <= 0) {
       showToast(uiLang === "en" ? "Enter the amount received." : "কত টাকা পেয়েছেন তা লিখুন।", "error");
       return;
@@ -1195,14 +1195,13 @@ export default function ShowroomApp() {
     }
     setDueSlipSaving(true);
     try {
-      const updated = await dbManager.markDuePaid(dueSlip.id, amt);
+      const updated = await dbManager.addDuePayment(dueSlip.id, amt);
       if (!updated) {
         showToast(uiLang === "en" ? "Could not save the payment." : "পেমেন্ট সেভ করা যায়নি।", "error");
         return;
       }
       await refreshAllData();
-      const count = duePaymentsFromNote(updated.notes, updated.amount).length;
-      setDueSlipView({ kind: "receipt", idx: count - 1 });
+      setDueSlipView({ kind: "receipt", idx: updated.payments.length - 1 });
       syncEngine.triggerSync();
       showToast(uiLang === "en" ? "Payment recorded." : "পেমেন্ট সেভ হয়েছে।", "success");
     } catch (err: any) {
@@ -1213,13 +1212,12 @@ export default function ShowroomApp() {
   };
 
   // Everything one payment receipt shows (used by the on-screen slip, WhatsApp and print).
-  const dueReceiptInfo = (d: TransactionRecord, idx: number) => {
-    const payments = duePaymentsFromNote(d.notes, d.amount);
-    const pay = payments[idx];
+  const dueReceiptInfo = (d: DueRecord, idx: number) => {
+    const pay = d.payments[idx];
     if (!pay) return null;
-    const paidSoFar = Math.round(payments.slice(0, idx + 1).reduce((x, p) => x + p.amount, 0) * 100) / 100;
+    const paidSoFar = Math.round(d.payments.slice(0, idx + 1).reduce((x, p) => x + p.amount, 0) * 100) / 100;
     return {
-      name: dueNameFromNote(d.notes),
+      name: d.name,
       dueDate: d.date,
       total: d.amount,
       amount: pay.amount,
@@ -1417,6 +1415,20 @@ export default function ShowroomApp() {
         } catch {}
         await refreshAllData();
         showToast("✓ সমস্ত ডাটা ও মাসের শুরুর স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।", "success");
+      } else if (actionToRun.type === "due" && actionToRun.recordId) {
+        await dbManager.deleteDue(actionToRun.recordId);
+        await refreshAllData();
+        syncEngine.triggerSync();
+        showToast(uiLang === "en" ? "Due deleted." : "বাকির এন্ট্রি মুছে ফেলা হয়েছে।", "success");
+      } else if (actionToRun.type === "due_paid_all") {
+        const paid = (await dbManager.getDueEntries()).filter((d) => remainingOf(d.amount, d.payments) <= 0);
+        for (const d of paid) await dbManager.deleteDue(d.id);
+        await refreshAllData();
+        syncEngine.triggerSync();
+        showToast(
+          uiLang === "en" ? `${paid.length} fully-paid dues deleted.` : `${paid.length} টি পরিশোধিত বাকি মুছে ফেলা হয়েছে।`,
+          "success"
+        );
       } else if (actionToRun.recordId) {
         await dbManager.deleteTransaction(actionToRun.recordId);
         await refreshAllData();
@@ -1626,8 +1638,8 @@ export default function ShowroomApp() {
     setPendingDeleteAction({
       type: "clear_all",
       summary: uiLang === "en"
-        ? "ALL sales, purchases & Google Sheet data (Full System Reset)"
-        : "সমস্ত বিক্রি, মাল ক্রয় ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট)",
+        ? "ALL sales, purchases & Google Sheet data (Full System Reset). The Due Ledger is kept."
+        : "সমস্ত বিক্রি, মাল ক্রয় ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট) বাকি খাতা মুছবে না — সুরক্ষিত থাকবে।",
     });
   };
 
@@ -2189,11 +2201,30 @@ export default function ShowroomApp() {
             <div className="table-card">
               <div className="table-header">
                 <h3 className="table-title">{uiLang === "en" ? "Due list" : "বাকির তালিকা"}</h3>
+                {userRole === "admin" && dueEntries.some((d) => remainingOf(d.amount, d.payments) <= 0) && (
+                  <button
+                    type="button"
+                    className="btn-table-danger"
+                    onClick={() => {
+                      setDeletePinInput("");
+                      setDeletePinError("");
+                      setPendingDeleteAction({
+                        type: "due_paid_all",
+                        summary:
+                          uiLang === "en"
+                            ? "Delete ALL fully-paid dues (unpaid ones stay)"
+                            : "সম্পূর্ণ পরিশোধিত সব বাকি মুছুন (যেগুলো এখনো বাকি আছে সেগুলো থাকবে)",
+                      });
+                    }}
+                  >
+                    🗑️ {uiLang === "en" ? "Delete paid dues" : "পরিশোধিতগুলো মুছুন"}
+                  </button>
+                )}
                 <div className="table-header-total">
                   <span className="table-header-total-label">{uiLang === "en" ? "Total due" : "মোট বাকি"}</span>
                   <span className="table-header-total-amount">
                     {formatCurrency(
-                      dueEntries.reduce((sum, d) => sum + dueRemaining(d.notes, d.amount), 0),
+                      dueEntries.reduce((sum, d) => sum + remainingOf(d.amount, d.payments), 0),
                       digitMode
                     )}
                   </span>
@@ -2224,34 +2255,48 @@ export default function ShowroomApp() {
                         <tr key={d.id}>
                           <td className="text-slate-300">{formatDigitString(d.date, digitMode)}</td>
                           <td className="text-slate-300">{formatDigitString(d.time, digitMode)}</td>
-                          <td className="font-medium text-white">
-                            {dueNameFromNote(d.notes)}
-                            {d.is_deleted ? (
-                              <span className="text-xs text-slate-400"> ({uiLang === "en" ? "sale deleted" : "বিক্রি মোছা"})</span>
-                            ) : null}
-                          </td>
+                          <td className="font-medium text-white">{d.name}</td>
                           <td className="amount-sale">{formatCurrency(d.amount, digitMode, { decimals: 2 })}</td>
-                          <td className="text-emerald-400">{formatCurrency(duePaidTotal(d.notes, d.amount), digitMode, { decimals: 2 })}</td>
+                          <td className="text-emerald-400">{formatCurrency(paidTotal(d.payments), digitMode, { decimals: 2 })}</td>
                           <td className="font-bold text-amber-400">
-                            {dueRemaining(d.notes, d.amount) > 0
-                              ? formatCurrency(dueRemaining(d.notes, d.amount), digitMode, { decimals: 2 })
+                            {remainingOf(d.amount, d.payments) > 0
+                              ? formatCurrency(remainingOf(d.amount, d.payments), digitMode, { decimals: 2 })
                               : `✔ ${uiLang === "en" ? "Cleared" : "পরিশোধ"}`}
                           </td>
                           <td className="text-right">
-                            {dueRemaining(d.notes, d.amount) > 0 && (
+                            {remainingOf(d.amount, d.payments) > 0 && (
                               <button type="button" onClick={() => openDueSlip(d, { kind: "pay" })} className="btn-table-action mr-1.5">
                                 ✅ {uiLang === "en" ? "Received" : "বাকি পাইলাম"}
                               </button>
                             )}
-                            {duePaymentsFromNote(d.notes, d.amount).length > 0 && (
+                            {d.payments.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  openDueSlip(d, { kind: "receipt", idx: duePaymentsFromNote(d.notes, d.amount).length - 1 })
-                                }
-                                className="btn-table-action"
+                                onClick={() => openDueSlip(d, { kind: "receipt", idx: d.payments.length - 1 })}
+                                className="btn-table-action mr-1.5"
                               >
                                 🧾 {uiLang === "en" ? "Slip" : "রসিদ"}
+                              </button>
+                            )}
+                            {userRole === "admin" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeletePinInput("");
+                                  setDeletePinError("");
+                                  setPendingDeleteAction({
+                                    type: "due",
+                                    recordId: d.id,
+                                    summary:
+                                      uiLang === "en"
+                                        ? `Delete due: ${d.name} (${formatCurrency(d.amount, digitModeRef.current, { decimals: 2 })}). The sale entry is not affected.`
+                                        : `বাকি মুছুন: ${d.name} (${formatCurrency(d.amount, digitModeRef.current, { decimals: 2 })})। বিক্রির এন্ট্রি অপরিবর্তিত থাকবে।`,
+                                  });
+                                }}
+                                className="btn-table-danger"
+                                title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                              >
+                                🗑️
                               </button>
                             )}
                           </td>
@@ -3280,8 +3325,8 @@ export default function ShowroomApp() {
 
       {/* DUE PAYMENT SLIP: enter the amount received, then share the receipt on WhatsApp / print */}
       {dueSlip && (() => {
-        const payments = duePaymentsFromNote(dueSlip.notes, dueSlip.amount);
-        const remaining = dueRemaining(dueSlip.notes, dueSlip.amount);
+        const payments = dueSlip.payments;
+        const remaining = remainingOf(dueSlip.amount, dueSlip.payments);
         const info = dueSlipView.kind === "receipt" ? dueReceiptInfo(dueSlip, dueSlipView.idx) : null;
         const closeSlip = () => setDueSlipId(null);
         return (
@@ -3308,7 +3353,7 @@ export default function ShowroomApp() {
                 }}
               >
                 <div style={{ fontWeight: 700, textAlign: "center" }}>{shopName}</div>
-                <div>👤 {uiLang === "en" ? "Customer" : "ক্রেতা"}: <b>{dueNameFromNote(dueSlip.notes)}</b></div>
+                <div>👤 {uiLang === "en" ? "Customer" : "ক্রেতা"}: <b>{dueSlip.name}</b></div>
                 <div>📅 {uiLang === "en" ? "Due date" : "বাকির তারিখ"}: {dueSlip.date}</div>
                 <div>💳 {uiLang === "en" ? "Total due" : "মোট বাকি"}: {formatCurrency(dueSlip.amount, digitMode, { decimals: 2 })}</div>
                 {info ? (

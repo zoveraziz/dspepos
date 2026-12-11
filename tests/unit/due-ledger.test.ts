@@ -1,64 +1,56 @@
 import { describe, it, expect } from "vitest";
 import {
-  makeDueNote, dueNameFromNote, duePaymentsFromNote, dueRemaining, duePaidTotal,
-  addDuePaymentToNote, mergeDueNotes, isDueFullyPaid, cleanDueName,
+  makeDueNote, dueNameFromNote, cleanDueName, legacyPaymentsFromNote,
+  paidTotal, remainingOf, isFullyPaid, withPayment, mergePayments, formatPayments, parsePayments,
 } from "@/lib/due-ledger";
 
-describe("due-ledger notes", () => {
-  it("builds and reads back the customer name", () => {
+describe("due-ledger", () => {
+  it("display note round-trips the name; strips separator characters", () => {
     expect(dueNameFromNote(makeDueNote("  করিম   সাহেব "))).toBe("করিম সাহেব");
+    expect(cleanDueName("Ra‖him\nY")).not.toMatch(/[‖\n]/);
   });
 
-  it("strips the characters used as separators from a customer name", () => {
-    const n = cleanDueName("Ra‖him@x\nY");
-    expect(n).not.toContain("‖");
-    expect(n).not.toContain("@");
-    expect(n).not.toContain("\n");
-  });
-
-  it("tracks partial payments and the remaining amount", () => {
-    let n = makeDueNote("রহিম");
-    n = addDuePaymentToNote(n, 200, "2026-12-11 10:00:00", 1000)!;
-    n = addDuePaymentToNote(n, 300.5, "2026-12-12 10:00:00", 1000)!;
-    expect(duePaidTotal(n, 1000)).toBe(500.5);
-    expect(dueRemaining(n, 1000)).toBe(499.5);
-    expect(isDueFullyPaid(n, 1000)).toBe(false);
-    expect(duePaymentsFromNote(n, 1000).map((p) => p.amount)).toEqual([200, 300.5]);
-    expect(dueNameFromNote(n)).toBe("রহিম");
+  it("tracks partial payments and remaining", () => {
+    let p = withPayment(1000, [], 200, "2026-12-11 10:00:00")!;
+    p = withPayment(1000, p, 300.5, "2026-12-12 10:00:00")!;
+    expect(paidTotal(p)).toBe(500.5);
+    expect(remainingOf(1000, p)).toBe(499.5);
+    expect(isFullyPaid(1000, p)).toBe(false);
   });
 
   it("rejects zero, negative, NaN and over-payments", () => {
-    const n = makeDueNote("সালমা");
-    expect(addDuePaymentToNote(n, 0, "t", 100)).toBeNull();
-    expect(addDuePaymentToNote(n, -5, "t", 100)).toBeNull();
-    expect(addDuePaymentToNote(n, NaN, "t", 100)).toBeNull();
-    expect(addDuePaymentToNote(n, 100.01, "t", 100)).toBeNull();
-    expect(addDuePaymentToNote(n, 100, "t", 100)).not.toBeNull();
+    expect(withPayment(100, [], 0, "t")).toBeNull();
+    expect(withPayment(100, [], -5, "t")).toBeNull();
+    expect(withPayment(100, [], NaN, "t")).toBeNull();
+    expect(withPayment(100, [], 100.01, "t")).toBeNull();
+    expect(withPayment(100, [], 100, "t")).not.toBeNull();
   });
 
-  it("has no floating point drift (0.1 + 0.2 style)", () => {
-    let n = makeDueNote("x");
-    n = addDuePaymentToNote(n, 0.1, "2026-01-01 00:00:01", 0.3)!;
-    n = addDuePaymentToNote(n, 0.2, "2026-01-01 00:00:02", 0.3)!;
-    expect(dueRemaining(n, 0.3)).toBe(0);
-    expect(isDueFullyPaid(n, 0.3)).toBe(true);
+  it("has no floating point drift", () => {
+    let p = withPayment(0.3, [], 0.1, "a")!;
+    p = withPayment(0.3, p, 0.2, "b")!;
+    expect(remainingOf(0.3, p)).toBe(0);
+    expect(isFullyPaid(0.3, p)).toBe(true);
   });
 
-  it("understands the legacy 'paid in full' token", () => {
-    const n = "বাকি: করিম ‖ পরিশোধ: 2026-12-11 14:30:00";
-    expect(dueRemaining(n, 500)).toBe(0);
-    expect(duePaymentsFromNote(n, 500)).toEqual([{ amount: 500, at: "2026-12-11 14:30:00" }]);
+  it("merges payments from two sources: keeps both once, never over-collects", () => {
+    const a = [{ amount: 100, at: "2026-12-11 10:00:00" }];
+    const b = [{ amount: 150, at: "2026-12-11 10:05:00" }];
+    const m = mergePayments(500, a, b);
+    expect(paidTotal(m)).toBe(250);
+    expect(mergePayments(500, m, b)).toEqual(m); // idempotent
+    expect(paidTotal(mergePayments(500, [{ amount: 400, at: "1" }], [{ amount: 300, at: "2" }]))).toBeLessThanOrEqual(500);
   });
 
-  it("merging two devices' payments keeps both, once each, and never over-collects", () => {
-    const base = makeDueNote("জব্বার");
-    const a = addDuePaymentToNote(base, 100, "2026-12-11 10:00:00", 500)!;
-    const b = addDuePaymentToNote(base, 150, "2026-12-11 10:05:00", 500)!;
-    const merged = mergeDueNotes(a, b, 500);
-    expect(duePaidTotal(merged, 500)).toBe(250);
-    expect(mergeDueNotes(merged, b, 500)).toBe(merged); // idempotent
-    const big1 = addDuePaymentToNote(base, 400, "2026-12-11 11:00:00", 500)!;
-    const big2 = addDuePaymentToNote(base, 300, "2026-12-11 11:01:00", 500)!;
-    expect(duePaidTotal(mergeDueNotes(big1, big2, 500), 500)).toBeLessThanOrEqual(500);
+  it("formats/parses the Sheet cell, tolerating hand edits", () => {
+    const p = [{ amount: 200, at: "2026-12-11 14:30:00" }, { amount: 300, at: "2026-12-12 10:00:00" }];
+    expect(parsePayments(formatPayments(p))).toEqual(p);
+    expect(parsePayments("  200@2026-12-11 14:30:00 |  garbage | 0@x | -5@y ")).toEqual([{ amount: 200, at: "2026-12-11 14:30:00" }]);
+    expect(parsePayments("")).toEqual([]);
+  });
+
+  it("reads legacy v1 note payments (with amount, or 'paid in full')", () => {
+    expect(legacyPaymentsFromNote("বাকি: ক ‖ পরিশোধ: 150@2026-12-01 10:00:00", 400)).toEqual([{ amount: 150, at: "2026-12-01 10:00:00" }]);
+    expect(legacyPaymentsFromNote("বাকি: ক ‖ পরিশোধ: 2026-12-11 14:30:00", 500)).toEqual([{ amount: 500, at: "2026-12-11 14:30:00" }]);
   });
 });

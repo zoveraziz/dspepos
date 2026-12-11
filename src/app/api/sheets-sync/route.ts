@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { batchSync, clearAllData } from "@/lib/sheets/sync";
+import { syncDues, isDueMutation } from "@/lib/sheets/due-sync";
 import {
   readAuthConfig,
   writeAuthConfig,
@@ -120,11 +121,16 @@ export async function POST(req: NextRequest) {
     // BATCH_SYNC
     const mutations = Array.isArray(payload.mutations) ? payload.mutations : [];
     const lastSyncTime = typeof payload.lastSyncTime === "string" ? payload.lastSyncTime : "";
-    const result = await batchSync(sheetId, mutations, lastSyncTime);
+    // বাকি খাতা mutations (payload.kind === "DUE") are handled separately from sales.
+    const dueMutations = mutations.filter(isDueMutation);
+    const saleMutations = mutations.filter((m: { payload?: unknown }) => !isDueMutation(m));
+    const result = await batchSync(sheetId, saleMutations, lastSyncTime);
+    const dueEntries = await syncDues(sheetId, dueMutations, payload.wantDue === true);
     return NextResponse.json({
       success: true,
       serverTime: result.serverTime,
       serverChanges: result.serverChanges,
+      ...(dueEntries ? { dueEntries } : {}),
       ...(await readAuthAndFeatureFlags(sheetId)),
     });
   } catch (error: unknown) {

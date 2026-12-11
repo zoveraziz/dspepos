@@ -27,6 +27,19 @@ CREATE TABLE IF NOT EXISTS sync_meta (
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS due_entries (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    amount REAL NOT NULL,
+    date TEXT NOT NULL,
+    time TEXT NOT NULL,
+    operator TEXT,
+    sale_id TEXT,
+    payments TEXT DEFAULT '[]',
+    created_at TEXT,
+    updated_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_trans_date ON transactions(date);
 CREATE INDEX IF NOT EXISTS idx_trans_type ON transactions(type);
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON sync_outbox(status);
