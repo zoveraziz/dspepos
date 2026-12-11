@@ -292,3 +292,32 @@ describe("Tamper isolation: a direct edit to local storage, bypassing the app's 
     expect(sales.find((s) => s.id === record.id)?.amount).toBe(100);
   });
 });
+
+describe("Due Ledger (local DB)", () => {
+  beforeEach(async () => {
+    await dbManager.init();
+    await dbManager.clearAllData();
+  });
+
+  it("a due counts as a sale; paying it does not add a sale, and it can't be paid twice", async () => {
+    const due = await dbManager.addSale(500, "ম্যানেজার", "করিম সাহেব");
+    expect(due.notes).toBe("বাকি: করিম সাহেব");
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(500);
+
+    const paid = await dbManager.markDuePaid(due.id);
+    expect(paid?.notes).toMatch(/^বাকি: করিম সাহেব ‖ পরিশোধ: \d{4}-\d{2}-\d{2} /);
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(500); // unchanged
+    expect(await dbManager.markDuePaid(due.id)).toBeNull();
+
+    const pending = await dbManager.getPendingMutations();
+    expect(pending.some((m) => m.record_id === due.id && m.action === "UPDATE")).toBe(true);
+  });
+
+  it("a due stays in the ledger list after its sale is deleted", async () => {
+    const due = await dbManager.addSale(300, "ম্যানেজার", "রহিম");
+    await dbManager.deleteTransaction(due.id);
+    const list = await dbManager.getDueEntries();
+    expect(list.length).toBe(1);
+    expect(list[0].is_deleted).toBeTruthy();
+  });
+});

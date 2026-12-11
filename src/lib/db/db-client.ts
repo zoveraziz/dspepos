@@ -1,7 +1,7 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
-import { DUE_NOTE_PREFIX, isDueNote, makeDueNote } from "../due-ledger";
+import { DUE_NOTE_PREFIX, isDueNote, makeDueNote, markDueNotePaid } from "../due-ledger";
 
 class DatabaseManager {
   private worker: Worker | null = null;
@@ -222,6 +222,16 @@ class DatabaseManager {
                 store.put(recObj);
               }
             }
+          } else if (sql.startsWith("UPDATE transactions SET notes")) {
+            const [notes, updatedAt, id] = st.params!;
+            const req = tx.objectStore("transactions").get(id);
+            req.onsuccess = () => {
+              if (req.result) {
+                req.result.notes = notes;
+                req.result.updated_at = updatedAt;
+                tx.objectStore("transactions").put(req.result);
+              }
+            };
           } else if (sql.startsWith("INSERT INTO sync_outbox")) {
             const p = st.params!;
             let action = "INSERT";
@@ -463,6 +473,37 @@ class DatabaseManager {
       .filter((r) => isDueNote(r.notes))
       .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`))
       .slice(0, limit);
+  }
+
+  // Customer paid their বাকি: stamps the payment time onto the due's note and syncs it
+  // as an UPDATE. Not a sale — sales/stock totals are unaffected. Returns the updated
+  // record (or null if it is missing / not a due / already paid).
+  async markDuePaid(id: string): Promise<TransactionRecord | null> {
+    return this.serialize(async () => {
+      const rows = await this.query<TransactionRecord>(
+        `/*include-deleted*/ SELECT * FROM transactions WHERE id = ?`,
+        [id]
+      );
+      const row = rows.find((r) => r.id === id);
+      if (!row || !isDueNote(row.notes)) return null;
+
+      const paidAt = `${this.getTodayDateString()} ${this.getTodayTimeString()}`;
+      const notes = markDueNotePaid(row.notes || "", paidAt);
+      if (notes === row.notes) return null;
+
+      const updated: TransactionRecord = { ...row, notes, updated_at: new Date().toISOString() };
+      await this.executeTransaction([
+        {
+          sql: `UPDATE transactions SET notes = ?, updated_at = ? WHERE id = ?`,
+          params: [updated.notes, updated.updated_at, id],
+        },
+        {
+          sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+          params: [crypto.randomUUID(), id, "UPDATE", JSON.stringify(updated)],
+        },
+      ]);
+      return updated;
+    });
   }
 
   // Get Today's Purchases

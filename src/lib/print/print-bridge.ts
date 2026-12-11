@@ -119,6 +119,40 @@ class PrintBridge {
     window.print();
   }
 
+  // "বাকি পরিশোধ রসিদ" — receipt given to a customer who has just paid off a due.
+  printDueReceipt(
+    info: { name: string; amount: number; dueDate: string; paidAt: string },
+    profile?: ReceiptProfile
+  ) {
+    if (typeof document === "undefined") return;
+    const sName = escapeHtml(profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট");
+    const sPhone = profile?.phone ? `<div class="text-center text-xs">${escapeHtml(profile.phone)}</div>` : "";
+
+    let mount = document.getElementById("epos-print-mount");
+    if (!mount) {
+      mount = document.createElement("div");
+      mount.id = "epos-print-mount";
+      document.body.appendChild(mount);
+    }
+    mount.innerHTML = `
+      <div class="print-receipt-container">
+        <div class="text-center font-bold text-xl">${sName}</div>
+        <div class="text-center text-xs">বাকি পরিশোধ রসিদ</div>
+        ${sPhone}
+        <div class="print-divider">================================</div>
+        <div class="flex-between"><span>ক্রেতা:</span><span class="font-bold">${escapeHtml(info.name)}</span></div>
+        <div class="flex-between"><span>বাকির তারিখ:</span><span>${escapeHtml(info.dueDate)}</span></div>
+        <div class="flex-between"><span>পরিশোধ:</span><span>${escapeHtml(info.paidAt)}</span></div>
+        <div class="print-divider">--------------------------------</div>
+        <div class="text-center font-bold text-2xl my-2">৳${info.amount.toFixed(2)}</div>
+        <div class="text-center text-xs">বাকি টাকা পরিশোধিত</div>
+        <div class="print-divider">================================</div>
+        <div class="text-center text-xs mt-2">ধন্যবাদ, আবার আসবেন!</div>
+      </div>
+    `;
+    window.print();
+  }
+
   printLedgerReport(
     rows: DailySummaryRow[],
     periodTitle: string,

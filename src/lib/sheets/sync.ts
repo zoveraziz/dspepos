@@ -1,7 +1,7 @@
 import { getSheetsClient } from "./auth";
 import { readAuthConfig } from "./settings";
 import { TABS, LOG_COLUMNS, TYPE_LABEL, DUE_HEADER_ROW } from "./schema";
-import { isDueNote, dueNameFromNote } from "../due-ledger";
+import { isDueNote, dueNameFromNote, duePaidAtFromNote } from "../due-ledger";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
 
 export interface SyncMutationInput {
@@ -134,7 +134,11 @@ export async function batchSync(
       amount,
       serial_no: Number(payload.serial_no) || 0,
       notes: String(payload.notes || ""),
-      operator: String(payload.operator || (isPurchase ? "অ্যাডমিন" : "ম্যানেজার")),
+      // An UPDATE payload built from the local DB has no operator column — keep the one
+      // already in the sheet instead of resetting it to the default.
+      operator: String(
+        payload.operator || byId.get(recId)?.record.operator || (isPurchase ? "অ্যাডমিন" : "ম্যানেজার")
+      ),
       created_at: String(payload.created_at || now),
       updated_at: now,
       is_deleted: 0,
@@ -306,12 +310,12 @@ async function rewriteDueTab(sheetId: string): Promise<void> {
   }
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
-    range: `${TABS.DUE}!A1:G1`,
+    range: `${TABS.DUE}!A1:H1`,
     valueInputOption: "RAW",
     requestBody: { values: [DUE_HEADER_ROW] },
   });
 
-  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:G` });
+  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:H` });
   if (rows.length === 0) return;
 
   const values: unknown[][] = rows.map((r) => [
@@ -322,9 +326,11 @@ async function rewriteDueTab(sheetId: string): Promise<void> {
     r.operator,
     r.id,
     r.is_deleted ? "বিক্রি মোছা হয়েছে" : "চালু",
+    duePaidAtFromNote(r.notes) || "বাকি আছে",
   ]);
-  const total = rows.reduce((sum, r) => sum + r.amount, 0);
-  values.push(["মোট বাকি", "", "", total, "", "", ""]);
+  // Total = what customers STILL owe (paid dues are excluded).
+  const total = rows.filter((r) => !duePaidAtFromNote(r.notes)).reduce((sum, r) => sum + r.amount, 0);
+  values.push(["মোট বাকি (অপরিশোধিত)", "", "", total, "", "", "", ""]);
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
     range: `${TABS.DUE}!A2`,
@@ -349,7 +355,7 @@ export async function clearAllData(
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.SUMMARY}!A2:F` });
   try {
     // Only exists for shops that used the Due Ledger; a missing tab is fine.
-    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:G` });
+    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.DUE}!A2:H` });
   } catch {
     // tab not present — nothing to clear
   }

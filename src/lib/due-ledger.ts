@@ -8,8 +8,15 @@
 export const DUE_NOTE_PREFIX = "বাকি: ";
 export const MAX_DUE_NAME_LENGTH = 60;
 
+// Once the customer pays, the SAME row's note gets this suffix appended:
+//   "বাকি: <name> ‖ পরিশোধ: 2026-12-11 14:30:00"
+// Receiving payment is NOT a new sale (the sale was already counted when the due was
+// recorded), so it only changes this note — sales totals are untouched.
+export const DUE_PAID_SEPARATOR = " ‖ পরিশোধ: ";
+
 export function cleanDueName(name: unknown): string {
   return String(name ?? "")
+    .replace(/‖/g, " ")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -25,5 +32,21 @@ export function isDueNote(notes: unknown): boolean {
 }
 
 export function dueNameFromNote(notes: unknown): string {
-  return isDueNote(notes) ? String(notes).slice(DUE_NOTE_PREFIX.length).trim() : "";
+  if (!isDueNote(notes)) return "";
+  const rest = String(notes).slice(DUE_NOTE_PREFIX.length);
+  const idx = rest.indexOf(DUE_PAID_SEPARATOR);
+  return (idx >= 0 ? rest.slice(0, idx) : rest).trim();
+}
+
+// "YYYY-MM-DD HH:MM:SS" when the due has been paid, "" while it is still unpaid.
+export function duePaidAtFromNote(notes: unknown): string {
+  if (!isDueNote(notes)) return "";
+  const s = String(notes);
+  const idx = s.indexOf(DUE_PAID_SEPARATOR);
+  return idx >= 0 ? s.slice(idx + DUE_PAID_SEPARATOR.length).trim() : "";
+}
+
+export function markDueNotePaid(notes: string, paidAt: string): string {
+  if (!isDueNote(notes) || duePaidAtFromNote(notes)) return notes;
+  return `${notes}${DUE_PAID_SEPARATOR}${paidAt}`;
 }

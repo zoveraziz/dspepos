@@ -326,7 +326,8 @@ describe("Due Ledger (বাকি খাতা) tab", () => {
     const due = fake._sheets.get(TABS.DUE)!.rows;
     expect(due[0][2]).toBe("কাস্টমারের নাম");
     expect(due[1].slice(0, 4)).toEqual(["2026-12-11", "10:30:00", "করিম সাহেব", 500]);
-    expect(due[2][0]).toBe("মোট বাকি");
+    expect(due[1][7]).toBe("বাকি আছে");
+    expect(due[2][0]).toContain("মোট বাকি");
     expect(due[2][3]).toBe(500);
   });
 
@@ -343,5 +344,38 @@ describe("Due Ledger (বাকি খাতা) tab", () => {
     expect(due[1][2]).toBe("রহিম");
     expect(due[1][6]).toBe("বিক্রি মোছা হয়েছে");
     expect(due[2][3]).toBe(300);
+  });
+});
+
+describe("Due Ledger — payment received", () => {
+  beforeEach(resetFakeSheets);
+
+  it("marking a due as paid updates the same row, keeps the sale count, drops it from the unpaid total", async () => {
+    await ensureSheets(SHEET_ID);
+    const base = { date: "2026-12-11", time: "10:30:00", type: "SALE", amount: 500, serial_no: 1, operator: "অ্যাডমিন" };
+    await batchSync(
+      SHEET_ID,
+      [{ mutation_id: "a", record_id: "DSP-261211-S9", action: "INSERT", payload: { ...base, notes: "বাকি: করিম" } }],
+      ""
+    );
+    // UPDATE payload from the local DB carries no operator
+    const { operator: _op, ...noOp } = base;
+    await batchSync(
+      SHEET_ID,
+      [{
+        mutation_id: "b",
+        record_id: "DSP-261211-S9",
+        action: "UPDATE",
+        payload: { ...noOp, notes: "বাকি: করিম ‖ পরিশোধ: 2026-12-12 09:00:00" },
+      }],
+      ""
+    );
+    const logRows = fake._sheets.get(TABS.LOG)!.rows.filter((r) => r[0] === "DSP-261211-S9");
+    expect(logRows.length).toBe(1); // updated in place, not duplicated
+    expect(logRows[0][7]).toBe("অ্যাডমিন"); // operator preserved
+    const due = fake._sheets.get(TABS.DUE)!.rows;
+    expect(due[1][2]).toBe("করিম");
+    expect(due[1][7]).toBe("2026-12-12 09:00:00");
+    expect(due[2][3]).toBe(0);
   });
 });
