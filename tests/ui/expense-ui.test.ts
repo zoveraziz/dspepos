@@ -220,4 +220,34 @@ describe("Daily Expense UI (real component)", () => {
     expect(q(".kpi-card-emerald")!.textContent).toContain(money(100000));
     await act(async () => { root.unmount(); });
   });
+
+  it("homepage: opening-cash card replaces the customers card; no customer/entry counts on the baki / expense cards", async () => {
+    await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
+    await dbManager.addSale(500, "ম্যানেজার", "করিম");
+    await dbManager.addExpense("চা", 50);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    let root = await mount();
+    expect(document.querySelectorAll(".kpi-card").length).toBe(7);
+    const cards = document.querySelector(".kpi-grid")!.textContent || "";
+    expect(cards).toContain("শুরুর ক্যাশ");
+    expect(cards).not.toContain("আজকের কাস্টমার");
+    expect(q('[data-testid="kpi-today-due"]')!.textContent).not.toContain("জন");
+    expect(q('[data-testid="kpi-today-expense"]')!.textContent).not.toContain("এন্ট্রি");
+    // set the opening cash straight from the card
+    await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "3000");
+    await submit(q('[data-testid="opening-form"]')!);
+    expect(q('[data-testid="kpi-opening-cash"]')!.textContent).toContain(money(3000));
+    expect(q('[data-testid="kpi-drawer-cash"]')!.textContent).toContain(money(3000 + 0 + 0 - 50 + 0 - 0)); // cash sales 0 (baki) + opening − expense
+    await act(async () => { root.unmount(); });
+
+    // flag OFF: the customers card is back and nothing else changed
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: false }));
+    root = await mount();
+    expect(document.querySelectorAll(".kpi-card").length).toBe(4);
+    expect(document.querySelector(".kpi-grid")!.textContent).toContain("আজকের কাস্টমার");
+    expect(q('[data-testid="kpi-opening-cash"]')).toBeNull();
+    await act(async () => { root.unmount(); });
+  });
 });
