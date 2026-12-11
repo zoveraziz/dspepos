@@ -73,6 +73,17 @@ export default function ShowroomApp() {
   const [isAdminModalOpen, setIsAdminModalOpen] = useState<boolean>(false);
   const [loginModalRole, setLoginModalRole] = useState<"manager" | "admin">("manager");
   const [pinInput, setPinInput] = useState<string>("");
+  // Phones/tablets: the password boxes use the on-screen number keypad instead of the
+  // system keyboard (the box is read-only + inputMode "none"; desktops still type normally).
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(pointer: coarse) and (hover: none)");
+    const update = () => setIsTouchDevice(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
   const [pinError, setPinError] = useState<string>("");
   const [pendingDeleteAction, setPendingDeleteAction] = useState<{
     type: "sale" | "purchase" | "clear_all" | "due" | "due_paid_all" | "expense";
@@ -4012,7 +4023,9 @@ export default function ShowroomApp() {
                 <input
                   type="password"
                   maxLength={16}
-                  autoFocus
+                  autoFocus={!isTouchDevice}
+                  readOnly={isTouchDevice}
+                  inputMode={isTouchDevice ? "none" : undefined}
                   value={deletePinInput}
                   onChange={(e) => {
                     setDeletePinInput(e.target.value);
@@ -4150,7 +4163,9 @@ export default function ShowroomApp() {
                 <input
                   type="password"
                   maxLength={16}
-                  autoFocus
+                  autoFocus={!isTouchDevice}
+                  readOnly={isTouchDevice}
+                  inputMode={isTouchDevice ? "none" : undefined}
                   value={pinInput}
                   onChange={(e) => {
                     setPinInput(e.target.value);
