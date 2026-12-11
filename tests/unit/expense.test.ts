@@ -9,7 +9,7 @@ import { syncExpenses, _resetExpenseEnsureCacheForTests, isExpenseMutation } fro
 import { clearAllData } from "@/lib/sheets/sync";
 import { TABS } from "@/lib/sheets/schema";
 import { dbManager } from "@/lib/db/db-client";
-import { computeTodayCash, cleanExpenseText } from "@/lib/expense";
+import { computeTodayCash, computeDrawerCash, cleanExpenseText, entryKind } from "@/lib/expense";
 
 const SHEET = "fake-sheet-id";
 const exp = (id: string, description: string, amount: number) => ({
@@ -115,8 +115,8 @@ describe("খরচ_খাতা server sync", () => {
     await syncExpenses(SHEET, [], false);
     expect(fake._sheets.has(TABS.EXPENSE)).toBe(false);
     await syncExpenses(SHEET, [exp("EXP-1", "ভাড়া", 5000)], false);
-    expect(rows()[0][2]).toBe("খরচের বিবরণ");
-    expect(rows()[1].slice(0, 7)).toEqual(["2026-12-12", "10:30:00", "ভাড়া", 5000, "ম্যানেজার", expect.any(String), "EXP-1"]);
+    expect(rows()[0][2]).toBe("বিবরণ");
+    expect(rows()[1].slice(0, 8)).toEqual(["2026-12-12", "10:30:00", "ভাড়া", 5000, "ম্যানেজার", expect.any(String), "EXP-1", "খরচ"]);
   });
 
   it("total uses a whole-column formula; INSERT is idempotent; DELETE removes the row", async () => {
@@ -124,7 +124,9 @@ describe("খরচ_খাতা server sync", () => {
     await syncExpenses(SHEET, [m, exp("EXP-2", "চা", 100)], false);
     await syncExpenses(SHEET, [m], false); // retried push
     expect(rows().length).toBe(3);
-    expect(rows()[0].slice(8, 10)).toEqual(["মোট খরচ", "=SUM(D:D)"]);
+    expect(rows()[0].slice(9, 15)).toEqual([
+      "মোট খরচ", '=SUMIF(H:H,"খরচ",D:D)', "ড্রয়ারের বাইরে", '=SUMIF(H:H,"ড্রয়ারের বাইরে",D:D)', "ড্রয়ারে ফেরত", '=SUMIF(H:H,"ড্রয়ারে ফেরত",D:D)',
+    ]);
     await syncExpenses(SHEET, [{ ...exp("EXP-1", "", 0), action: "DELETE" as const, payload: { kind: "EXPENSE", id: "EXP-1" } }], false);
     expect(rows().map((r) => r[6])).toEqual(["আইডি", "EXP-2"]);
   });
@@ -161,5 +163,68 @@ describe("খরচ_খাতা server sync", () => {
   it("text cleaning", () => {
     expect(cleanExpenseText("  a \n\t b  ")).toBe("a b");
     expect(cleanExpenseText("x".repeat(500)).length).toBe(120);
+  });
+});
+
+describe("drawer cash", () => {
+  it("opening + cash − out today + returned today (earlier-day outflows are not subtracted again)", () => {
+    expect(computeDrawerCash({ opening: 0, todayCash: 80000, outToday: 10000, returnedToday: 0 })).toBe(70000);
+    expect(computeDrawerCash({ opening: 5000, todayCash: 80000, outToday: 10000, returnedToday: 4000 })).toBe(79000);
+  });
+  it("kinds come from the id prefix", () => {
+    expect(entryKind("EXP-1")).toBe("EXPENSE");
+    expect(entryKind("OUT-1")).toBe("OUT");
+    expect(entryKind("RET-1")).toBe("RETURN");
+    expect(entryKind("OPN-1")).toBe("OPENING");
+    expect(entryKind("DUE-1")).toBeNull();
+  });
+});
+
+describe("cash-out / return / opening entries", () => {
+  beforeEach(async () => {
+    await dbManager.init();
+    await dbManager.clearAllData();
+  });
+  it("are stored with the right prefix and never look like expenses", async () => {
+    const out = await dbManager.addCashEntry("OUT", "মালিককে বিকাশ", 10000);
+    const ret = await dbManager.addCashEntry("RETURN", "ফেরত", 4000);
+    expect(out!.id.startsWith("OUT-")).toBe(true);
+    expect(ret!.id.startsWith("RET-")).toBe(true);
+    expect((await dbManager.getExpenseEntries()).filter((x) => entryKind(x.id) === "EXPENSE").length).toBe(0);
+  });
+  it("setOpeningCash keeps exactly one opening entry per day", async () => {
+    await dbManager.setOpeningCash(1000);
+    await dbManager.setOpeningCash(2500);
+    const opn = (await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-"));
+    expect(opn.map((x) => x.amount)).toEqual([2500]);
+    expect(await dbManager.setOpeningCash(0)).toBeNull();
+  });
+});
+
+describe("খরচ_খাতা: kinds and old-tab upgrade", () => {
+  beforeEach(async () => {
+    fake._sheets.clear();
+    _resetEnsureCacheForTests();
+    _resetExpenseEnsureCacheForTests();
+    await ensureSheets(SHEET);
+  });
+  it("writes the kind label so each total adds up only its own kind", async () => {
+    await syncExpenses(SHEET, [exp("EXP-1", "ভাড়া", 100), exp("OUT-1", "বিকাশ", 500), exp("RET-1", "ফেরত", 200), exp("OPN-1", "শুরুর ক্যাশ", 1000)], false);
+    const kinds = Object.fromEntries(rows().slice(1).map((r) => [r[6], r[7]]));
+    expect(kinds).toEqual({ "EXP-1": "খরচ", "OUT-1": "ড্রয়ারের বাইরে", "RET-1": "ড্রয়ারে ফেরত", "OPN-1": "শুরুর ক্যাশ" });
+  });
+  it("a tab made by the first version (7 columns, old totals) is upgraded in place", async () => {
+    await syncExpenses(SHEET, [exp("EXP-1", "ভাড়া", 100)], false);
+    const t = fake._sheets.get(TABS.EXPENSE)!;
+    t.rows[0] = t.rows[0].slice(0, 7); // drop the ধরন header
+    t.rows[0][8] = "মোট খরচ"; t.rows[0][9] = "=SUM(D:D)";
+    t.rows[1] = t.rows[1].slice(0, 7); // and the label of the existing row
+    _resetExpenseEnsureCacheForTests();
+    await syncExpenses(SHEET, [], true);
+    expect(rows()[0][7]).toBe("ধরন");
+    expect(rows()[1][7]).toBe("খরচ");
+    expect(rows()[0][10]).toBe('=SUMIF(H:H,"খরচ",D:D)');
+    expect(rows()[0][8]).toBeFalsy(); // the old, now-wrong "মোট খরচ" =SUM(D:D) is gone
+    expect(rows()[0][9]).toBeTruthy(); // J1 = new first label
   });
 });

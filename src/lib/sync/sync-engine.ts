@@ -1,5 +1,6 @@
 import { dbManager } from "../db/db-client";
 import { TransactionRecord, DueRecord, ExpenseRecord } from "../db/types";
+import { isExpenseId } from "../expense";
 import { FeatureFlags, normalizeFeatureFlags } from "../features";
 
 export type SyncState = "idle" | "syncing" | "offline" | "synced" | "error";
@@ -257,7 +258,7 @@ class SyncEngine {
       // would record them as sales). Fetch extra so they can't crowd real sales out.
       const isSheets = this.backendMode() === "sheets";
       const isDueId = (m: { record_id: string }) => String(m.record_id || "").startsWith("DUE-");
-      const isExpenseRid = (m: { record_id: string }) => String(m.record_id || "").startsWith("EXP-");
+      const isExpenseRid = (m: { record_id: string }) => isExpenseId(m.record_id);
       const pendingMutations = (await dbManager.getPendingMutations(250))
         .filter((m) => isSheets || (!isDueId(m) && !isExpenseRid(m)))
         .slice(0, 50);
@@ -376,7 +377,7 @@ class SyncEngine {
 
         if (Array.isArray(data.expenseEntries)) {
           const protectedExpenseIds = new Set(
-            remainingPending.map((r) => String(r.record_id || "")).filter((id) => id.startsWith("EXP-"))
+            remainingPending.map((r) => String(r.record_id || "")).filter((id) => isExpenseId(id))
           );
           await dbManager.reconcileExpenseSnapshot(data.expenseEntries as ExpenseRecord[], protectedExpenseIds);
           this.lastExpensePullAt = Date.now();

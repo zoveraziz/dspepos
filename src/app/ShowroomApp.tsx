@@ -24,7 +24,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanExpenseText, computeTodayCash } from "@/lib/expense";
+import { cleanExpenseText, computeTodayCash, computeDrawerCash, entryKind, KIND_LABEL } from "@/lib/expense";
 import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
@@ -102,6 +102,12 @@ export default function ShowroomApp() {
   const expenseDescInputRef = useRef<HTMLInputElement>(null);
   const expenseAmountInputRef = useRef<HTMLInputElement>(null);
   const isSavingExpenseRef = useRef(false);
+  // cash that leaves / returns to the drawer, and the day's opening cash
+  const outDescInputRef = useRef<HTMLInputElement>(null);
+  const outAmountInputRef = useRef<HTMLInputElement>(null);
+  const [outKind, setOutKind] = useState<"OUT" | "RETURN">("OUT");
+  const openingInputRef = useRef<HTMLInputElement>(null);
+  const isSavingCashRef = useRef(false);
   // Payment-received slip (opens when the manager taps "বাকি পাইলাম" / "রসিদ")
   const [dueSlipId, setDueSlipId] = useState<string | null>(null);
   const [dueSlipView, setDueSlipView] = useState<{ kind: "pay" } | { kind: "receipt"; idx: number }>({ kind: "pay" });
@@ -1177,6 +1183,77 @@ export default function ShowroomApp() {
     }
   };
 
+  // Cash that left the drawer (e.g. sent to the owner by bKash) or came back. NOT an expense.
+  const handleCashMoveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!featureFlags.addon_expense) return;
+    if (!outDescInputRef.current || !outAmountInputRef.current) return;
+    if (isSavingCashRef.current) return;
+    const desc = cleanExpenseText(outDescInputRef.current.value);
+    const val = parseFloat(outAmountInputRef.current.value);
+    if (!desc) {
+      showToast(uiLang === "en" ? "Please write the details." : "বিবরণ লিখুন।", "error");
+      outDescInputRef.current.focus();
+      return;
+    }
+    if (!val || val <= 0) {
+      showToast(uiLang === "en" ? "Please enter a valid amount." : "সঠিক টাকার পরিমাণ লিখুন।", "error");
+      outAmountInputRef.current.focus();
+      return;
+    }
+    isSavingCashRef.current = true;
+    try {
+      const rec = await dbManager.addCashEntry(outKind, desc, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      if (!rec) {
+        showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
+        return;
+      }
+      outDescInputRef.current.value = "";
+      outAmountInputRef.current.value = "";
+      await refreshAllData();
+      showToast(
+        outKind === "OUT"
+          ? (uiLang === "en" ? `Recorded: ${val} left the drawer.` : `ড্রয়ারের বাইরে লেখা হয়েছে: ${val} টাকা।`)
+          : (uiLang === "en" ? `Recorded: ${val} returned to the drawer.` : `ড্রয়ারে ফেরত লেখা হয়েছে: ${val} টাকা।`),
+        "success"
+      );
+      syncEngine.triggerSync();
+    } catch (err: any) {
+      showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      isSavingCashRef.current = false;
+    }
+  };
+
+  const handleOpeningSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!featureFlags.addon_expense || !openingInputRef.current) return;
+    const val = parseFloat(openingInputRef.current.value);
+    if (!val || val <= 0) {
+      showToast(uiLang === "en" ? "Please enter a valid amount." : "সঠিক টাকার পরিমাণ লিখুন।", "error");
+      openingInputRef.current.focus();
+      return;
+    }
+    try {
+      const rec = await dbManager.setOpeningCash(val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      if (!rec) return;
+      openingInputRef.current.value = "";
+      await refreshAllData();
+      showToast(uiLang === "en" ? `Opening cash set: ${val}` : `আজকের শুরুর ক্যাশ: ${val} টাকা`, "success");
+      syncEngine.triggerSync();
+    } catch (err: any) {
+      showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    }
+  };
+
   // Due sale (বাকি): records a normal sale of the same amount AND a Due Ledger entry
   // with the customer's name (Requires Manager or Admin login)
   const handleDueSubmit = async (e: React.FormEvent) => {
@@ -1707,8 +1784,20 @@ export default function ShowroomApp() {
 
   // ---- Daily Expense add-on numbers (render-time, from state) ----
   const expenseToday = dbManager.getTodayDateString();
-  const todayExpenses = expenseEntries.filter((x) => x.date === expenseToday);
+  const todayExpenses = expenseEntries.filter((x) => x.date === expenseToday && entryKind(x.id) === "EXPENSE");
   const todayExpenseTotal = todayExpenses.reduce((sum, x) => sum + x.amount, 0);
+  // cash that left / came back to the drawer (every day, newest first, kept as a list)
+  const cashMoves = expenseEntries.filter((x) => entryKind(x.id) === "OUT" || entryKind(x.id) === "RETURN");
+  const sumKind = (kind: "OUT" | "RETURN", onlyToday: boolean) =>
+    cashMoves
+      .filter((x) => entryKind(x.id) === kind && (!onlyToday || x.date === expenseToday))
+      .reduce((sum, x) => sum + x.amount, 0);
+  const outToday = sumKind("OUT", true);
+  const returnedToday = sumKind("RETURN", true);
+  const stillOutside = sumKind("OUT", false) - sumKind("RETURN", false);
+  const openingToday = expenseEntries
+    .filter((x) => entryKind(x.id) === "OPENING" && x.date === expenseToday)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   const dueOn = featureFlags.addon_due_ledger;
   const todayCash = computeTodayCash({
     salesTotal: todaySalesTotal,
@@ -1720,6 +1809,12 @@ export default function ShowroomApp() {
           0
         )
       : 0,
+  });
+  const drawerCash = computeDrawerCash({
+    opening: openingToday ? openingToday.amount : 0,
+    todayCash,
+    outToday,
+    returnedToday,
   });
   const kpiCount = 4 + (dueOn ? 1 : 0) + (featureFlags.addon_expense ? 2 : 0);
 
@@ -2091,6 +2186,9 @@ export default function ShowroomApp() {
                   {featureFlags.addon_due_ledger
                     ? (uiLang === "en" ? "cash sales + collected − expense" : "নগদ বিক্রি + আদায় − খরচ")
                     : (uiLang === "en" ? "sales − expense" : "বিক্রি − খরচ")}
+                </div>
+                <div className="kpi-label" style={{ marginTop: "0.15rem", marginBottom: 0, fontWeight: 700, color: "#2dd4bf" }} data-testid="kpi-drawer-cash">
+                  {uiLang === "en" ? "In drawer" : "ড্রয়ারে আছে"}: {formatCurrency(drawerCash, digitMode)}
                 </div>
               </div>
             </>
@@ -2737,6 +2835,32 @@ export default function ShowroomApp() {
         {/* DAILY EXPENSE (দৈনিক খরচ) — only for shops with the add-on */}
         {activeTab === "expense" && featureFlags.addon_expense && (
           <div className="space-y-6 w-full">
+            {/* Opening cash of the day */}
+            <div className="table-card p-4 border-2 border-teal-500/40">
+              <div className="flex flex-wrap items-center gap-3 justify-between">
+                <div data-testid="opening-cash-view">
+                  <span className="text-slate-400 text-sm">{uiLang === "en" ? "Today's opening cash" : "আজকের শুরুর ক্যাশ"}: </span>
+                  <span className="text-xl font-bold text-teal-400">
+                    {openingToday ? formatCurrency(openingToday.amount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
+                  </span>
+                </div>
+                <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center">
+                  <input
+                    ref={openingInputRef}
+                    type="number"
+                    step="any"
+                    min="1"
+                    disabled={userRole === "guest"}
+                    placeholder={uiLang === "en" ? "Opening cash" : "শুরুর ক্যাশ"}
+                    className="form-input"
+                    style={{ width: "9rem" }}
+                  />
+                  <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
+                    {openingToday ? (uiLang === "en" ? "Change" : "বদলান") : (uiLang === "en" ? "Set" : "সেট করুন")}
+                  </button>
+                </form>
+              </div>
+            </div>
             <div className="table-card p-6 border-2 border-orange-500/40">
               <h2 className="table-title mb-1">💸 {uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</h2>
               <div className="mb-4" data-testid="expense-today-total">
@@ -2757,7 +2881,7 @@ export default function ShowroomApp() {
                 </div>
               )}
 
-              <form onSubmit={handleExpenseSubmit} className="space-y-4">
+              <form onSubmit={handleExpenseSubmit} data-testid="expense-form" className="space-y-4">
                 <div className="form-group">
                   <label>{uiLang === "en" ? "Expense description" : "খরচের বিবরণ"}</label>
                   <input
@@ -2842,6 +2966,125 @@ export default function ShowroomApp() {
                           </td>
                         </tr>
                       ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Cash that left / returned to the drawer — NOT an expense */}
+            <div className="table-card p-6 border-2 border-teal-500/40">
+              <h2 className="table-title mb-1">👛 {uiLang === "en" ? "Cash outside the drawer" : "ড্রয়ারের বাইরে ক্যাশ"}</h2>
+              <p className="text-slate-400 text-sm mb-3">
+                {uiLang === "en"
+                  ? "Money that left the drawer but is not an expense (e.g. sent to the owner by bKash). It never changes \"Today's Expense\"."
+                  : "যে টাকা ড্রয়ার থেকে বেরিয়েছে কিন্তু খরচ নয় (যেমন মালিককে বিকাশে পাঠানো)। এটা \"আজকের মোট খরচ\"-এ যোগ হয় না।"}
+              </p>
+              <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1" data-testid="cash-move-totals">
+                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Out today" : "আজ বের হয়েছে"}: </span><b className="text-teal-300">{formatCurrency(outToday, digitMode)}</b></span>
+                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Returned today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
+                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still outside (all days)" : "এখনো বাইরে (সব দিনের)"}: </span><b className="text-amber-300">{formatCurrency(stillOutside, digitMode)}</b></span>
+              </div>
+              <form onSubmit={handleCashMoveSubmit} data-testid="cash-move-form" className="space-y-4">
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Type" : "ধরন"}</label>
+                  <div className="flex gap-2">
+                    <button type="button" data-testid="kind-out" onClick={() => setOutKind("OUT")} className={`btn-table-action ${outKind === "OUT" ? "tab-btn-active" : ""}`}>
+                      ⬆️ {uiLang === "en" ? "Cash taken out" : "ড্রয়ার থেকে বের হলো"}
+                    </button>
+                    <button type="button" data-testid="kind-return" onClick={() => setOutKind("RETURN")} className={`btn-table-action ${outKind === "RETURN" ? "tab-btn-active" : ""}`}>
+                      ⬇️ {uiLang === "en" ? "Returned to drawer" : "ড্রয়ারে ফেরত পেলাম"}
+                    </button>
+                  </div>
+                </div>
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Details" : "বিবরণ"}</label>
+                  <input
+                    ref={outDescInputRef}
+                    maxLength={120}
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder={uiLang === "en" ? "e.g. Sent to owner by bKash" : "যেমন: মালিককে বিকাশে পাঠানো হলো"}
+                    className="form-input"
+                  />
+                </div>
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
+                  <input
+                    ref={outAmountInputRef}
+                    type="number"
+                    step="any"
+                    min="1"
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    className="form-input text-lg font-bold text-teal-400"
+                  />
+                </div>
+                <button type="submit" disabled={userRole === "guest"} className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
+                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "+ Save" : "+ সেভ করুন"}
+                </button>
+              </form>
+            </div>
+
+            <div className="table-card">
+              <div className="table-header">
+                <h3 className="table-title">{uiLang === "en" ? "Cash outside the drawer — all days" : "ড্রয়ারের বাইরে ক্যাশের তালিকা (সব দিনের)"}</h3>
+              </div>
+              <div className="table-wrapper">
+                <table className="data-table" data-testid="cash-move-table">
+                  <thead>
+                    <tr>
+                      <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
+                      <th>{t.colTime}</th>
+                      <th>{uiLang === "en" ? "Type" : "ধরন"}</th>
+                      <th>{uiLang === "en" ? "Details" : "বিবরণ"}</th>
+                      <th>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</th>
+                      <th className="text-right">{t.colAction}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cashMoves.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="text-center py-8 text-slate-400">
+                          {uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।"}
+                        </td>
+                      </tr>
+                    ) : (
+                      cashMoves.map((x) => {
+                        const isOut = entryKind(x.id) === "OUT";
+                        return (
+                          <tr key={x.id}>
+                            <td className="text-slate-300">{formatDigitString(x.date, digitMode)}</td>
+                            <td className="text-slate-300">{formatDigitString(x.time, digitMode)}</td>
+                            <td className={isOut ? "text-amber-300" : "text-emerald-300"}>{isOut ? "⬆️ " + KIND_LABEL.OUT : "⬇️ " + KIND_LABEL.RETURN}</td>
+                            <td className="font-medium text-white">{x.description}</td>
+                            <td className="font-bold text-teal-300">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</td>
+                            <td className="text-right">
+                              {userRole === "admin" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeletePinInput("");
+                                    setDeletePinError("");
+                                    setPendingDeleteAction({
+                                      type: "expense",
+                                      recordId: x.id,
+                                      summary:
+                                        uiLang === "en"
+                                          ? `Delete this entry: ${x.description} (${formatCurrency(x.amount, digitModeRef.current, { decimals: 2 })}).`
+                                          : `এই এন্ট্রি মুছুন: ${x.description} (${formatCurrency(x.amount, digitModeRef.current, { decimals: 2 })})।`,
+                                    });
+                                  }}
+                                  className="btn-table-danger"
+                                  title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                                >
+                                  🗑️
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

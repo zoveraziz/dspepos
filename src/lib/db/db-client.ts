@@ -1,7 +1,7 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement, DueRecord, ExpenseRecord } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
-import { cleanExpenseText } from "../expense";
+import { cleanExpenseText, CashEntryKind, KIND_PREFIX } from "../expense";
 import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
 
 class DatabaseManager {
@@ -458,13 +458,23 @@ class DatabaseManager {
 
   // Records an expense (row + the outbox mutation that syncs it, in one transaction).
   async addExpense(description: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
+    return this.addCashEntry("EXPENSE", description, amount, operator);
+  }
+
+  // Any of the four kinds (expense / cash out of the drawer / returned to the drawer / opening cash).
+  async addCashEntry(
+    kind: CashEntryKind,
+    description: string,
+    amount: number,
+    operator: string = "ম্যানেজার"
+  ): Promise<ExpenseRecord | null> {
     return this.serialize(async () => {
       const desc = cleanExpenseText(description);
       const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
       if (!desc || !Number.isFinite(amt) || amt <= 0) return null;
       const nowIso = new Date().toISOString();
       const rec: ExpenseRecord = {
-        id: `EXP-${crypto.randomUUID()}`,
+        id: `${KIND_PREFIX[kind]}${crypto.randomUUID()}`,
         description: desc,
         amount: amt,
         date: this.getTodayDateString(),
@@ -482,6 +492,16 @@ class DatabaseManager {
       ]);
       return rec;
     });
+  }
+
+  // Sets today's opening cash (replaces one already entered today, on any device).
+  async setOpeningCash(amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
+    const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
+    if (!Number.isFinite(amt) || amt <= 0) return null;
+    const today = this.getTodayDateString();
+    const old = (await this.getExpenseEntries()).filter((x) => x.id.startsWith(KIND_PREFIX.OPENING) && x.date === today);
+    for (const o of old) await this.deleteExpense(o.id);
+    return this.addCashEntry("OPENING", "শুরুর ক্যাশ", amt, operator);
   }
 
   // All expenses, newest first.

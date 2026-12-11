@@ -12,9 +12,35 @@ export function cleanExpenseText(text: unknown): string {
     .slice(0, MAX_EXPENSE_DESC_LENGTH);
 }
 
-export const isExpenseId = (id: unknown) => String(id ?? "").startsWith("EXP-");
+// One table / one Sheet tab holds four kinds of rows, told apart by the id prefix:
+//   EXP-  খরচ (expense: counted in "আজকের মোট খরচ")
+//   OUT-  ড্রয়ারের বাইরে (cash left the drawer — e.g. sent to the owner by bKash: NOT an expense)
+//   RET-  ড্রয়ারে ফেরত (that cash came back)
+//   OPN-  শুরুর ক্যাশ (the day's opening cash)
+export type CashEntryKind = "EXPENSE" | "OUT" | "RETURN" | "OPENING";
+export const KIND_PREFIX: Record<CashEntryKind, string> = { EXPENSE: "EXP-", OUT: "OUT-", RETURN: "RET-", OPENING: "OPN-" };
+export const KIND_LABEL: Record<CashEntryKind, string> = {
+  EXPENSE: "খরচ",
+  OUT: "ড্রয়ারের বাইরে",
+  RETURN: "ড্রয়ারে ফেরত",
+  OPENING: "শুরুর ক্যাশ",
+};
+export function entryKind(id: unknown): CashEntryKind | null {
+  const s = String(id ?? "");
+  for (const k of Object.keys(KIND_PREFIX) as CashEntryKind[]) if (s.startsWith(KIND_PREFIX[k])) return k;
+  return null;
+}
+export const isExpenseId = (id: unknown) => entryKind(id) !== null;
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+// Cash that should physically be in the drawer right now (today only):
+//   opening cash + today's cash (see below) − cash taken out today + cash returned today.
+// Money that left on an EARLIER day is not subtracted again (it is already outside the
+// opening cash); it simply stays in the list. When it comes back, only the return day shows it.
+export function computeDrawerCash(opts: { opening: number; todayCash: number; outToday: number; returnedToday: number }): number {
+  return round2(opts.opening + opts.todayCash - opts.outToday + opts.returnedToday);
+}
 
 // Today's cash in the drawer.
 //  - without the Due Ledger:  sales − expenses

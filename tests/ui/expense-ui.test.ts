@@ -69,7 +69,7 @@ describe("Daily Expense UI (real component)", () => {
     await click(byText("button.tab-btn", "দৈনিক খরচ")!);
     expect(q('[data-testid="expense-today-total"]')!.textContent).toContain("আজকের মোট খরচ");
     for (const [desc, amt] of [["দোকান ভাড়া", "300"], ["চা-নাস্তা", "50.5"]] as const) {
-      const inputs = document.querySelectorAll<HTMLInputElement>(".form-input");
+      const inputs = document.querySelectorAll<HTMLInputElement>('[data-testid="expense-form"] input');
       await setValue(inputs[0], desc);
       await setValue(inputs[1], amt);
       await submit(inputs[0].closest("form")!);
@@ -80,7 +80,7 @@ describe("Daily Expense UI (real component)", () => {
     expect(document.body.textContent).toContain("দোকান ভাড়া");
 
     // empty description / bad amount are refused
-    let inputs = document.querySelectorAll<HTMLInputElement>(".form-input");
+    let inputs = document.querySelectorAll<HTMLInputElement>('[data-testid="expense-form"] input');
     await setValue(inputs[0], "   ");
     await setValue(inputs[1], "100");
     await submit(inputs[0].closest("form")!);
@@ -149,8 +149,75 @@ describe("Daily Expense UI (real component)", () => {
     const root = await mount();
     await click(byText("button.tab-btn", "দৈনিক খরচ")!);
     expect(document.body.textContent).toContain("খরচের ঘর লক করা");
-    expect(document.querySelector<HTMLInputElement>(".form-input")!.disabled).toBe(true);
+    expect(document.querySelector<HTMLInputElement>('[data-testid="expense-form"] input')!.disabled).toBe(true);
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
+  });
+
+  it("drawer: opening cash, cash taken out today (not an expense), earlier-day outflow stays in the list, return counted on its day", async () => {
+    await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
+    // 100000 sales, 20000 expense → cash 80000 (as the owner described)
+    await dbManager.addSale(100000);
+    await dbManager.addExpense("খরচ", 20000);
+    // an older outflow from "yesterday" (must stay in the list but not change today's drawer)
+    const old = await dbManager.addCashEntry("OUT", "গতকাল মালিককে নগদ", 5000);
+    {
+      const rows = await (dbManager as any).query("SELECT * FROM expense_entries");
+      expect(rows.length).toBe(2);
+    }
+    await (dbManager as any).executeTransaction([
+      { sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: [old!.id, old!.description, old!.amount, "2020-01-01", "10:00:00", "ম্যানেজার", old!.created_at, old!.updated_at] },
+    ]);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    const root = await mount();
+    const drawer = () => q('[data-testid="kpi-drawer-cash"]')!.textContent || "";
+    expect(cash()).toContain(money(80000));
+    expect(drawer()).toContain(money(80000)); // no opening cash yet → 0 + 80000
+
+    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    // opening cash 10000 (the cash that was already in the drawer in the morning)
+    await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "10000");
+    await submit(q('[data-testid="opening-form"]')!);
+    expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(10000));
+    expect(drawer()).toContain(money(90000));
+    // changing it replaces (never adds twice)
+    await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "2000");
+    await submit(q('[data-testid="opening-form"]')!);
+    expect(drawer()).toContain(money(82000));
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(1);
+
+    // owner takes 10000 by bKash → drawer −10000, expense total and "today's cash" unchanged
+    const form = q('[data-testid="cash-move-form"]')!;
+    const inputs = form.querySelectorAll<HTMLInputElement>("input");
+    await setValue(inputs[0], "মালিককে বিকাশে পাঠানো হলো");
+    await setValue(inputs[1], "10000");
+    await submit(form);
+    expect(q('[data-testid="expense-today-total"]')!.textContent).toContain(money(20000)); // unchanged
+    expect(cash()).toContain(money(80000)); // unchanged
+    expect(drawer()).toContain(money(72000)); // 2000 + 80000 − 10000
+    const totals = q('[data-testid="cash-move-totals"]')!.textContent || "";
+    expect(totals).toContain(money(10000)); // out today
+    expect(totals).toContain(money(15000)); // still outside, all days: 5000 old + 10000
+    // the old outflow is listed (with its date) but did not touch today's drawer
+    const table = q('[data-testid="cash-move-table"]')!.textContent || "";
+    expect(table).toContain("গতকাল মালিককে নগদ");
+    expect(table).toContain("2020-01-01");
+
+    // 4000 comes back today → recorded on today's date only
+    await click(q('[data-testid="kind-return"]')!);
+    const f2 = q('[data-testid="cash-move-form"]')!;
+    const i2 = f2.querySelectorAll<HTMLInputElement>("input");
+    await setValue(i2[0], "মালিক ফেরত দিলেন");
+    await setValue(i2[1], "4000");
+    await submit(f2);
+    expect(drawer()).toContain(money(76000));
+    expect(expenseCard()).toContain(money(20000));
+    expect((q('[data-testid="cash-move-totals"]')!.textContent || "")).toContain(money(11000)); // still outside 15000−4000
+    // purchases/sales untouched by any of this
+    expect(q(".kpi-card-emerald")!.textContent).toContain(money(100000));
+    await act(async () => { root.unmount(); });
   });
 });
