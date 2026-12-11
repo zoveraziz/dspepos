@@ -178,17 +178,19 @@ describe("Daily Expense UI (real component)", () => {
     const root = await mount();
     const drawer = () => q('[data-testid="kpi-drawer-cash"]')!.textContent || "";
     expect(cash()).toContain(money(80000));
-    expect(drawer()).toContain(money(80000)); // no opening cash yet → 0 + 80000
+    expect(drawer()).toContain(money(80000)); // no opening cash yet → same as cash
 
     await click(byText("button.tab-btn", "দৈনিক খরচ")!);
     // opening cash 10000 (the cash that was already in the drawer in the morning)
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "10000");
     await submit(q('[data-testid="opening-form"]')!);
     expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(10000));
+    expect(cash()).toContain(money(90000)); // opening cash is part of today's cash
     expect(drawer()).toContain(money(90000));
     // changing it replaces (never adds twice)
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "2000");
     await submit(q('[data-testid="opening-form"]')!);
+    expect(cash()).toContain(money(82000));
     expect(drawer()).toContain(money(82000));
     expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(1);
 
@@ -199,8 +201,8 @@ describe("Daily Expense UI (real component)", () => {
     await setValue(inputs[1], "10000");
     await submit(form);
     expect(q('[data-testid="expense-today-total"]')!.textContent).toContain(money(20000)); // unchanged
-    expect(cash()).toContain(money(80000)); // unchanged
-    expect(drawer()).toContain(money(72000)); // 2000 + 80000 − 10000
+    expect(cash()).toContain(money(82000)); // unchanged by cash taken out (2000 opening + 100000 − 20000)
+    expect(drawer()).toContain(money(72000)); // 82000 − 10000
     const totals = q('[data-testid="cash-move-totals"]')!.textContent || "";
     expect(totals).toContain(money(10000)); // out today
     expect(totals).toContain(money(15000)); // still outside, all days: 5000 old + 10000
@@ -246,7 +248,8 @@ describe("Daily Expense UI (real component)", () => {
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "3000");
     await submit(q('[data-testid="opening-form"]')!);
     expect(q('[data-testid="kpi-opening-cash"]')!.textContent).toContain(money(3000));
-    expect(q('[data-testid="kpi-drawer-cash"]')!.textContent).toContain(money(3000 + 0 + 0 - 50 + 0 - 0)); // cash sales 0 (baki) + opening − expense
+    expect(q('[data-testid="kpi-today-cash"]')!.textContent).toContain(money(2950)); // opening 3000 + cash sales 0 (baki) − expense 50
+    expect(q('[data-testid="kpi-drawer-cash"]')!.textContent).toContain(money(2950));
     await act(async () => { root.unmount(); });
 
     // flag OFF: the customers card is back and nothing else changed

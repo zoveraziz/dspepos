@@ -35,25 +35,26 @@ export const isExpenseId = (id: unknown) => entryKind(id) !== null;
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 // Cash that should physically be in the drawer right now (today only):
-//   opening cash + today's cash (see below) − cash taken out today + cash returned today.
+//   today's cash (which already includes the opening cash) − cash taken out today + cash returned today.
 // Money that left on an EARLIER day is not subtracted again (it is already outside the
 // opening cash); it simply stays in the list. When it comes back, only the return day shows it.
-export function computeDrawerCash(opts: { opening: number; todayCash: number; outToday: number; returnedToday: number }): number {
-  return round2(opts.opening + opts.todayCash - opts.outToday + opts.returnedToday);
+export function computeDrawerCash(opts: { todayCash: number; outToday: number; returnedToday: number }): number {
+  return round2(opts.todayCash - opts.outToday + opts.returnedToday);
 }
 
-// Today's cash in the drawer.
-//  - without the Due Ledger:  sales − expenses
-//  - with the Due Ledger:     (sales − credit sales) + baki collected today − expenses
+// "আজকের ক্যাশ":
+//  - without the Due Ledger:  opening cash + sales − expenses
+//  - with the Due Ledger:     opening cash + (sales − credit sales) + baki collected today − expenses
 //    (credit sales are not cash yet; money collected against ANY baki today is cash today)
 // Purchases (মাল ক্রয়) are deliberately NOT part of this: they only concern stock.
 export function computeTodayCash(opts: {
   salesTotal: number;
   expenseTotal: number;
+  openingCash?: number; // the day's "শুরুর ক্যাশ" (0 when not set)
   dueSalesToday?: number; // only when the Due Ledger add-on is ON
   collectedToday?: number;
 }): number {
   const credit = opts.dueSalesToday || 0;
   const collected = opts.collectedToday || 0;
-  return round2(opts.salesTotal - credit + collected - opts.expenseTotal);
+  return round2((opts.openingCash || 0) + opts.salesTotal - credit + collected - opts.expenseTotal);
 }

@@ -30,6 +30,10 @@ describe("computeTodayCash", () => {
   it("a baki given and fully paid the same day nets to the full sale", () => {
     expect(computeTodayCash({ salesTotal: 2000, dueSalesToday: 2000, collectedToday: 2000, expenseTotal: 0 })).toBe(2000);
   });
+  it("opening cash is part of today's cash", () => {
+    expect(computeTodayCash({ openingCash: 2000, salesTotal: 100000, expenseTotal: 20000 })).toBe(82000);
+    expect(computeTodayCash({ openingCash: 500, salesTotal: 10000, dueSalesToday: 2000, collectedToday: 500, expenseTotal: 300 })).toBe(8700);
+  });
   it("can go negative (expense > cash) and rounds to 2 decimals", () => {
     expect(computeTodayCash({ salesTotal: 100, expenseTotal: 150.256 })).toBe(-50.26);
   });
@@ -167,9 +171,9 @@ describe("খরচ_খাতা server sync", () => {
 });
 
 describe("drawer cash", () => {
-  it("opening + cash − out today + returned today (earlier-day outflows are not subtracted again)", () => {
-    expect(computeDrawerCash({ opening: 0, todayCash: 80000, outToday: 10000, returnedToday: 0 })).toBe(70000);
-    expect(computeDrawerCash({ opening: 5000, todayCash: 80000, outToday: 10000, returnedToday: 4000 })).toBe(79000);
+  it("cash (incl. opening) − out today + returned today (earlier-day outflows are not subtracted again)", () => {
+    expect(computeDrawerCash({ todayCash: 80000, outToday: 10000, returnedToday: 0 })).toBe(70000);
+    expect(computeDrawerCash({ todayCash: 85000, outToday: 10000, returnedToday: 4000 })).toBe(79000);
   });
   it("kinds come from the id prefix", () => {
     expect(entryKind("EXP-1")).toBe("EXPENSE");

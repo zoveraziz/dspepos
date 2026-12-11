@@ -1802,6 +1802,7 @@ export default function ShowroomApp() {
   const todayCash = computeTodayCash({
     salesTotal: todaySalesTotal,
     expenseTotal: todayExpenseTotal,
+    openingCash: openingToday ? openingToday.amount : 0,
     dueSalesToday: dueOn ? dueEntries.filter((d) => d.date === expenseToday).reduce((sum, d) => sum + d.amount, 0) : 0,
     collectedToday: dueOn
       ? dueEntries.reduce(
@@ -1811,7 +1812,6 @@ export default function ShowroomApp() {
       : 0,
   });
   const drawerCash = computeDrawerCash({
-    opening: openingToday ? openingToday.amount : 0,
     todayCash,
     outToday,
     returnedToday,
