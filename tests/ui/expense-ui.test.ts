@@ -96,6 +96,9 @@ describe("Daily Expense UI (real component)", () => {
     expect((await dbManager.getTodayPurchases()).reduce((s, p) => s + p.amount, 0)).toBe(400);
     // manager sees no delete button
     expect(document.querySelector("tbody .btn-table-danger")).toBeNull();
+    // the expense list has no time / action columns for the manager: just description + amount
+    const expHeads = Array.from(document.querySelectorAll("table.data-table")).find((t) => (t.textContent || "").includes("খরচের বিবরণ"))!.querySelectorAll("th");
+    expect(Array.from(expHeads).map((h) => h.textContent)).toEqual(["খরচের বিবরণ", "টাকা (৳)"]);
     await act(async () => { root.unmount(); });
   });
 

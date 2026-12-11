@@ -2923,27 +2923,26 @@ export default function ShowroomApp() {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>{t.colTime}</th>
                       <th>{uiLang === "en" ? "Description" : "খরচের বিবরণ"}</th>
                       <th>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</th>
-                      <th className="text-right">{t.colAction}</th>
+                      {/* the delete column exists only for the admin (managers cannot delete) */}
+                      {userRole === "admin" && <th className="text-right" />}
                     </tr>
                   </thead>
                   <tbody>
                     {todayExpenses.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="text-center py-8 text-slate-400">
+                        <td colSpan={userRole === "admin" ? 3 : 2} className="text-center py-8 text-slate-400">
                           {uiLang === "en" ? "No expenses today." : "আজ এখনো কোনো খরচ নেই।"}
                         </td>
                       </tr>
                     ) : (
                       todayExpenses.map((x) => (
                         <tr key={x.id}>
-                          <td className="text-slate-300">{formatDigitString(x.time, digitMode)}</td>
                           <td className="font-medium text-white">{x.description}</td>
                           <td className="font-bold text-orange-400">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</td>
+                          {userRole === "admin" && (
                           <td className="text-right">
-                            {userRole === "admin" && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2963,8 +2962,8 @@ export default function ShowroomApp() {
                               >
                                 🗑️
                               </button>
-                            )}
                           </td>
+                          )}
                         </tr>
                       ))
                     )}
