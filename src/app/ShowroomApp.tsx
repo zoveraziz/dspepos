@@ -1975,12 +1975,20 @@ export default function ShowroomApp() {
             const today = dbManager.getTodayDateString();
             const todayDues = dueEntries.filter((d) => d.date === today);
             const total = todayDues.reduce((sum, d) => sum + d.amount, 0);
+            // baki collected today (any due, old or new): payments stamped with today's date
+            const collected = dueEntries.reduce(
+              (sum, d) => sum + d.payments.filter((p) => p.at.startsWith(today)).reduce((x, p) => x + p.amount, 0),
+              0
+            );
             return (
               <div className="kpi-card kpi-card-rose" data-testid="kpi-today-due">
                 <div className="kpi-label">{uiLang === "en" ? "Today's Credit Sales" : "আজকের বাকি বিক্রি"}</div>
                 <div className="kpi-value kpi-value-rose">{formatCurrency(total, digitMode)}</div>
                 <div className="kpi-label" style={{ marginTop: "0.25rem", marginBottom: 0, fontWeight: 500 }}>
                   {formatCustomerCount(todayDues.length, digitMode, uiLang)}
+                </div>
+                <div className="kpi-label" style={{ marginTop: "0.15rem", marginBottom: 0, fontWeight: 600, color: "#34d399" }} data-testid="kpi-today-collected">
+                  {uiLang === "en" ? "Collected today" : "আজ আদায়"}: {formatCurrency(collected, digitMode)}
                 </div>
               </div>
             );

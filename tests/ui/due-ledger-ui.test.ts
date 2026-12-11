@@ -73,6 +73,7 @@ describe("Due Ledger UI (real component)", () => {
     expect(card.textContent).toContain("আজকের বাকি বিক্রি");
     expect(card.textContent).toContain(formatCurrency(4750, "en").replace(/\s/g, ""));
     expect(document.querySelectorAll(".kpi-card").length).toBe(5);
+    expect(document.querySelector('[data-testid="kpi-today-collected"]')!.textContent).toContain(formatCurrency(0, "en"));
 
     // list shows all 5; sales hold the same 5 amounts
     let text = document.body.textContent || "";
@@ -119,6 +120,8 @@ describe("Due Ledger UI (real component)", () => {
     await setValue(amountInput, "1000");
     await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
     expect(document.body.textContent).toContain("সম্পূর্ণ পরিশোধিত");
+    // Rahim paid 200 + 1000 today → "আজ আদায়" card line = 1200
+    expect(document.querySelector('[data-testid="kpi-today-collected"]')!.textContent).toContain(formatCurrency(1200, "en"));
 
     // close slip → sales untouched by payments
     await click(document.querySelector(".modal-card .modal-close-btn")!);
