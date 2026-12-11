@@ -235,7 +235,11 @@ describe("Daily Expense UI (real component)", () => {
     expect(cards).not.toContain("আজকের কাস্টমার");
     expect(q('[data-testid="kpi-today-due"]')!.textContent).not.toContain("জন");
     expect(q('[data-testid="kpi-today-expense"]')!.textContent).not.toContain("এন্ট্রি");
-    // set the opening cash straight from the card
+    // the card only shows the amount; it is set in the খরচ tab
+    expect(q('[data-testid="kpi-opening-cash"] input')).toBeNull();
+    expect(q('[data-testid="kpi-today-cash"]')!.textContent).not.toContain("বিক্রি − খরচ");
+    expect(q('[data-testid="kpi-today-cash"]')!.textContent).not.toContain("নগদ বিক্রি");
+    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "3000");
     await submit(q('[data-testid="opening-form"]')!);
     expect(q('[data-testid="kpi-opening-cash"]')!.textContent).toContain(money(3000));

@@ -798,10 +798,25 @@ span.mobile-only {
   box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  /* top-aligned (not centred) so every card's label and amount sit at the same height */
+  justify-content: flex-start;
+  text-align: left;
   backdrop-filter: blur(12px);
   transition: transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease;
 }
+
+/* the small extra line under an amount (আজ আদায় / ড্রয়ারে আছে) — same look on every card */
+.kpi-sub {
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+.kpi-sub-green { color: #34d399; }
+.kpi-sub-teal { color: #2dd4bf; }
+[data-theme="light"] .kpi-sub-green { color: #059669; }
+[data-theme="light"] .kpi-sub-teal { color: #0f766e; }
 
 .kpi-card:hover {
   transform: translateY(-2px);

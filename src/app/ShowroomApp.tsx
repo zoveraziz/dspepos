@@ -2133,27 +2133,12 @@ export default function ShowroomApp() {
           </div>
 
           {featureFlags.addon_expense ? (
-            // Daily Expense add-on: this slot shows (and sets) the day's opening cash instead of the customer count
+            // Daily Expense add-on: this slot shows the day's opening cash (it is set in the খরচ tab) instead of the customer count
             <div className="kpi-card kpi-card-amber" data-testid="kpi-opening-cash">
               <div className="kpi-label">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
               <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">
                 {openingToday ? formatCurrency(openingToday.amount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
               </div>
-              <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-1.5 items-center" style={{ marginTop: "0.35rem" }}>
-                <input
-                  ref={openingInputRef}
-                  type="number"
-                  step="any"
-                  min="1"
-                  disabled={userRole === "guest"}
-                  placeholder={uiLang === "en" ? "Amount" : "টাকা"}
-                  className="form-input"
-                  style={{ width: "5.5rem", padding: "0.2rem 0.45rem", fontSize: "0.8rem" }}
-                />
-                <button type="submit" disabled={userRole === "guest"} className="btn-table-action" style={{ padding: "0.2rem 0.55rem", fontSize: "0.75rem" }}>
-                  {openingToday ? (uiLang === "en" ? "Change" : "বদলান") : (uiLang === "en" ? "Set" : "সেট")}
-                </button>
-              </form>
             </div>
           ) : (
             <div className="kpi-card kpi-card-amber">
@@ -2185,7 +2170,7 @@ export default function ShowroomApp() {
               <div className="kpi-card kpi-card-rose" data-testid="kpi-today-due">
                 <div className="kpi-label">{uiLang === "en" ? "Today's Credit Sales" : "আজকের বাকি বিক্রি"}</div>
                 <div className="kpi-value kpi-value-rose">{formatCurrency(total, digitMode)}</div>
-                <div className="kpi-label" style={{ marginTop: "0.15rem", marginBottom: 0, fontWeight: 600, color: "#34d399" }} data-testid="kpi-today-collected">
+                <div className="kpi-sub kpi-sub-green" data-testid="kpi-today-collected">
                   {uiLang === "en" ? "Collected today" : "আজ আদায়"}: {formatCurrency(collected, digitMode)}
                 </div>
               </div>
@@ -2202,12 +2187,7 @@ export default function ShowroomApp() {
               <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
                 <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
                 <div className="kpi-value kpi-value-teal">{formatCurrency(todayCash, digitMode)}</div>
-                <div className="kpi-label" style={{ marginTop: "0.25rem", marginBottom: 0, fontWeight: 500 }}>
-                  {featureFlags.addon_due_ledger
-                    ? (uiLang === "en" ? "cash sales + collected − expense" : "নগদ বিক্রি + আদায় − খরচ")
-                    : (uiLang === "en" ? "sales − expense" : "বিক্রি − খরচ")}
-                </div>
-                <div className="kpi-label" style={{ marginTop: "0.15rem", marginBottom: 0, fontWeight: 700, color: "#2dd4bf" }} data-testid="kpi-drawer-cash">
+                <div className="kpi-sub kpi-sub-teal" data-testid="kpi-drawer-cash">
                   {uiLang === "en" ? "In drawer" : "ড্রয়ারে আছে"}: {formatCurrency(drawerCash, digitMode)}
                 </div>
               </div>
@@ -2855,6 +2835,33 @@ export default function ShowroomApp() {
         {/* DAILY EXPENSE (দৈনিক খরচ) — only for shops with the add-on */}
         {activeTab === "expense" && featureFlags.addon_expense && (
           <div className="space-y-6 w-full">
+            {/* Opening cash of the day (shown on the homepage card) */}
+            <div className="table-card p-4 border-2 border-amber-500/40">
+              <div className="flex flex-wrap items-center gap-3 justify-between">
+                <div data-testid="opening-cash-tab">
+                  <span className="text-slate-400 text-sm">{uiLang === "en" ? "Today's opening cash" : "আজকের শুরুর ক্যাশ"}: </span>
+                  <span className="text-xl font-bold text-amber-400">
+                    {openingToday ? formatCurrency(openingToday.amount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
+                  </span>
+                </div>
+                <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center">
+                  <input
+                    ref={openingInputRef}
+                    type="number"
+                    step="any"
+                    min="1"
+                    disabled={userRole === "guest"}
+                    placeholder={uiLang === "en" ? "Opening cash" : "শুরুর ক্যাশ"}
+                    className="form-input"
+                    style={{ width: "9rem" }}
+                  />
+                  <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
+                    {openingToday ? (uiLang === "en" ? "Change" : "বদলান") : (uiLang === "en" ? "Set" : "সেট করুন")}
+                  </button>
+                </form>
+              </div>
+            </div>
+
             <div className="table-card p-6 border-2 border-orange-500/40">
               <h2 className="table-title mb-1">💸 {uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</h2>
               <div className="mb-4" data-testid="expense-today-total">
