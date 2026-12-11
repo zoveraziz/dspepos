@@ -1941,7 +1941,7 @@ export default function ShowroomApp() {
 
       {/* TOP LIVE KPI DASHBOARD CARDS */}
       <div className="kpi-section">
-        <div className="kpi-grid">
+        <div className={`kpi-grid${featureFlags.addon_due_ledger ? " kpi-grid-5" : ""}`}>
           <div className="kpi-card kpi-card-emerald">
             <div className="kpi-label">{t.kpiSales}</div>
             <div ref={liveTodaySaleRef} className="kpi-value kpi-value-emerald">
@@ -1969,6 +1969,22 @@ export default function ShowroomApp() {
               {formatCurrency(0, digitMode)}
             </div>
           </div>
+
+          {/* 5th card: today's credit (বাকি) sales — only for shops with the Due Ledger add-on */}
+          {featureFlags.addon_due_ledger && (() => {
+            const today = dbManager.getTodayDateString();
+            const todayDues = dueEntries.filter((d) => d.date === today);
+            const total = todayDues.reduce((sum, d) => sum + d.amount, 0);
+            return (
+              <div className="kpi-card kpi-card-rose" data-testid="kpi-today-due">
+                <div className="kpi-label">{uiLang === "en" ? "Today's Credit Sales" : "আজকের বাকি বিক্রি"}</div>
+                <div className="kpi-value kpi-value-rose">{formatCurrency(total, digitMode)}</div>
+                <div className="kpi-label" style={{ marginTop: "0.25rem", marginBottom: 0, fontWeight: 500 }}>
+                  {formatCustomerCount(todayDues.length, digitMode, uiLang)}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 

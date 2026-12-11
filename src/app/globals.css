@@ -833,6 +833,24 @@ span.mobile-only {
   border-left: 4px solid #a855f7;
 }
 
+.kpi-card-rose {
+  border-left: 4px solid #f43f5e;
+}
+
+/* 5th card (আজকের বাকি বিক্রি) — only rendered when the Due Ledger add-on is ON */
+.kpi-grid-5 .kpi-card-rose {
+  grid-column: span 2;
+}
+
+@media (min-width: 768px) {
+  .kpi-grid.kpi-grid-5 {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .kpi-grid-5 .kpi-card-rose {
+    grid-column: auto;
+  }
+}
+
 .kpi-label {
   font-size: 0.84rem;
   font-weight: 600;
@@ -857,6 +875,7 @@ span.mobile-only {
 .kpi-value-blue { color: #60a5fa; }
 .kpi-value-amber { color: #fbbf24; }
 .kpi-value-purple { color: #c084fc; }
+.kpi-value-rose { color: #fb7185; }
 
 /* =========================================================================
    3. NAVIGATION TABS BAR
@@ -3069,7 +3088,8 @@ span.mobile-only {
 [data-theme="obsidian"] .kpi-card-emerald,
 [data-theme="obsidian"] .kpi-card-blue,
 [data-theme="obsidian"] .kpi-card-amber,
-[data-theme="obsidian"] .kpi-card-purple {
+[data-theme="obsidian"] .kpi-card-purple,
+[data-theme="obsidian"] .kpi-card-rose {
   border-left: 1px solid #232938 !important;
   background-color: #121620;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
@@ -3079,6 +3099,7 @@ span.mobile-only {
 [data-theme="obsidian"] .kpi-value-blue { color: #e2e8f0; }
 [data-theme="obsidian"] .kpi-value-amber { color: #e2e8f0; }
 [data-theme="obsidian"] .kpi-value-purple { color: #94a3b8; }
+[data-theme="obsidian"] .kpi-value-rose { color: #fda4af; }
 
 [data-theme="obsidian"] .tab-btn-active {
   color: #34d399 !important;
@@ -3105,7 +3126,8 @@ span.mobile-only {
 [data-theme="light"] .kpi-card-emerald,
 [data-theme="light"] .kpi-card-blue,
 [data-theme="light"] .kpi-card-amber,
-[data-theme="light"] .kpi-card-purple {
+[data-theme="light"] .kpi-card-purple,
+[data-theme="light"] .kpi-card-rose {
   border-left: 1px solid #e2e8f0 !important;
   background-color: #ffffff;
 }
@@ -3124,7 +3146,8 @@ span.mobile-only {
 [data-theme="royal"] .kpi-card-emerald,
 [data-theme="royal"] .kpi-card-blue,
 [data-theme="royal"] .kpi-card-amber,
-[data-theme="royal"] .kpi-card-purple {
+[data-theme="royal"] .kpi-card-purple,
+[data-theme="royal"] .kpi-card-rose {
   border-left: 1px solid #25304d !important;
   background-color: #111930;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);

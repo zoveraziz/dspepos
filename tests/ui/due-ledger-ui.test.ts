@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import ShowroomApp from "@/app/ShowroomApp";
 import { dbManager } from "@/lib/db/db-client";
+import { formatCurrency } from "@/lib/i18n";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -65,6 +66,13 @@ describe("Due Ledger UI (real component)", () => {
       await setValue(inputs[1], amt);
       await submit(inputs[0].closest("form")!);
     }
+
+    // homepage 5th card shows today's baki total (500+1200+300+750+2000 = 4750) and 5 customers
+    const card = document.querySelector('[data-testid="kpi-today-due"]')!;
+    expect(card).toBeTruthy();
+    expect(card.textContent).toContain("আজকের বাকি বিক্রি");
+    expect(card.textContent).toContain(formatCurrency(4750, "en").replace(/\s/g, ""));
+    expect(document.querySelectorAll(".kpi-card").length).toBe(5);
 
     // list shows all 5; sales hold the same 5 amounts
     let text = document.body.textContent || "";
@@ -154,6 +162,8 @@ describe("Due Ledger UI (real component)", () => {
     await act(async () => { root.render(React.createElement(ShowroomApp)); });
     await wait(400);
     expect(byText("button.tab-btn", "বাকি খাতা")).toBeUndefined();
+    expect(document.querySelector('[data-testid="kpi-today-due"]')).toBeNull();
+    expect(document.querySelectorAll(".kpi-card").length).toBe(4); // untouched 4-card homepage
     await act(async () => { root.unmount(); });
   });
 });
