@@ -17,11 +17,21 @@ async function mount() {
   await wait(400);
   return root;
 }
+// icon only (no text) and sits in the footer next to "Install App", not in the sales table header
+function checkPlacement() {
+  const btn = document.querySelector<HTMLElement>('[data-testid="whatsapp-summary-btn"]')!;
+  expect(btn.closest("footer")).not.toBeNull();
+  expect((btn.textContent || "").trim()).toBe("");
+  expect(btn.querySelector("svg")).not.toBeNull();
+  expect(btn.previousElementSibling?.className).toContain("footer-link-install");
+  expect(document.querySelector(".table-header-total")).toBeNull();
+}
 async function sendAndRead(): Promise<string> {
   const open = vi.fn();
   (window as any).open = open;
-  const btn = document.querySelector<HTMLElement>(".btn-share-whatsapp")!;
+  const btn = document.querySelector<HTMLElement>('[data-testid="whatsapp-summary-btn"]')!;
   expect(btn).not.toBeNull();
+  checkPlacement();
   await act(async () => { btn.click(); });
   await wait(200);
   expect(open).toHaveBeenCalledTimes(1);

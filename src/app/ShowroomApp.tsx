@@ -2338,22 +2338,6 @@ export default function ShowroomApp() {
                 <div>
                   <h2 className="table-title">{t.tableSalesTitle}</h2>
                 </div>
-                <div className="table-header-right">
-                  <button
-                    type="button"
-                    onClick={handleShareWhatsApp}
-                    className="btn-share-whatsapp cursor-pointer"
-                    title={uiLang === "en" ? "Share today's closing summary to WhatsApp" : "আজকের দিনের মোট হিসাব হোয়াটসঅ্যাপে পাঠান"}
-                  >
-                    <span>📲</span> <span>{t.shareWhatsAppBtn}</span>
-                  </button>
-                  <div className="table-header-total">
-                    <span className="table-header-total-label">{t.tableGrandTotalLabel}</span>
-                    <span ref={tableTotalSaleRef} className="table-header-total-amount">
-                      {formatCurrency(0, digitMode)}
-                    </span>
-                  </div>
-                </div>
               </div>
 
               <div className="table-wrapper">
@@ -3590,6 +3574,18 @@ export default function ShowroomApp() {
             >
               <span>📲</span>
               <span>{isStandaloneApp ? (uiLang === "en" ? "App Installed" : "অ্যাপ ইনস্টলড") : (uiLang === "en" ? "Install App" : "অ্যাপ ইনস্টল")}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="whatsapp-summary-btn"
+              onClick={handleShareWhatsApp}
+              className="footer-link-pill footer-link-whatsapp cursor-pointer"
+              aria-label={uiLang === "en" ? "Send today's summary on WhatsApp" : "আজকের হিসাব হোয়াটসঅ্যাপে পাঠান"}
+              title={uiLang === "en" ? "Send today's summary on WhatsApp" : "আজকের হিসাব হোয়াটসঅ্যাপে পাঠান"}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-2.9-.4-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.200 8.200 0 1 1 12 20.200zm4.500-6.100c-.2-.1-1.500-.7-1.700-.8-.2-.1-.4-.1-.6.1-.2.2-.7.8-.8 1-.1.2-.3.2-.5.1-.8-.4-1.600-.9-2.200-1.600-.6-.6-1-1.300-1.200-1.600-.1-.2 0-.4.1-.5l.4-.4c.1-.1.1-.3.2-.4.1-.1 0-.3 0-.4l-.8-1.800c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.7.3-.2.3-.9.9-.9 2.200s.9 2.500 1 2.700c.1.2 1.800 2.800 4.400 3.900 1.600.7 2.200.7 3 .6.500-.1 1.500-.6 1.700-1.200.2-.6.2-1.100.2-1.200-.1-.1-.2-.2-.5-.3z" />
+              </svg>
             </button>
             <a
               href={`https://api.whatsapp.com/send?text=${encodeURIComponent(
