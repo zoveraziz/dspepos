@@ -102,7 +102,7 @@ export function buildDailyReport(i: DailyReportInput): string {
 
     lines.push(
       bar,
-      `🏦 *${L("শুরুর ক্যাশ", "Opening Cash")}:* ${m(totalOpening)}`,
+      `🏦 *${L("দোকান শুরুর ক্যাশ", "Shop Opening Cash")}:* ${m(totalOpening)}`,
       ...(receivableTotal > 0 ? [`   ${L("এখনো পাওনা (শুরুর)", "Opening receivables still due")}: ${m(receivableRemaining)}`] : []),
       `🧾 *${L("আজকের মোট খরচ", "Total Expenses")}:* ${m(totalExpense)}`,
       ...listBlock(`${L("খরচের বিবরণ", "Expense details")}:`, expenseList),

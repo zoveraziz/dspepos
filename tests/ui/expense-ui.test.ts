@@ -514,3 +514,33 @@ describe("ক্যাশ সামারী page: শুরুর ক্যা�
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 });
+
+describe("দোকান শুরুর ক্যাশ = নগদ ক্যাশ + পাওনা ক্যাশ", () => {
+  it("350000 নগদ + 150000 পাওনা = 500000 মোট (3 = 1 + 2)", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    const root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    const box = q('[data-testid="cash-box-tab"]')!;
+    expect(box.querySelector("h2")!.textContent).toContain("দোকান শুরুর ক্যাশ");
+    await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "350000");
+    await submit(q('[data-testid="opening-form"]')!);
+    for (const [name, amt] of [["মাসুদ সাহেব", "50000"], ["করিম সাহেব", "100000"]] as const) {
+      const f = q('[data-testid="recv-form"]')!;
+      const i = f.querySelectorAll<HTMLInputElement>("input");
+      await setValue(i[0], name);
+      await setValue(i[1], amt);
+      await submit(f);
+    }
+    expect(box.querySelector('[data-testid="opening-cash-view"]')!.textContent).toContain(money(350000)); // 1. নগদ ক্যাশ
+    expect(q('[data-testid="recv-total"]')!.textContent).toContain(money(150000)); // 2. পাওনা ক্যাশ
+    expect(q('[data-testid="opening-total"]')!.textContent).toContain(money(500000)); // 3. মোট = 1 + 2
+    const labels = Array.from(box.querySelectorAll(".text-slate-400.text-sm")).map((e) => (e.textContent || "").trim());
+    expect(labels[0]).toContain("1.");
+    expect(labels[1]).toContain("2.");
+    expect(labels[2]).toContain("3.");
+    await act(async () => { root.unmount(); });
+  });
+});

@@ -2291,7 +2291,7 @@ export default function ShowroomApp() {
             <>
             {/* one box: শুরুর ক্যাশ with হ্যান্ড ক্যাশ (running balance) underneath — never reset at day end */}
             <div className="kpi-card kpi-card-amber" data-testid="kpi-cash-box">
-              <div className="kpi-label">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
+              <div className="kpi-label">{uiLang === "en" ? "Shop Opening Cash" : "দোকান শুরুর ক্যাশ"}</div>
               <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">
                 {openingId || receivableTotal > 0 ? formatCurrency(totalOpening, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
               </div>
@@ -3262,74 +3262,76 @@ export default function ShowroomApp() {
 
             {/* শুরুর ক্যাশ — the business's opening cash = নগদ (cash in hand) + পাওনা (what others owe, e.g. মাসুদ সাহেব) */}
             <div className="table-card p-4 border-2 border-amber-500/40" data-testid="cash-box-tab">
-              <h2 className="table-title mb-3">🏦 {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</h2>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <h2 className="table-title mb-3">🏦 {uiLang === "en" ? "Shop Opening Cash" : "দোকান শুরুর ক্যাশ"}</h2>
+              <div className="grid gap-4 sm:grid-cols-3">
+                {/* 1. নগদ ক্যাশ: typed once; a manager cannot change or delete it, only an admin can delete */}
+                <div data-testid="opening-cash-input">
+                  <div className="text-slate-400 text-sm mb-1">1. {uiLang === "en" ? "Cash in hand (written once)" : "নগদ ক্যাশ (লিখে দিতে হবে)"}</div>
+                  {openingId ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xl font-bold text-amber-300" data-testid="opening-cash-view">{formatCurrency(openingAmount, digitMode)}</span>
+                      {userRole === "admin" && (
+                        <button
+                          type="button"
+                          data-testid="opening-delete"
+                          onClick={() => {
+                            setDeletePinInput("");
+                            setDeletePinError("");
+                            setPendingDeleteAction({
+                              type: "expense",
+                              recordId: openingId,
+                              summary:
+                                uiLang === "en"
+                                  ? `Delete the opening cash in hand (${formatCurrency(openingAmount, digitModeRef.current)}). Hand Cash will start over from the next opening cash.`
+                                  : `শুরুর নগদ ক্যাশ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন। নতুন শুরুর ক্যাশ দিলে হ্যান্ড ক্যাশের হিসাব সেখান থেকে নতুন করে শুরু হবে।`,
+                            });
+                          }}
+                          className="btn-table-danger"
+                          title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                        >
+                          🗑️
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center">
+                      <input
+                        ref={openingInputRef}
+                        type="number"
+                        step="any"
+                        min="1"
+                        disabled={userRole === "guest"}
+                        placeholder={uiLang === "en" ? "e.g. 350000" : "যেমন: 350000"}
+                        className="form-input"
+                        style={{ width: "9rem" }}
+                      />
+                      <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
+                        {uiLang === "en" ? "Set" : "সেট করুন"}
+                      </button>
+                    </form>
+                  )}
+                </div>
+                {/* 2. পাওনা ক্যাশ: what others owe the shop = the entries written in the table below */}
+                <div data-testid="recv-total-box">
+                  <div className="text-slate-400 text-sm mb-1">2. {uiLang === "en" ? "Receivable cash (written below)" : "পাওনা ক্যাশ (নিচে লিখে দিতে হবে)"}</div>
+                  <div className="text-xl font-bold text-amber-300" data-testid="recv-total">{formatCurrency(receivableTotal, digitMode)}</div>
+                </div>
+                {/* 3. মোট শুরুর ক্যাশ = 1 + 2 */}
                 <div data-testid="opening-cash-tab">
-                  <div className="text-slate-400 text-sm">1. {uiLang === "en" ? "Opening Cash (total)" : "শুরুর ক্যাশ (মোট)"}</div>
+                  <div className="text-slate-400 text-sm mb-1">3. {uiLang === "en" ? "Total opening cash (1 + 2)" : "মোট শুরুর ক্যাশ (১ + ২)"}</div>
                   <div className="text-xl font-bold text-amber-400" data-testid="opening-total">
                     {openingId || receivableTotal > 0 ? formatCurrency(totalOpening, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
                   </div>
-                  <div className="text-slate-400 text-xs">
-                    {uiLang === "en" ? "Cash in hand" : "নগদ"}: {formatCurrency(openingAmount, digitMode)} + {uiLang === "en" ? "Receivable" : "পাওনা"}: {formatCurrency(receivableTotal, digitMode)}
-                  </div>
-                </div>
-                <div data-testid="hand-cash-tab">
-                  <div className="text-slate-400 text-sm">2. {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}</div>
-                  <div className="text-xl font-bold text-teal-400">{formatCurrency(handCash, digitMode)}</div>
                 </div>
               </div>
-
-              {/* cash in hand at the start: typed once; a manager cannot change or delete it, only an admin can delete */}
-              <div className="mt-4" data-testid="opening-cash-input">
-                <div className="text-slate-300 text-sm mb-1">{uiLang === "en" ? "Cash in hand at the start (৳)" : "শুরুতে হাতে নগদ কত টাকা (৳)"}</div>
-                {openingId ? (
-                  <div className="flex items-center gap-2">
-                    <span className="text-lg font-bold text-amber-300" data-testid="opening-cash-view">{formatCurrency(openingAmount, digitMode)}</span>
-                    {userRole === "admin" && (
-                      <button
-                        type="button"
-                        data-testid="opening-delete"
-                        onClick={() => {
-                          setDeletePinInput("");
-                          setDeletePinError("");
-                          setPendingDeleteAction({
-                            type: "expense",
-                            recordId: openingId,
-                            summary:
-                              uiLang === "en"
-                                ? `Delete the opening cash in hand (${formatCurrency(openingAmount, digitModeRef.current)}). Hand Cash will start over from the next opening cash.`
-                                : `শুরুর নগদ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন। নতুন শুরুর ক্যাশ দিলে হ্যান্ড ক্যাশের হিসাব সেখান থেকে নতুন করে শুরু হবে।`,
-                          });
-                        }}
-                        className="btn-table-danger"
-                        title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
-                      >
-                        🗑️
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center">
-                    <input
-                      ref={openingInputRef}
-                      type="number"
-                      step="any"
-                      min="1"
-                      disabled={userRole === "guest"}
-                      placeholder={uiLang === "en" ? "e.g. 100000" : "যেমন: 100000"}
-                      className="form-input"
-                      style={{ width: "10rem" }}
-                    />
-                    <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
-                      {uiLang === "en" ? "Set" : "সেট করুন"}
-                    </button>
-                  </form>
-                )}
+              <div className="mt-3" data-testid="hand-cash-tab">
+                <span className="text-slate-400 text-sm">{uiLang === "en" ? "Hand Cash (now)" : "হ্যান্ড ক্যাশ (এখন)"}: </span>
+                <span className="text-lg font-bold text-teal-400">{formatCurrency(handCash, digitMode)}</span>
               </div>
 
               {/* শুরুর পাওনা: who owes the shop how much at the start (e.g. মাসুদ সাহেব 50,000) */}
               <div className="mt-5">
-                <div className="text-slate-300 text-sm mb-2">{uiLang === "en" ? "Opening receivables — who owes the shop" : "শুরুর পাওনা — কার কাছে কত টাকা পাওনা"}</div>
+                <div className="text-slate-300 text-sm mb-2">2. {uiLang === "en" ? "Receivable cash — who owes the shop how much" : "পাওনা ক্যাশ — কার কাছে কত টাকা পাওনা"}</div>
                 <form onSubmit={handleRecvSubmit} data-testid="recv-form" className="flex flex-wrap gap-2 items-end mb-3">
                   <div className="form-group" style={{ margin: 0 }}>
                     <label>{uiLang === "en" ? "Name" : "নাম"}</label>
