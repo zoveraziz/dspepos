@@ -537,10 +537,13 @@ describe("দোকান শুরুর ক্যাশ = নগদ ক্য�
     expect(box.querySelector('[data-testid="opening-cash-view"]')!.textContent).toContain(money(350000)); // 1. নগদ ক্যাশ
     expect(q('[data-testid="recv-total"]')!.textContent).toContain(money(150000)); // 2. পাওনা ক্যাশ
     expect(q('[data-testid="opening-total"]')!.textContent).toContain(money(500000)); // 3. মোট = 1 + 2
-    const labels = Array.from(box.querySelectorAll(".text-slate-400.text-sm")).map((e) => (e.textContent || "").trim());
+    const labels = Array.from(box.querySelectorAll(".kpi-card .kpi-label")).map((e) => (e.textContent || "").trim());
     expect(labels[0]).toContain("1.");
     expect(labels[1]).toContain("2.");
     expect(labels[2]).toContain("3.");
+    expect(labels[3]).toContain("4.");
+    expect(box.querySelectorAll(".kpi-card").length).toBe(4); // 4 boxes like the homepage
+    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(350000)); // 350000 in hand; the পাওনা is not cash yet
     await act(async () => { root.unmount(); });
   });
 });
