@@ -45,13 +45,18 @@ describe("Daily Expense UI (real component)", () => {
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 
-  it("flag OFF: no tab, still exactly the 4 original cards", async () => {
+  it("always ON for every shop: even if settings say OFF (or nothing is saved) the tab + cards show", async () => {
     await dbManager.clearAllData();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: false }));
-    const root = await mount();
-    expect(byText("button.tab-btn", "দৈনিক খরচ")).toBeUndefined();
-    expect(q('[data-testid="kpi-today-cash"]')).toBeNull();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(4);
+    let root = await mount();
+    expect(byText("button.tab-btn", "দৈনিক খরচ")).toBeDefined();
+    expect(q('[data-testid="kpi-today-cash"]')).not.toBeNull();
+    expect(document.querySelectorAll(".kpi-card").length).toBe(6);
+    await act(async () => { root.unmount(); });
+    localStorage.removeItem("dsp_feature_flags");
+    root = await mount();
+    expect(byText("button.tab-btn", "দৈনিক খরচ")).toBeDefined();
+    expect(document.querySelectorAll(".kpi-card").length).toBe(6);
     await act(async () => { root.unmount(); });
   });
 
@@ -250,14 +255,6 @@ describe("Daily Expense UI (real component)", () => {
     expect(q('[data-testid="kpi-opening-cash"]')!.textContent).toContain(money(3000));
     expect(q('[data-testid="kpi-today-cash"]')!.textContent).toContain(money(2950)); // opening 3000 + cash sales 0 (baki) − expense 50
     expect(q('[data-testid="kpi-drawer-cash"]')!.textContent).toContain(money(2950));
-    await act(async () => { root.unmount(); });
-
-    // flag OFF: the customers card is back and nothing else changed
-    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: false }));
-    root = await mount();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(4);
-    expect(document.querySelector(".kpi-grid")!.textContent).toContain("আজকের কাস্টমার");
-    expect(q('[data-testid="kpi-opening-cash"]')).toBeNull();
     await act(async () => { root.unmount(); });
   });
 });

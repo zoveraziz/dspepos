@@ -72,7 +72,7 @@ describe("Due Ledger UI (real component)", () => {
     expect(card).toBeTruthy();
     expect(card.textContent).toContain("আজকের বাকি বিক্রি");
     expect(card.textContent).toContain(formatCurrency(4750, "en").replace(/\s/g, ""));
-    expect(document.querySelectorAll(".kpi-card").length).toBe(5);
+    expect(document.querySelectorAll(".kpi-card").length).toBe(7);
     expect(document.querySelector('[data-testid="kpi-today-collected"]')!.textContent).toContain(formatCurrency(0, "en"));
 
     // list shows all 5; sales hold the same 5 amounts
@@ -166,7 +166,7 @@ describe("Due Ledger UI (real component)", () => {
     await wait(400);
     expect(byText("button.tab-btn", "বাকি খাতা")).toBeUndefined();
     expect(document.querySelector('[data-testid="kpi-today-due"]')).toBeNull();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(4); // untouched 4-card homepage
+    expect(document.querySelectorAll(".kpi-card").length).toBe(6); // 4 core cards (customers swapped for opening cash) + 2 expense cards, no baki card
     await act(async () => { root.unmount(); });
   });
 });

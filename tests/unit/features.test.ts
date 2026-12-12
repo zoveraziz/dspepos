@@ -14,8 +14,14 @@ describe("normalizeFeatureFlags", () => {
   });
 
   it("accepts the Google-Sheet ON/OFF string convention", () => {
-    expect(normalizeFeatureFlags({ addon_expense: "ON" }).addon_expense).toBe(true);
-    expect(normalizeFeatureFlags({ addon_expense: "OFF" }).addon_expense).toBe(false);
+    expect(normalizeFeatureFlags({ addon_due_ledger: "ON" }).addon_due_ledger).toBe(true);
+    expect(normalizeFeatureFlags({ addon_due_ledger: "OFF" }).addon_due_ledger).toBe(false);
+  });
+
+  it("দৈনিক খরচ is always ON, whatever the settings say", () => {
+    expect(normalizeFeatureFlags().addon_expense).toBe(true);
+    expect(normalizeFeatureFlags({ addon_expense: "OFF" }).addon_expense).toBe(true);
+    expect(normalizeFeatureFlags({ addon_expense: false }).addon_expense).toBe(true);
   });
 
   it("accepts the Bengali চালু/বন্ধ convention", () => {

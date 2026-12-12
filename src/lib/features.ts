@@ -17,7 +17,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   purchase_tab: true,
   monthly_tab: true,
   addon_due_ledger: false,
-  addon_expense: false,
+  addon_expense: true, // দৈনিক খরচ is now part of the core app: ON for every shop, no switch
   addon_multi_counter: false,
 };
 
@@ -64,16 +64,6 @@ export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
     defaultOn: false,
   },
   {
-    key: "addon_expense",
-    icon: "💸",
-    labelBn: "দৈনিক খরচ (অ্যাড-অন ২)",
-    labelEn: "Daily Expense (Add-on 2)",
-    descBn: "বাই-ডিফল্ট OFF — প্রিমিয়াম ক্লায়েন্টের জন্য ON রাখুন",
-    descEn: "Default OFF — turn ON for clients who unlock Daily Expense",
-    category: "addon",
-    defaultOn: false,
-  },
-  {
     key: "addon_multi_counter",
     icon: "🖥️",
     labelBn: "মাল্টি-কাউন্টার (অ্যাড-অন ৩)",
@@ -101,5 +91,7 @@ export function normalizeFeatureFlags(raw?: Record<string, any> | null): Feature
       }
     }
   }
+  // দৈনিক খরচ is always ON for every shop (nothing in settings / the Sheet can switch it off).
+  merged.addon_expense = true;
   return merged;
 }

@@ -210,7 +210,7 @@ function ensureSheets(ss) {
         ["মাল ক্রয় এন্ট্রি মেনু", "ON", "purchase_tab", "কোর মেনু (ডিফল্ট ON) — OFF লিখলে মেনুটি লুকিয়ে যাবে"],
         ["মাসের হিসাব ও স্টক মেনু", "ON", "monthly_tab", "কোর মেনু (ডিফল্ট ON) — OFF লিখলে মেনুটি লুকিয়ে যাবে"],
         ["বাকি খাতা (অ্যাড-অন ১)", "OFF", "addon_due_ledger", "নতুন মডিউল (ডিফল্ট OFF) — ক্লায়েন্ট নিলে ON লিখুন"],
-        ["দৈনিক খরচ (অ্যাড-অন ২)", "OFF", "addon_expense", "নতুন মডিউল (ডিফল্ট OFF) — ক্লায়েন্ট নিলে ON লিখুন"],
+        ["দৈনিক খরচ", "ON", "addon_expense", "সব দোকানের জন্য সবসময় চালু — এখানে বদলালে কিছু হবে না"],
         ["মাল্টি-কাউন্টার (অ্যাড-অন ৩)", "OFF", "addon_multi_counter", "নতুন মডিউল (ডিফল্ট OFF) — বড় শোরুমে ON লিখুন"]
       ];
       settingsSheet.getRange(7, 1, defaultFeatureRows.length, 4).setValues(defaultFeatureRows);
@@ -265,7 +265,7 @@ function readFeatureFlags(settingsSheet) {
     purchase_tab: true,
     monthly_tab: true,
     addon_due_ledger: false,
-    addon_expense: false,
+    addon_expense: true,
     addon_multi_counter: false
   };
   try {

@@ -277,7 +277,7 @@ class SyncEngine {
       // Same for the দৈনিক খরচ (expense) add-on and its খরচ_খাতা tab.
       let expenseFlagOn = false;
       try {
-        expenseFlagOn = Boolean(JSON.parse(localStorage.getItem("dsp_feature_flags") || "{}").addon_expense);
+        expenseFlagOn = normalizeFeatureFlags(JSON.parse(localStorage.getItem("dsp_feature_flags") || "{}")).addon_expense;
       } catch {}
       const wantExpense =
         isSheets &&

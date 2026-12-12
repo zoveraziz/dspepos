@@ -47,7 +47,7 @@ describe("WhatsApp daily summary button (real component)", () => {
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 
-  it("add-ons OFF → classic summary; ON → full sales, baki, expense, cash, drawer details", async () => {
+  it("baki OFF → no baki lines; baki ON → baki lines added; expense/drawer always included", async () => {
     await dbManager.clearAllData();
     await dbManager.addSale(1000);
     await dbManager.addPurchase(400, "mal");
@@ -55,7 +55,7 @@ describe("WhatsApp daily summary button (real component)", () => {
     let root = await mount();
     let msg = await sendAndRead();
     expect(msg).toContain("আজকের মোট বিক্রি");
-    expect(msg).not.toContain("ড্রয়ার");
+    expect(msg).toContain("ড্রয়ারে আছে");
     expect(msg).not.toContain("বাকি");
     await act(async () => { root.unmount(); });
 
