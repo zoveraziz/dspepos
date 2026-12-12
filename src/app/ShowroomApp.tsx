@@ -1979,6 +1979,8 @@ export default function ShowroomApp() {
     returned: 0,
   });
   const todayHandCash = computeHandCash({ openingCash: 0, sales: todayNet, expenses: 0, out: outToday, returned: returnedToday + recvPaidToday });
+  const todaySalesPart = Math.round((todayNet + todayExpenseTotal + Number.EPSILON) * 100) / 100; // today's sales (cash part) for the breakdown line
+  const todayBackIn = Math.round((returnedToday + recvPaidToday + Number.EPSILON) * 100) / 100;
   // basic cards: sales, purchase, expense; the extra ones (cash box, opening stock, remaining stock, today's cash, baki) only when shown
   const showExtraCards = showHomeExtraCards();
   const kpiCount = showExtraCards ? 7 + (dueOn ? 1 : 0) : 3;
@@ -3124,12 +3126,17 @@ export default function ShowroomApp() {
                 <div className="kpi-card kpi-card-teal" data-testid="today-cash-box">
                   <div className="kpi-label">1. {uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
                   <div className="kpi-value kpi-value-teal" data-testid="today-cash-value">{formatCurrency(todayNet, digitMode)}</div>
-                  <div className="kpi-sub kpi-sub-teal">{uiLang === "en" ? "sales − expenses" : "আজকের বিক্রি − আজকের খরচ"}</div>
+                  <div className="kpi-sub kpi-sub-teal" data-testid="today-cash-calc">
+                    {uiLang === "en" ? "Sales" : "আজকের বিক্রি"} {formatCurrency(todaySalesPart, digitMode)} − {uiLang === "en" ? "Expense" : "আজকের খরচ"} {formatCurrency(todayExpenseTotal, digitMode)}
+                  </div>
                 </div>
                 <div className="kpi-card kpi-card-amber" data-testid="today-hand-cash-box">
                   <div className="kpi-label">2. {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}</div>
                   <div className="kpi-value kpi-value-amber" data-testid="today-hand-cash-value">{formatCurrency(todayHandCash, digitMode)}</div>
-                  <div className="kpi-sub kpi-sub-teal">{uiLang === "en" ? "today's cash − taken out today" : "আজকের ক্যাশ − আজ বের হয়েছে"}</div>
+                  <div className="kpi-sub kpi-sub-teal" data-testid="today-hand-cash-calc">
+                    {uiLang === "en" ? "Today's cash" : "আজকের ক্যাশ"} {formatCurrency(todayNet, digitMode)} − {uiLang === "en" ? "taken out" : "আজ বের হয়েছে"} {formatCurrency(outToday, digitMode)}
+                    {todayBackIn > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(todayBackIn, digitMode)}</>}
+                  </div>
                 </div>
               </div>
               <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1" data-testid="cash-move-totals">

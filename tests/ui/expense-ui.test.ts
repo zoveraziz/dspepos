@@ -554,3 +554,31 @@ describe("দোকান শুরুর ক্যাশ = নগদ ক্য�
     await act(async () => { root.unmount(); });
   });
 });
+
+describe("ক্যাশ সামারী boxes: the owner's example", () => {
+  it("বিক্রি 1500, খরচ 100, বের 100 → আজকের ক্যাশ 1400, আজকের হ্যান্ড ক্যাশ 1300; with no খরচ আজকের ক্যাশ = 1500", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.addSale(1500);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    let root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(1500)); // 1500 − 0
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(1500));
+    await act(async () => { root.unmount(); });
+
+    await dbManager.addExpense("চা", 100);
+    await dbManager.addLoanOut("মালিক", "", 100);
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(1400)); // 1500 − 100
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(1300)); // 1400 − 100
+    // each box shows its calculation
+    const c1 = q('[data-testid="today-cash-calc"]')!.textContent || "";
+    expect(c1).toContain(money(1500)); expect(c1).toContain(money(100)); // বিক্রি 1500 − খরচ 100
+    const c2 = q('[data-testid="today-hand-cash-calc"]')!.textContent || "";
+    expect(c2).toContain(money(1400)); expect(c2).toContain(money(100)); // আজকের ক্যাশ 1400 − বের 100
+    await act(async () => { root.unmount(); });
+  });
+});
