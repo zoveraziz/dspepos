@@ -37,13 +37,15 @@ export function _resetExpenseEnsureCacheForTests() {
   ensured.clear();
 }
 
-// Totals in ROW 1 with whole-column refs (a range like D2:D drifts when rows are inserted).
-// Each total only adds up its own kind (column H), so cash taken out of the drawer is never
-// mixed into "মোট খরচ".
-const TOTALS_ROW = [
-  "মোট খরচ", `=SUMIF(H:H,"${KIND_LABEL.EXPENSE}",D:D)`,
-  "ড্রয়ারের বাইরে", `=SUMIF(H:H,"${KIND_LABEL.OUT}",D:D)`,
-  "ড্রয়ারে ফেরত", `=SUMIF(H:H,"${KIND_LABEL.RETURN}",D:D)`,
+// Totals sit in J:L with the label in row 1 and the amount right UNDER it (row 2), using
+// whole-column refs (a range like D2:D drifts when rows are inserted). Each total only adds up
+// its own kind (column H), so cash taken out of the drawer is never mixed into "মোট খরচ".
+// Rows are only ever appended / deleted inside columns A:H (see syncExpenses), so J:L never move.
+const TOTALS_LABELS = ["মোট খরচ", "ড্রয়ারের বাইরে", "ড্রয়ারে ফেরত"];
+const TOTALS_FORMULAS = [
+  `=SUMIF(H:H,"${KIND_LABEL.EXPENSE}",D:D)`,
+  `=SUMIF(H:H,"${KIND_LABEL.OUT}",D:D)`,
+  `=SUMIF(H:H,"${KIND_LABEL.RETURN}",D:D)`,
 ];
 
 async function ensureTotals(sheetId: string, force: boolean): Promise<void> {
@@ -51,17 +53,22 @@ async function ensureTotals(sheetId: string, force: boolean): Promise<void> {
   if (!force) {
     const cur = await sheets.spreadsheets.values.get({
       spreadsheetId: sheetId,
-      range: `${TABS.EXPENSE}!J1:O1`,
+      range: `${TABS.EXPENSE}!J1:O2`,
       valueRenderOption: "FORMULA",
     });
-    const row = (cur.data.values && cur.data.values[0]) || [];
-    if (row[1] === TOTALS_ROW[1] && row[3] === TOTALS_ROW[3] && row[5] === TOTALS_ROW[5]) return;
+    const [r1 = [], r2 = []] = cur.data.values || [];
+    const same =
+      TOTALS_LABELS.every((l, i) => r1[i] === l) &&
+      TOTALS_FORMULAS.every((f, i) => r2[i] === f) &&
+      [3, 4, 5].every((i) => !String(r1[i] ?? "").trim() && !String(r2[i] ?? "").trim());
+    if (same) return;
   }
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
-    range: `${TABS.EXPENSE}!J1:O1`,
+    range: `${TABS.EXPENSE}!J1:O2`,
     valueInputOption: "USER_ENTERED",
-    requestBody: { values: [TOTALS_ROW] },
+    // (M:O held the first layout's side-by-side totals: blanked)
+    requestBody: { values: [[...TOTALS_LABELS, "", "", ""], [...TOTALS_FORMULAS, "", "", ""]] },
   });
 }
 
@@ -223,8 +230,10 @@ export async function syncExpenses(
       const requests: sheets_v4.Schema$Request[] = [...deletions]
         .sort((a, b) => b - a)
         .map((row) => ({
-          deleteDimension: {
-            range: { sheetId: sheetNumericId as number, dimension: "ROWS", startIndex: row - 1, endIndex: row },
+          // delete the row's cells in A:H only and pull the rows below up; J:L (the totals) stay put
+          deleteRange: {
+            range: { sheetId: sheetNumericId as number, startRowIndex: row - 1, endRowIndex: row, startColumnIndex: 0, endColumnIndex: 8 },
+            shiftDimension: "ROWS",
           },
         }));
       await sheets.spreadsheets.batchUpdate({ spreadsheetId: sheetId, requestBody: { requests } });
@@ -234,7 +243,7 @@ export async function syncExpenses(
         spreadsheetId: sheetId,
         range: RANGE,
         valueInputOption: "RAW",
-        insertDataOption: "INSERT_ROWS",
+        // (not INSERT_ROWS: inserting whole rows would push the totals in J:L down)
         requestBody: { values: appends },
       });
     }

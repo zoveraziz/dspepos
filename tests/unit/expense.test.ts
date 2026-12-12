@@ -163,11 +163,15 @@ describe("খরচ_খাতা server sync", () => {
     await syncExpenses(SHEET, [m, exp("EXP-2", "চা", 100)], false);
     await syncExpenses(SHEET, [m], false); // retried push
     expect(rows().length).toBe(3);
-    expect(rows()[0].slice(9, 15)).toEqual([
-      "মোট খরচ", '=SUMIF(H:H,"খরচ",D:D)', "ড্রয়ারের বাইরে", '=SUMIF(H:H,"ড্রয়ারের বাইরে",D:D)', "ড্রয়ারে ফেরত", '=SUMIF(H:H,"ড্রয়ারে ফেরত",D:D)',
-    ]);
+    // label in row 1, the amount (formula) right UNDER it in row 2, for all three totals
+    expect(rows()[0].slice(9, 15)).toEqual(["মোট খরচ", "ড্রয়ারের বাইরে", "ড্রয়ারে ফেরত", "", "", ""]);
+    const formulas = ['=SUMIF(H:H,"খরচ",D:D)', '=SUMIF(H:H,"ড্রয়ারের বাইরে",D:D)', '=SUMIF(H:H,"ড্রয়ারে ফেরত",D:D)'];
+    expect(rows()[1].slice(9, 12)).toEqual(formulas);
     await syncExpenses(SHEET, [{ ...exp("EXP-1", "", 0), action: "DELETE" as const, payload: { kind: "EXPENSE", id: "EXP-1" } }], false);
     expect(rows().map((r) => r[6])).toEqual(["আইডি", "EXP-2"]);
+    // deleting the FIRST data row must not take the totals with it (rows are deleted inside A:H only)
+    expect(rows()[0].slice(9, 12)).toEqual(["মোট খরচ", "ড্রয়ারের বাইরে", "ড্রয়ারে ফেরত"]);
+    expect(rows()[1].slice(9, 12)).toEqual(formulas);
   });
 
   it("returns the full snapshot (admin edits/deletes in the Sheet reach the apps)", async () => {
@@ -180,7 +184,7 @@ describe("খরচ_খাতা server sync", () => {
 
   it("ignores junk (no description / non-positive amount)", async () => {
     await syncExpenses(SHEET, [exp("EXP-1", "", 50), exp("EXP-2", "x", 0), exp("EXP-3", "x", -3)], false);
-    expect(rows().length).toBe(1); // header only
+    expect(rows().slice(1).filter((r) => r[6]).length).toBe(0); // no data rows
   });
 
   it("'clear all data' empties the expense rows but keeps the tab", async () => {
@@ -188,7 +192,8 @@ describe("খরচ_খাতা server sync", () => {
     const auth = (await import("@/lib/sheets/settings")).readAuthConfig;
     const res = await clearAllData(SHEET, (await auth(SHEET)).adminPin);
     expect(res.ok).toBe(true);
-    expect(rows().length).toBe(1);
+    expect(rows().slice(1).filter((r) => r[6]).length).toBe(0);
+    expect(rows()[1].slice(9, 12)[0]).toBe('=SUMIF(H:H,"খরচ",D:D)'); // the totals under their labels survive
     expect(fake._sheets.has(TABS.EXPENSE)).toBe(true);
   });
 
@@ -248,6 +253,17 @@ describe("খরচ_খাতা: kinds and old-tab upgrade", () => {
     const kinds = Object.fromEntries(rows().slice(1).map((r) => [r[6], r[7]]));
     expect(kinds).toEqual({ "EXP-1": "খরচ", "OUT-1": "ড্রয়ারের বাইরে", "RET-1": "ড্রয়ারে ফেরত", "OPN-1": "শুরুর ক্যাশ" });
   });
+  it("a tab with the side-by-side totals (previous layout) is moved to label-over-amount; M:O blanked", async () => {
+    await syncExpenses(SHEET, [exp("EXP-1", "ভাড়া", 100)], false);
+    const t = fake._sheets.get(TABS.EXPENSE)!;
+    t.rows[0][9] = "মোট খরচ"; t.rows[0][10] = '=SUMIF(H:H,"খরচ",D:D)'; t.rows[0][11] = "ড্রয়ারের বাইরে";
+    t.rows[0][12] = '=SUMIF(H:H,"ড্রয়ারের বাইরে",D:D)'; t.rows[0][13] = "ড্রয়ারে ফেরত"; t.rows[0][14] = '=SUMIF(H:H,"ড্রয়ারে ফেরত",D:D)';
+    t.rows[1][9] = undefined; t.rows[1][10] = undefined; t.rows[1][11] = undefined;
+    _resetExpenseEnsureCacheForTests();
+    await syncExpenses(SHEET, [], true);
+    expect(rows()[0].slice(9, 15)).toEqual(["মোট খরচ", "ড্রয়ারের বাইরে", "ড্রয়ারে ফেরত", "", "", ""]);
+    expect(rows()[1].slice(9, 12)).toEqual(['=SUMIF(H:H,"খরচ",D:D)', '=SUMIF(H:H,"ড্রয়ারের বাইরে",D:D)', '=SUMIF(H:H,"ড্রয়ারে ফেরত",D:D)']);
+  });
   it("a tab made by the first version (7 columns, old totals) is upgraded in place", async () => {
     await syncExpenses(SHEET, [exp("EXP-1", "ভাড়া", 100)], false);
     const t = fake._sheets.get(TABS.EXPENSE)!;
@@ -258,9 +274,9 @@ describe("খরচ_খাতা: kinds and old-tab upgrade", () => {
     await syncExpenses(SHEET, [], true);
     expect(rows()[0][7]).toBe("ধরন");
     expect(rows()[1][7]).toBe("খরচ");
-    expect(rows()[0][10]).toBe('=SUMIF(H:H,"খরচ",D:D)');
     expect(rows()[0][8]).toBeFalsy(); // the old, now-wrong "মোট খরচ" =SUM(D:D) is gone
-    expect(rows()[0][9]).toBeTruthy(); // J1 = new first label
+    expect(rows()[0].slice(9, 12)).toEqual(["মোট খরচ", "ড্রয়ারের বাইরে", "ড্রয়ারে ফেরত"]); // labels in row 1
+    expect(rows()[1][9]).toBe('=SUMIF(H:H,"খরচ",D:D)'); // amount under the label
   });
 });
 

@@ -53,6 +53,22 @@ export function createFakeSheetsClient(initialTabs: Record<string, unknown[][]> 
             const found = [...sheets.values()].find((x) => x.sheetId === r.sheetId);
             if (found) found.rows.splice(r.startIndex, r.endIndex - r.startIndex);
           }
+          if (req.deleteRange) {
+            // cells of the given columns are removed and the cells below shift up (other columns stay)
+            const d = req.deleteRange as { range: { sheetId: number; startRowIndex: number; endRowIndex: number; startColumnIndex: number; endColumnIndex: number } };
+            const found = [...sheets.values()].find((x) => x.sheetId === d.range.sheetId);
+            if (found) {
+              const { startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 } = d.range;
+              const n = r1 - r0;
+              for (let r = r0; r < found.rows.length; r++) {
+                for (let c = c0; c < c1; c++) {
+                  const below = found.rows[r + n];
+                  found.rows[r][c] = below ? below[c] : undefined;
+                }
+              }
+              while (found.rows.length && found.rows[found.rows.length - 1].every((v) => v === undefined || v === "")) found.rows.pop();
+            }
+          }
           if (req.updateSheetProperties) {
             const u = req.updateSheetProperties as { properties: { sheetId: number; title: string } };
             const found = [...sheets.values()].find((x) => x.sheetId === u.properties.sheetId);
@@ -128,9 +144,18 @@ export function createFakeSheetsClient(initialTabs: Record<string, unknown[][]> 
           return { data: {} };
         },
         clear: async ({ range }: { range: string }) => {
-          const { title, startRow } = parseRange(range);
+          const { title, startRow, startCol, endCol } = parseRange(range);
           const sheet = getSheet(title);
-          sheet.rows = sheet.rows.slice(0, startRow - 1);
+          if (startCol === 1 && endCol === null) {
+            sheet.rows = sheet.rows.slice(0, startRow - 1);
+            return { data: {} };
+          }
+          // like the real API: only the cells inside the range's columns are cleared
+          for (let r = startRow - 1; r < sheet.rows.length; r++) {
+            const row = sheet.rows[r];
+            for (let c = startCol - 1; c < (endCol ?? row.length); c++) row[c] = undefined;
+          }
+          while (sheet.rows.length > startRow - 1 && sheet.rows[sheet.rows.length - 1].every((v) => v === undefined || v === "")) sheet.rows.pop();
           return { data: {} };
         },
       },
