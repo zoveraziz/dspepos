@@ -24,7 +24,7 @@ async function submit(form: Element) {
   await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   await wait(120);
 }
-const money = (n: number) => formatCurrency(n, "en");
+const money = (n: number, decimals?: number) => formatCurrency(n, "en", decimals === undefined ? {} : { decimals });
 async function mount() {
   document.body.innerHTML = "";
   const host = document.createElement("div");
@@ -360,6 +360,39 @@ describe("শুরুর স্টক MRP from the Sheet-synced entries (UI)", 
     expect(q('[data-testid="kpi-opening-stock"]')!.textContent).toContain(money(6500));
     expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-")).map((x) => x.amount)).toEqual([6500]);
     expect(localStorage.getItem("dsp_opening_stock")).toBeNull();
+    await act(async () => { root.unmount(); });
+    sessionStorage.setItem("dsp_session_role", "manager");
+  });
+});
+
+describe("দৈনিক ক্রয়, বিক্রি ও অবশিষ্ট স্টক শিট: খরচ column", () => {
+  it("last column shows each day's expenses (a day with only expenses gets a row); footer total; stock columns unchanged; CSV has it", async () => {
+    await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
+    await dbManager.addPurchase(400, "mal");
+    await dbManager.addSale(1000);
+    await dbManager.addExpense("ভাড়া", 150);
+    await dbManager.addExpense("চা", 50);
+    await dbManager.addLoanOut("মালিক", "", 999); // not an expense
+    const ago = (n: number) => { const d = new Date(Date.now() - n * 86400000); return d.toISOString().slice(0, 10); };
+    await (dbManager as any).executeTransaction([{
+      sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      params: ["EXP-old", "পুরোনো খরচ", 70, ago(3), "10:00:00", "ম্যানেজার", ago(3) + "T10:00:00.000Z", ago(3) + "T10:00:00.000Z"],
+    }]);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "admin");
+    const root = await mount();
+    await click(byText("button.tab-btn", "মাসের হিসাব")!);
+    const heads = Array.from(document.querySelectorAll("table.data-table thead th")).map((h) => (h.textContent || "").trim());
+    expect(heads[heads.length - 1]).toBe("খরচ (টাকা ৳)");
+    const rows = Array.from(document.querySelectorAll<HTMLElement>("table.data-table tbody tr")).filter((r) => r.querySelector(".ledger-cell-date"));
+    const exp = rows.map((r) => (r.querySelector(".ledger-cell-expense")?.textContent || ""));
+    expect(rows.length).toBe(2); // today + the old day that only had an expense
+    expect(exp.some((t) => t.includes(money(200, 2)))).toBe(true); // today: 150 + 50 (the 999 cash-out is not an expense)
+    expect(exp.some((t) => t.includes(money(70, 2)))).toBe(true);
+    const todayRow = rows.find((r) => (r.textContent || "").includes(money(1000, 2)))!;
+    expect(todayRow.textContent).toContain(money(400, 2)); // purchase column still there
+    expect(document.querySelector("tfoot")!.textContent).toContain(money(270, 2)); // 200 + 70
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
   });

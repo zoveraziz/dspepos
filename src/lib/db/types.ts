@@ -20,6 +20,7 @@ export interface DailySummaryRow {
   total_sale: number;
   remaining_stock: number;
   sales_count: number;
+  total_expense?: number; // that day's expenses (দৈনিক খরচ), added by the app when it shows the ledger
 }
 
 export interface SyncMutation {

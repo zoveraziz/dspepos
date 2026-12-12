@@ -187,6 +187,7 @@ export default function ShowroomApp() {
   const monthlyGrandTotalSaleRef = useRef<HTMLTableCellElement>(null);
   const monthlyGrandTotalStockRef = useRef<HTMLTableCellElement>(null);
   const monthlyGrandTotalCustRef = useRef<HTMLTableCellElement>(null);
+  const monthlyGrandTotalExpenseRef = useRef<HTMLTableCellElement>(null);
 
   // DOM References (Zero React Re-render Engine for Sales & Calculations)
   const syncPillRef = useRef<HTMLDivElement>(null);
@@ -701,6 +702,22 @@ export default function ShowroomApp() {
       const summaries = await dbManager.getDailySummaries(openingStockRef.current);
       const currentRemainingStock = summaries.length > 0 ? summaries[0].remaining_stock : openingStockRef.current;
       setDailySales(summaries.map((r) => ({ date: r.date, total: r.total_sale })));
+      // each day's খরচ for the ledger's last column (a day with only expenses gets its own row; stock carries over)
+      const expenseByDay = new Map<string, number>();
+      for (const x of expenseRows) {
+        if (entryKind(x.id) === "EXPENSE") expenseByDay.set(x.date, (expenseByDay.get(x.date) || 0) + x.amount);
+      }
+      for (const [d] of expenseByDay) {
+        if (!summaries.some((r) => r.date === d)) {
+          const earlier = summaries.filter((r) => r.date < d).sort((a, b) => b.date.localeCompare(a.date))[0];
+          const carry = earlier ? earlier.remaining_stock : openingStockRef.current;
+          summaries.push({ date: d, opening_stock: carry, total_purchase: 0, total_stock: carry, total_sale: 0, remaining_stock: carry, sales_count: 0 });
+        }
+      }
+      summaries.sort((a, b) => b.date.localeCompare(a.date));
+      summaries.forEach((r) => {
+        r.total_expense = Math.round(((expenseByDay.get(r.date) || 0) + Number.EPSILON) * 100) / 100;
+      });
       if (liveNetCashRef.current) liveNetCashRef.current.textContent = formatCurrency(currentRemainingStock, curDigits);
       renderMonthlySummaries(summaries);
     } catch (e) {
@@ -842,6 +859,7 @@ export default function ShowroomApp() {
     let totalFilteredPurchase = 0;
     let totalFilteredSale = 0;
     let totalFilteredCust = 0;
+    let totalFilteredExpense = 0;
 
     const curDigits = digitModeRef.current;
     const curLang = uiLangRef.current;
@@ -850,7 +868,7 @@ export default function ShowroomApp() {
     if (filtered.length === 0) {
       monthlyTableBodyRef.current.innerHTML = `
         <tr>
-          <td colspan="7" class="text-center py-10">
+          <td colspan="8" class="text-center py-10">
             <div class="empty-state-box">
               <div class="empty-state-icon">📊</div>
               <div class="empty-state-title">${tCur.noLedgerData}</div>
@@ -865,6 +883,7 @@ export default function ShowroomApp() {
         totalFilteredPurchase += row.total_purchase;
         totalFilteredSale += row.total_sale;
         totalFilteredCust += row.sales_count;
+        totalFilteredExpense += row.total_expense || 0;
 
         const tr = document.createElement("tr");
         const isPositive = row.remaining_stock >= 0;
@@ -876,6 +895,7 @@ export default function ShowroomApp() {
         const saleStr = formatCurrency(row.total_sale, curDigits, { decimals: 2 });
         const stockStr = formatCurrency(row.remaining_stock, curDigits, { decimals: 2 });
         const custStr = formatCustomerCount(row.sales_count, curDigits, curLang);
+        const expenseStr = formatCurrency(row.total_expense || 0, curDigits, { decimals: 2 });
 
         tr.innerHTML = `
           <td class="ledger-cell-date">${dateStr}</td>
@@ -887,6 +907,7 @@ export default function ShowroomApp() {
             ${stockStr}
           </td>
           <td class="ledger-cell-cust">${custStr}</td>
+          <td class="ledger-cell-expense" style="color:#fb923c;font-weight:600;">${expenseStr}</td>
         `;
         fragment.appendChild(tr);
       });
@@ -910,6 +931,7 @@ export default function ShowroomApp() {
     if (monthlyGrandTotalSaleRef.current) monthlyGrandTotalSaleRef.current.textContent = formatCurrency(totalFilteredSale, curDigits, { decimals: 2 });
     if (monthlyGrandTotalStockRef.current) monthlyGrandTotalStockRef.current.textContent = formatCurrency(netBalance, curDigits, { decimals: 2 });
     if (monthlyGrandTotalCustRef.current) monthlyGrandTotalCustRef.current.textContent = formatCustomerCount(totalFilteredCust, curDigits, curLang);
+    if (monthlyGrandTotalExpenseRef.current) monthlyGrandTotalExpenseRef.current.textContent = formatCurrency(totalFilteredExpense, curDigits, { decimals: 2 });
   };
 
   // Save Month's Opening Stock (মাসের শুরুর স্টক)
@@ -942,23 +964,25 @@ export default function ShowroomApp() {
     let totalPurch = 0;
     let totalSale = 0;
     let totalCust = 0;
+    let totalExp = 0;
 
     let csv = curLang === "en"
-      ? "Date,Opening Stock (BDT),Purchases (BDT),Total Stock (BDT),Sales (BDT),Remaining Stock (BDT),Customer Count\r\n"
-      : "তারিখ,শুরুর স্টক (টাকা),মাল ক্রয় (টাকা),মোট স্টক (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা\r\n";
+      ? "Date,Opening Stock (BDT),Purchases (BDT),Total Stock (BDT),Sales (BDT),Remaining Stock (BDT),Customer Count,Expenses (BDT)\r\n"
+      : "তারিখ,শুরুর স্টক (টাকা),মাল ক্রয় (টাকা),মোট স্টক (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা,খরচ (টাকা)\r\n";
 
     rows.forEach((r) => {
       totalPurch += r.total_purchase;
       totalSale += r.total_sale;
       totalCust += r.sales_count;
-      csv += `"${r.date}",${(r.opening_stock || 0).toFixed(2)},${r.total_purchase.toFixed(2)},${(r.total_stock || 0).toFixed(2)},${r.total_sale.toFixed(2)},${r.remaining_stock.toFixed(2)},${r.sales_count}\r\n`;
+      totalExp += r.total_expense || 0;
+      csv += `"${r.date}",${(r.opening_stock || 0).toFixed(2)},${r.total_purchase.toFixed(2)},${(r.total_stock || 0).toFixed(2)},${r.total_sale.toFixed(2)},${r.remaining_stock.toFixed(2)},${r.sales_count},${(r.total_expense || 0).toFixed(2)}\r\n`;
     });
 
     const periodOpen = rows[rows.length - 1]?.opening_stock || 0;
     const periodTotStock = periodOpen + totalPurch;
     const netBal = periodTotStock - totalSale;
     const totalLabel = curLang === "en" ? "Grand Total Summary" : "মোট সর্বমোট হিসাব";
-    csv += `"${totalLabel}",${periodOpen.toFixed(2)},${totalPurch.toFixed(2)},${periodTotStock.toFixed(2)},${totalSale.toFixed(2)},${netBal.toFixed(2)},${totalCust}\r\n`;
+    csv += `"${totalLabel}",${periodOpen.toFixed(2)},${totalPurch.toFixed(2)},${periodTotStock.toFixed(2)},${totalSale.toFixed(2)},${netBal.toFixed(2)},${totalCust},${totalExp.toFixed(2)}\r\n`;
 
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -2794,6 +2818,7 @@ export default function ShowroomApp() {
                       <th>{t.colTotalSale}</th>
                       <th>{t.colRemainingStock}</th>
                       <th>{t.colTotalCust}</th>
+                      <th>{t.colExpense}</th>
                     </tr>
                   </thead>
                   <tbody ref={monthlyTableBodyRef}>
@@ -2808,6 +2833,7 @@ export default function ShowroomApp() {
                       <td ref={monthlyGrandTotalSaleRef} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       <td ref={monthlyGrandTotalStockRef} className="font-bold text-amber-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       <td ref={monthlyGrandTotalCustRef} className="font-bold text-slate-300">{formatCustomerCount(0, digitMode, uiLang)}</td>
+                      <td ref={monthlyGrandTotalExpenseRef} className="font-bold text-orange-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                     </tr>
                   </tfoot>
                 </table>
