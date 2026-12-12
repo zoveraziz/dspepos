@@ -879,6 +879,12 @@ span.mobile-only {
 .kpi-value-teal { color: #2dd4bf; }
 
 /* mobile: 2 columns; an odd last card spans the full row */
+/* only the 3 basic cards: mobile 2 + a full-width one, desktop 3 in a row */
+.kpi-grid-3 > :last-child { grid-column: span 2; }
+@media (min-width: 768px) {
+  .kpi-grid.kpi-grid-3 { grid-template-columns: repeat(3, 1fr); }
+  .kpi-grid-3 > :last-child { grid-column: auto; }
+}
 .kpi-grid-7 > :last-child { grid-column: span 2; }
 @media (min-width: 768px) {
   .kpi-grid.kpi-grid-6 { grid-template-columns: repeat(3, 1fr); }

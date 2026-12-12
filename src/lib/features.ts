@@ -21,6 +21,22 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   addon_multi_counter: false,
 };
 
+/**
+ * Homepage cards beyond the three basics (আজকের বিক্রি / আজকের পণ্য ক্রয় / আজকের মোট খরচ):
+ * শুরুর ক্যাশ + হ্যান্ড ক্যাশ, শুরুর স্টক MRP, বর্তমান অবশিষ্ট স্টক, আজকের বাকি বিক্রি, আজকের ক্যাশ.
+ * They are only HIDDEN (all their numbers are still calculated). Set to true to show them again.
+ */
+export const SHOW_HOME_EXTRA_CARDS = false;
+/** preview switch for testing: localStorage "dsp_show_home_extra_cards" = "1" */
+export function showHomeExtraCards(): boolean {
+  if (SHOW_HOME_EXTRA_CARDS) return true;
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem("dsp_show_home_extra_cards") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export interface FeatureDefinition {
   key: keyof FeatureFlags;
   icon: string;

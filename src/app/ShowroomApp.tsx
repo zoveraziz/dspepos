@@ -12,6 +12,7 @@ import {
   DEFAULT_FEATURE_FLAGS,
   FEATURE_DEFINITIONS,
   normalizeFeatureFlags,
+  showHomeExtraCards,
 } from "@/lib/features";
 import {
   UiLang,
@@ -1889,8 +1890,9 @@ export default function ShowroomApp() {
     out: 0,
     returned: 0,
   });
-  // cards: sales, purchase, cash box (শুরুর + হ্যান্ড ক্যাশ), opening stock, remaining stock, expense, today's cash (+ baki)
-  const kpiCount = 7 + (dueOn ? 1 : 0);
+  // basic cards: sales, purchase, expense; the extra ones (cash box, opening stock, remaining stock, today's cash, baki) only when shown
+  const showExtraCards = showHomeExtraCards();
+  const kpiCount = showExtraCards ? 7 + (dueOn ? 1 : 0) : 3;
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
@@ -2190,7 +2192,7 @@ export default function ShowroomApp() {
 
       {/* TOP LIVE KPI DASHBOARD CARDS */}
       <div className="kpi-section">
-        <div className={`kpi-grid${kpiCount > 4 ? ` kpi-grid-${kpiCount}` : ""}`}>
+        <div className={`kpi-grid${kpiCount === 3 || kpiCount > 4 ? ` kpi-grid-${kpiCount}` : ""}`}>
           <div className="kpi-card kpi-card-emerald">
             <div className="kpi-label">{t.kpiSales}</div>
             <div ref={liveTodaySaleRef} className="kpi-value kpi-value-emerald">
@@ -2205,58 +2207,62 @@ export default function ShowroomApp() {
             </div>
           </div>
 
-          {/* one box: শুরুর ক্যাশ with হ্যান্ড ক্যাশ (running balance) underneath — never reset at day end */}
-          <div className="kpi-card kpi-card-amber" data-testid="kpi-cash-box">
-            <div className="kpi-label">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
-            <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">
-              {openingId ? formatCurrency(openingAmount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
-            </div>
-            <div className="kpi-sub kpi-sub-teal" data-testid="kpi-hand-cash">
-              {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(handCash, digitMode)}
-            </div>
-          </div>
-
-          {/* opening stock (MRP) — set in the monthly tab; remaining stock = opening + purchases − sales, never reset at day end */}
-          <div className="kpi-card kpi-card-blue" data-testid="kpi-opening-stock">
-            <div className="kpi-label">{uiLang === "en" ? "Opening Stock (MRP)" : "শুরুর স্টক MRP"}</div>
-            <div className="kpi-value kpi-value-blue">{formatCurrency(openingStock, digitMode)}</div>
-          </div>
-
-          <div className="kpi-card kpi-card-purple">
-            <div className="kpi-label">{t.kpiSpeed}</div>
-            <div ref={liveNetCashRef} className="kpi-value kpi-value-purple">
-              {formatCurrency(0, digitMode)}
-            </div>
-          </div>
-
-          {/* 5th card: today's credit (বাকি) sales — only for shops with the Due Ledger add-on */}
-          {featureFlags.addon_due_ledger && (() => {
-            const today = dbManager.getTodayDateString();
-            const todayDues = dueEntries.filter((d) => d.date === today);
-            const total = todayDues.reduce((sum, d) => sum + d.amount, 0);
-            // baki collected today (any due, old or new): payments stamped with today's date
-            const collected = dueEntries.reduce(
-              (sum, d) => sum + d.payments.filter((p) => p.at.startsWith(today)).reduce((x, p) => x + p.amount, 0),
-              0
-            );
-            return (
-              <div className="kpi-card kpi-card-rose" data-testid="kpi-today-due">
-                <div className="kpi-label">{uiLang === "en" ? "Today's Credit Sales" : "আজকের বাকি বিক্রি"}</div>
-                <div className="kpi-value kpi-value-rose">{formatCurrency(total, digitMode)}</div>
-                <div className="kpi-sub kpi-sub-green" data-testid="kpi-today-collected">
-                  {uiLang === "en" ? "Collected today" : "আজ আদায়"}: {formatCurrency(collected, digitMode)}
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* Daily Expense add-on: today's total expense + today's cash in hand */}
+          {/* Daily Expense: today's total expense (always shown) */}
           {featureFlags.addon_expense && (
+            <div className="kpi-card kpi-card-orange" data-testid="kpi-today-expense">
+              <div className="kpi-label">{uiLang === "en" ? "Today's Expense" : "আজকের মোট খরচ"}</div>
+              <div className="kpi-value kpi-value-orange">{formatCurrency(todayExpenseTotal, digitMode)}</div>
+            </div>
+          )}
+
+          {/* the other homepage cards are hidden for now (their numbers are still calculated): SHOW_HOME_EXTRA_CARDS */}
+          {showExtraCards && (
             <>
-              <div className="kpi-card kpi-card-orange" data-testid="kpi-today-expense">
-                <div className="kpi-label">{uiLang === "en" ? "Today's Expense" : "আজকের মোট খরচ"}</div>
-                <div className="kpi-value kpi-value-orange">{formatCurrency(todayExpenseTotal, digitMode)}</div>
+            {/* one box: শুরুর ক্যাশ with হ্যান্ড ক্যাশ (running balance) underneath — never reset at day end */}
+            <div className="kpi-card kpi-card-amber" data-testid="kpi-cash-box">
+              <div className="kpi-label">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
+              <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">
+                {openingId ? formatCurrency(openingAmount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
               </div>
+              <div className="kpi-sub kpi-sub-teal" data-testid="kpi-hand-cash">
+                {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(handCash, digitMode)}
+              </div>
+            </div>
+
+            {/* opening stock (MRP) — set in the monthly tab; remaining stock = opening + purchases − sales, never reset at day end */}
+            <div className="kpi-card kpi-card-blue" data-testid="kpi-opening-stock">
+              <div className="kpi-label">{uiLang === "en" ? "Opening Stock (MRP)" : "শুরুর স্টক MRP"}</div>
+              <div className="kpi-value kpi-value-blue">{formatCurrency(openingStock, digitMode)}</div>
+            </div>
+
+            <div className="kpi-card kpi-card-purple">
+              <div className="kpi-label">{t.kpiSpeed}</div>
+              <div ref={liveNetCashRef} className="kpi-value kpi-value-purple">
+                {formatCurrency(0, digitMode)}
+              </div>
+            </div>
+
+            {/* 5th card: today's credit (বাকি) sales — only for shops with the Due Ledger add-on */}
+            {featureFlags.addon_due_ledger && (() => {
+              const today = dbManager.getTodayDateString();
+              const todayDues = dueEntries.filter((d) => d.date === today);
+              const total = todayDues.reduce((sum, d) => sum + d.amount, 0);
+              // baki collected today (any due, old or new): payments stamped with today's date
+              const collected = dueEntries.reduce(
+                (sum, d) => sum + d.payments.filter((p) => p.at.startsWith(today)).reduce((x, p) => x + p.amount, 0),
+                0
+              );
+              return (
+                <div className="kpi-card kpi-card-rose" data-testid="kpi-today-due">
+                  <div className="kpi-label">{uiLang === "en" ? "Today's Credit Sales" : "আজকের বাকি বিক্রি"}</div>
+                  <div className="kpi-value kpi-value-rose">{formatCurrency(total, digitMode)}</div>
+                  <div className="kpi-sub kpi-sub-green" data-testid="kpi-today-collected">
+                    {uiLang === "en" ? "Collected today" : "আজ আদায়"}: {formatCurrency(collected, digitMode)}
+                  </div>
+                </div>
+              );
+            })()}
+
               <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
                 <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
                 <div className="kpi-value kpi-value-teal">{formatCurrency(todayCash, digitMode)}</div>

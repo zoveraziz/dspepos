@@ -34,6 +34,7 @@ async function submit(form: Element) {
 describe("Due Ledger UI (real component)", () => {
   beforeAll(async () => {
     await dbManager.init();
+    localStorage.setItem("dsp_show_home_extra_cards", "1"); // these tests look at the extra homepage cards (hidden by default)
     await dbManager.clearAllData();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: true }));

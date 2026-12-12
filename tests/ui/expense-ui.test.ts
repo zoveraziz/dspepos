@@ -42,6 +42,7 @@ const expenseCard = () => q('[data-testid="kpi-today-expense"]')!.textContent ||
 describe("Daily Expense UI (real component)", () => {
   beforeAll(async () => {
     await dbManager.init();
+    localStorage.setItem("dsp_show_home_extra_cards", "1"); // these tests look at the extra homepage cards (hidden by default)
     (window as any).matchMedia ||= (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
     (globalThis as any).fetch = vi.fn(async () => new Response("{}", { status: 500 }));
     sessionStorage.setItem("dsp_session_role", "manager");
