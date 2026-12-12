@@ -1,0 +1,67 @@
+// Clicks the REAL "WhatsApp-এ পাঠান" button under the sales counter and checks the message.
+import { describe, it, expect, vi, beforeAll } from "vitest";
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { act } from "react";
+import ShowroomApp from "@/app/ShowroomApp";
+import { dbManager } from "@/lib/db/db-client";
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+const wait = (ms = 60) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+async function mount() {
+  document.body.innerHTML = "";
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => { root.render(React.createElement(ShowroomApp)); });
+  await wait(400);
+  return root;
+}
+async function sendAndRead(): Promise<string> {
+  const open = vi.fn();
+  (window as any).open = open;
+  const btn = document.querySelector<HTMLElement>(".btn-share-whatsapp")!;
+  expect(btn).not.toBeNull();
+  await act(async () => { btn.click(); });
+  await wait(200);
+  expect(open).toHaveBeenCalledTimes(1);
+  const url = String(open.mock.calls[0][0]);
+  return decodeURIComponent(url.split("text=")[1]);
+}
+
+describe("WhatsApp daily summary button (real component)", () => {
+  beforeAll(async () => {
+    await dbManager.init();
+    (window as any).matchMedia ||= (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
+    (globalThis as any).fetch = vi.fn(async () => new Response("{}", { status: 500 }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+  });
+
+  it("add-ons OFF → classic summary; ON → full sales, baki, expense, cash, drawer details", async () => {
+    await dbManager.clearAllData();
+    await dbManager.addSale(1000);
+    await dbManager.addPurchase(400, "mal");
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: false, addon_due_ledger: false }));
+    let root = await mount();
+    let msg = await sendAndRead();
+    expect(msg).toContain("আজকের মোট বিক্রি");
+    expect(msg).not.toContain("ড্রয়ার");
+    expect(msg).not.toContain("বাকি");
+    await act(async () => { root.unmount(); });
+
+    await dbManager.addExpense("দোকান ভাড়া", 300);
+    await dbManager.setOpeningCash(500);
+    await dbManager.addCashEntry("OUT", "বিকাশে পাঠানো", 200);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true }));
+    root = await mount();
+    msg = await sendAndRead();
+    expect(msg).toContain("আজকের মোট খরচ");
+    expect(msg).toContain("• দোকান ভাড়া");
+    expect(msg).toContain("শুরুর ক্যাশ");
+    expect(msg).toContain("আজকের ক্যাশ:* ৳1,200"); // 500 + 1000 − 300
+    expect(msg).toContain("• বিকাশে পাঠানো");
+    expect(msg).toContain("ড্রয়ারে আছে:* ৳1,000"); // 1200 − 200
+    expect(msg).toContain("নগদ বিক্রি");
+    await act(async () => { root.unmount(); });
+  });
+});

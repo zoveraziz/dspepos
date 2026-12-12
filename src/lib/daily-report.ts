@@ -1,0 +1,121 @@
+// Full "daily closing summary" text for the WhatsApp button under the sales counter.
+// Pure function (no DB / DOM) so it can be unit-tested. Add-on sections (baki khata,
+// daily expense / cash drawer) appear only when that add-on is ON for the shop.
+import { formatCurrency, formatCustomerCount, type DigitMode, type UiLang } from "@/lib/i18n";
+import { computeDrawerCash, computeTodayCash, entryKind } from "@/lib/expense";
+import { remainingOf } from "@/lib/due-ledger";
+
+interface Money { amount: number }
+interface ExpenseLike { id: string; description: string; amount: number; date: string; created_at: string }
+interface DueLike { amount: number; name: string; date: string; payments: { amount: number; at: string }[] }
+
+export interface DailyReportInput {
+  shopName: string;
+  shopSubtitle?: string;
+  today: string; // YYYY-MM-DD
+  digits: DigitMode;
+  lang: UiLang;
+  sales: Money[];
+  purchases: Money[];
+  remainingStock: number;
+  dueOn: boolean;
+  expenseOn: boolean;
+  dues: DueLike[];
+  expenses: ExpenseLike[];
+}
+
+const MAX_LINES = 15; // keep the message a sensible length
+
+export function buildDailyReport(i: DailyReportInput): string {
+  const en = i.lang === "en";
+  const L = (bn: string, e: string) => (en ? e : bn);
+  const m = (n: number) => formatCurrency(n, i.digits);
+  const sum = (xs: Money[]) => xs.reduce((a, x) => a + x.amount, 0);
+
+  const parts = i.today.split("-");
+  const date = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : i.today;
+  const bar = "━━━━━━━━━━━━━━━━━━━━";
+
+  const totalSale = sum(i.sales);
+  const totalPurchase = sum(i.purchases);
+
+  const lines: string[] = [
+    `📊 *${L("দৈনিক হিসাব ক্লোজিং রিপোর্ট", "Daily Closing Report")}*`,
+    `🏪 *${i.shopName}*${i.shopSubtitle ? ` (${i.shopSubtitle})` : ""}`,
+    `📅 *${L("তারিখ", "Date")}:* ${date}`,
+    bar,
+    `💰 *${L("আজকের মোট বিক্রি", "Total Sales")}:* ${m(totalSale)}`,
+  ];
+
+  // ---- baki khata ----
+  const dueSalesToday = i.dueOn ? i.dues.filter((d) => d.date === i.today).reduce((a, d) => a + d.amount, 0) : 0;
+  const collectedToday = i.dueOn
+    ? i.dues.reduce((a, d) => a + d.payments.filter((p) => p.at.startsWith(i.today)).reduce((x, p) => x + p.amount, 0), 0)
+    : 0;
+  if (i.dueOn) {
+    const outstanding = i.dues.reduce((a, d) => a + remainingOf(d.amount, d.payments), 0);
+    lines.push(
+      `   💵 ${L("নগদ বিক্রি", "Cash sales")}: ${m(totalSale - dueSalesToday)}`,
+      `   📒 ${L("বাকি বিক্রি", "Credit (baki) sales")}: ${m(dueSalesToday)}`,
+      `   ✅ ${L("আজ বাকি আদায়", "Baki collected today")}: ${m(collectedToday)}`,
+      `   📕 ${L("এখনো মোট বাকি (সব দিনের)", "Total baki still due (all days)")}: ${m(outstanding)}`
+    );
+  }
+
+  // ---- expense + cash drawer ----
+  if (i.expenseOn) {
+    const todays = i.expenses.filter((x) => x.date === i.today);
+    const expenseList = todays.filter((x) => entryKind(x.id) === "EXPENSE");
+    const outList = todays.filter((x) => entryKind(x.id) === "OUT");
+    const retList = todays.filter((x) => entryKind(x.id) === "RETURN");
+    const opening = todays
+      .filter((x) => entryKind(x.id) === "OPENING")
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    const totalExpense = sum(expenseList);
+    const outToday = sum(outList);
+    const returned = sum(retList);
+    const stillOutside =
+      sum(i.expenses.filter((x) => entryKind(x.id) === "OUT")) - sum(i.expenses.filter((x) => entryKind(x.id) === "RETURN"));
+
+    const todayCash = computeTodayCash({
+      salesTotal: totalSale,
+      expenseTotal: totalExpense,
+      openingCash: opening ? opening.amount : 0,
+      dueSalesToday,
+      collectedToday,
+    });
+    const drawer = computeDrawerCash({ todayCash, outToday, returnedToday: returned });
+
+    const listBlock = (title: string, rows: ExpenseLike[]) => {
+      if (rows.length === 0) return [] as string[];
+      const shown = rows.slice(0, MAX_LINES).map((x) => `   • ${x.description || "-"}: ${m(x.amount)}`);
+      if (rows.length > MAX_LINES) shown.push(`   … ${L(`আরও ${rows.length - MAX_LINES} টি`, `and ${rows.length - MAX_LINES} more`)}`);
+      return [title, ...shown];
+    };
+
+    lines.push(
+      bar,
+      `🏦 *${L("শুরুর ক্যাশ", "Opening Cash")}:* ${m(opening ? opening.amount : 0)}`,
+      `🧾 *${L("আজকের মোট খরচ", "Total Expenses")}:* ${m(totalExpense)}`,
+      ...listBlock(`${L("খরচের বিবরণ", "Expense details")}:`, expenseList),
+      `💵 *${L("আজকের ক্যাশ", "Today's Cash")}:* ${m(todayCash)}`,
+      bar,
+      `📤 *${L("ড্রয়ার থেকে বের হয়েছে", "Taken out of drawer")}:* ${m(outToday)}`,
+      ...listBlock(`${L("বিবরণ", "Details")}:`, outList),
+      `📥 *${L("ড্রয়ারে ফেরত এসেছে", "Returned to drawer")}:* ${m(returned)}`,
+      ...listBlock(`${L("বিবরণ", "Details")}:`, retList),
+      `🗄️ *${L("ড্রয়ারে আছে", "In the drawer now")}:* ${m(drawer)}`,
+      `⏳ ${L("এখনো বাইরে (সব দিনের)", "Still outside (all days)")}: ${m(stillOutside)}`
+    );
+  }
+
+  lines.push(
+    bar,
+    `📦 *${L("আজকের মাল ক্রয়", "Total Purchases")}:* ${m(totalPurchase)}`,
+    `👥 *${L("মোট কাস্টমার", "Total Customers")}:* ${formatCustomerCount(i.sales.length, i.digits, i.lang)}`,
+    `📈 *${L("বর্তমান অবশিষ্ট স্টক", "Remaining Stock")}:* ${m(i.remainingStock)}`,
+    bar,
+    `✅ *${i.shopName} ePOS System*`
+  );
+  return lines.join("\n");
+}

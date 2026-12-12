@@ -1,5 +1,6 @@
 "use client";
 
+import { buildDailyReport } from "@/lib/daily-report";
 import { useEffect, useRef, useState } from "react";
 import { dbManager } from "@/lib/db/db-client";
 import { syncEngine } from "@/lib/sync/sync-engine";
@@ -1062,46 +1063,35 @@ export default function ShowroomApp() {
     } catch {}
   };
 
-  // One-Click WhatsApp Daily Closing Report Generator
+  // One-Click WhatsApp Daily Closing Report Generator (full summary: sales, baki, expenses, cash, drawer)
   const handleShareWhatsApp = async () => {
     try {
       const todaySales = await dbManager.getTodaySales();
       const todayPurchases = await dbManager.getTodayPurchases();
       const summaries = await dbManager.getDailySummaries(openingStockRef.current);
-      const totalSale = todaySales.reduce((acc, curr) => acc + curr.amount, 0);
-      const totalPurchase = todayPurchases.reduce((acc, curr) => acc + curr.amount, 0);
       const remainingStock = summaries.length > 0 ? summaries[0].remaining_stock : openingStockRef.current;
-      const custCount = todaySales.length;
+      const dueOn = !!featureFlags.addon_due_ledger;
+      const expenseOn = !!featureFlags.addon_expense;
 
-      const todayStr = dbManager.getTodayDateString();
-      const parts = todayStr.split("-");
-      const formattedDate = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : todayStr;
-
-      const curDigits = digitModeRef.current;
-      const curLang = uiLangRef.current;
-
-      const saleStr = formatCurrency(totalSale, curDigits);
-      const purchStr = formatCurrency(totalPurchase, curDigits);
-      const stockStr = formatCurrency(remainingStock, curDigits);
-      const custStr = formatCustomerCount(custCount, curDigits, curLang);
-
-      const msg = [
-        `📊 *${curLang === "en" ? "Daily Closing Report" : "দৈনিক হিসাব ক্লোজিং রিপোর্ট"}*`,
-        `🏪 *${shopName}* ${shopSubtitle ? `(${shopSubtitle})` : ""}`,
-        `📅 *${curLang === "en" ? "Date" : "তারিখ"}:* ${formattedDate}`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `💰 *${curLang === "en" ? "Total Sales" : "আজকের মোট বিক্রি"}:* ${saleStr}`,
-        `📦 *${curLang === "en" ? "Total Purchases" : "আজকের মাল ক্রয়"}:* ${purchStr}`,
-        `👥 *${curLang === "en" ? "Total Customers" : "মোট কাস্টমার"}:* ${custStr}`,
-        `📈 *${curLang === "en" ? "Remaining Stock" : "বর্তমান অবশিষ্ট স্টক"}:* ${stockStr}`,
-        `━━━━━━━━━━━━━━━━━━━━`,
-        `✅ *${shopName} ePOS System*`,
-      ].join("\n");
+      const msg = buildDailyReport({
+        shopName,
+        shopSubtitle,
+        today: dbManager.getTodayDateString(),
+        digits: digitModeRef.current,
+        lang: uiLangRef.current,
+        sales: todaySales,
+        purchases: todayPurchases,
+        remainingStock,
+        dueOn,
+        expenseOn,
+        dues: dueOn ? await dbManager.getDueEntries() : [],
+        expenses: expenseOn ? await dbManager.getExpenseEntries() : [],
+      });
 
       const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
       window.open(waUrl, "_blank");
     } catch (e: any) {
-      showToast("হোয়াটসঅ্যাপে শেয়ার করতে সমস্যা হয়েছে: " + e.message, "error");
+      showToast("হোয়াটসঅ্যাপে শেয়ার করতে সমস্যা হয়েছে: " + e.message, "error");
     }
   };
 
