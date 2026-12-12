@@ -127,3 +127,24 @@ describe("ক্যাশ সামারী: cash-out + repayments through the 
     expect(tab().length).toBe(0);
   });
 });
+
+describe("শুরুর স্টক MRP lives in the Sheet (same on every phone)", () => {
+  it("is written to খরচ_খাতা, replaced (not duplicated) when changed, and a fresh phone reads it back", async () => {
+    await dbManager.setOpeningStock(5000);
+    await dbManager.setOpeningStock(7500); // changed → replaces
+    expect(await syncEngine.triggerSync()).toBe(true);
+    const rows = tab();
+    expect(rows.length).toBe(1);
+    expect([rows[0][3], rows[0][7]]).toEqual([7500, "শুরুর স্টক"]);
+
+    await dbManager.clearAllData(); // a fresh phone
+    (syncEngine as any).lastExpensePullAt = 0;
+    await syncEngine.triggerSync();
+    const stk = (await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-"));
+    expect(stk.map((x) => x.amount)).toEqual([7500]);
+
+    await dbManager.setOpeningStock(0); // 0 clears it
+    await syncEngine.triggerSync();
+    expect(tab().length).toBe(0);
+  });
+});

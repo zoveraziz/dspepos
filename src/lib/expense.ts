@@ -17,13 +17,15 @@ export function cleanExpenseText(text: unknown): string {
 //   OUT-  ড্রয়ারের বাইরে (cash left the drawer — e.g. sent to the owner by bKash: NOT an expense)
 //   RET-  ড্রয়ারে ফেরত (that cash came back)
 //   OPN-  শুরুর ক্যাশ (the day's opening cash)
-export type CashEntryKind = "EXPENSE" | "OUT" | "RETURN" | "OPENING";
-export const KIND_PREFIX: Record<CashEntryKind, string> = { EXPENSE: "EXP-", OUT: "OUT-", RETURN: "RET-", OPENING: "OPN-" };
+// STOCK = the "শুরুর স্টক MRP" (opening stock) — kept here so it lives in the Google Sheet like everything else
+export type CashEntryKind = "EXPENSE" | "OUT" | "RETURN" | "OPENING" | "STOCK";
+export const KIND_PREFIX: Record<CashEntryKind, string> = { EXPENSE: "EXP-", OUT: "OUT-", RETURN: "RET-", OPENING: "OPN-", STOCK: "STK-" };
 export const KIND_LABEL: Record<CashEntryKind, string> = {
   EXPENSE: "খরচ",
   OUT: "ড্রয়ারের বাইরে",
   RETURN: "ড্রয়ারে ফেরত",
   OPENING: "শুরুর ক্যাশ",
+  STOCK: "শুরুর স্টক",
 };
 export function entryKind(id: unknown): CashEntryKind | null {
   const s = String(id ?? "");

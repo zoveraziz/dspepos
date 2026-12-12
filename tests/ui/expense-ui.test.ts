@@ -34,7 +34,9 @@ async function mount() {
   await wait(400);
   return root;
 }
-const cash = () => q('[data-testid="kpi-hand-cash"]')!.textContent || "";
+const todayCashValue = () => q('[data-testid="kpi-today-cash"] .kpi-value')!.textContent || "";
+const handCashText = () => q('[data-testid="kpi-hand-cash"]')!.textContent || "";
+const cash = () => q('[data-testid="kpi-today-cash"]')!.textContent || "";
 const expenseCard = () => q('[data-testid="kpi-today-expense"]')!.textContent || "";
 
 describe("Daily Expense UI (real component)", () => {
@@ -50,13 +52,13 @@ describe("Daily Expense UI (real component)", () => {
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: false }));
     let root = await mount();
     expect(byText("button.tab-btn", "দৈনিক খরচ")).toBeDefined();
-    expect(q('[data-testid="kpi-hand-cash"]')).not.toBeNull();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(6);
+    expect(q('[data-testid="kpi-today-cash"]')).not.toBeNull();
+    expect(document.querySelectorAll(".kpi-card").length).toBe(7);
     await act(async () => { root.unmount(); });
     localStorage.removeItem("dsp_feature_flags");
     root = await mount();
     expect(byText("button.tab-btn", "দৈনিক খরচ")).toBeDefined();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(6);
+    expect(document.querySelectorAll(".kpi-card").length).toBe(7);
     await act(async () => { root.unmount(); });
   });
 
@@ -67,7 +69,7 @@ describe("Daily Expense UI (real component)", () => {
     await dbManager.addPurchase(400, "mal");
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
     const root = await mount();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(6);
+    expect(document.querySelectorAll(".kpi-card").length).toBe(7);
     expect(cash()).toContain(money(1500));
     expect(expenseCard()).toContain(money(0));
 
@@ -115,7 +117,7 @@ describe("Daily Expense UI (real component)", () => {
     await dbManager.addExpense("ভাড়া", 300);
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true }));
     const root = await mount();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(7);
+    expect(document.querySelectorAll(".kpi-card").length).toBe(8);
     expect(q(".kpi-card-emerald")!.textContent).toContain(money(10000)); // sales include baki
     expect(cash()).toContain(money(7700)); // 8000 + 0 − 300
     await act(async () => { root.unmount(); });
@@ -153,20 +155,23 @@ describe("Daily Expense UI (real component)", () => {
   it("শুরুর ক্যাশ: admin deletes it (PIN) and hand cash restarts; a manager cannot; hand cash carries over to the next day", async () => {
     await dbManager.clearAllData();
     await dbManager.clearDueEntries();
-    await dbManager.addSale(1000);
-    await dbManager.setOpeningCash(500);
-    await dbManager.addExpense("ভাড়া", 100);
-    // move the opening cash + expense to "two days ago" and add yesterday's sale: nothing may reset at day end
+    await dbManager.addSale(1000); // today
+    // earlier days (written straight into the table): opening cash + an expense two days ago, a cash-out yesterday
     const ago = (n: number) => { const d = new Date(Date.now() - n * 86400000); return d.toISOString().slice(0, 10); };
-    for (const x of await dbManager.getExpenseEntries()) {
-      await (dbManager as any).executeTransaction([{ sql: "UPDATE expense_entries SET date = ? WHERE id = ?", params: [ago(2), x.id] }]);
-    }
-    await (dbManager as any).executeTransaction([{ sql: "UPDATE transactions SET date = ? WHERE type = 'SALE'", params: [ago(1)] }]);
+    const put = (id: string, desc: string, amt: number, date: string) =>
+      (dbManager as any).executeTransaction([{
+        sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: [id, desc, amt, date, "10:00:00", "ম্যানেজার", date + "T10:00:00.000Z", date + "T10:00:00.000Z"],
+      }]);
+    await put("OPN-test", "শুরুর ক্যাশ", 500, ago(2));
+    await put("EXP-test", "ভাড়া", 100, ago(2));
+    await put("OUT-test", "মালিক", 200, ago(1));
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
 
     sessionStorage.setItem("dsp_session_role", "manager");
     let root = await mount();
-    expect(cash()).toContain(money(1400)); // 500 + 1000 (yesterday) − 100 (two days ago): still in hand today
+    expect(handCashText()).toContain(money(1200)); // 500 + 1000 − 100 (2 days ago) − 200 (yesterday): earlier days still count today
+    expect(todayCashValue()).toContain(money(1000)); // "আজকের ক্যাশ" is today only: just today's sale
     await click(byText("button.tab-btn", "দৈনিক খরচ")!);
     expect(q('[data-testid="opening-delete"]')).toBeNull(); // manager: no delete
     await act(async () => { root.unmount(); });
@@ -182,7 +187,7 @@ describe("Daily Expense UI (real component)", () => {
     await submit(q(".modal-card form")!);
     expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(0);
     expect(q('[data-testid="opening-form"]')).not.toBeNull(); // can be set again
-    expect(cash()).toContain(money(900)); // no opening cash: 1000 − 100
+    expect(handCashText()).toContain(money(700)); // no opening cash: 1000 − 100 − 200
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
   });
@@ -200,7 +205,7 @@ describe("Daily Expense UI (real component)", () => {
     expect(opening.textContent).toContain(money(5000));
     const remaining = Array.from(document.querySelectorAll(".kpi-card")).find((c) => (c.textContent || "").includes("বর্তমান অবশিষ্ট স্টক"))!;
     expect(remaining.textContent).toContain(money(5300)); // 5000 + 400 − 100
-    expect(document.querySelectorAll(".kpi-card").length).toBe(6);
+    expect(document.querySelectorAll(".kpi-card").length).toBe(7);
     await act(async () => { root.unmount(); });
     localStorage.removeItem("dsp_opening_stock");
   });
@@ -315,7 +320,7 @@ describe("Daily Expense UI (real component)", () => {
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true }));
     sessionStorage.setItem("dsp_session_role", "manager");
     let root = await mount();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(7);
+    expect(document.querySelectorAll(".kpi-card").length).toBe(8);
     const cards = document.querySelector(".kpi-grid")!.textContent || "";
     expect(cards).toContain("শুরুর ক্যাশ");
     expect(cards).not.toContain("আজকের কাস্টমার");
@@ -323,14 +328,38 @@ describe("Daily Expense UI (real component)", () => {
     expect(q('[data-testid="kpi-today-expense"]')!.textContent).not.toContain("এন্ট্রি");
     // the card only shows the amount; it is set in the খরচ tab
     expect(q('[data-testid="kpi-cash-box"] input')).toBeNull();
-    expect(q('[data-testid="kpi-hand-cash"]')!.textContent).not.toContain("বিক্রি − খরচ");
-    expect(q('[data-testid="kpi-hand-cash"]')!.textContent).not.toContain("নগদ বিক্রি");
+    expect(q('[data-testid="kpi-today-cash"]')!.textContent).not.toContain("বিক্রি − খরচ");
+    expect(q('[data-testid="kpi-today-cash"]')!.textContent).not.toContain("নগদ বিক্রি");
     await click(byText("button.tab-btn", "দৈনিক খরচ")!);
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "3000");
     await submit(q('[data-testid="opening-form"]')!);
     expect(q('[data-testid="kpi-cash-box"]')!.textContent).toContain(money(3000));
-    expect(q('[data-testid="kpi-hand-cash"]')!.textContent).toContain(money(2950)); // opening 3000 + cash sales 0 (baki) − expense 50
+    expect(q('[data-testid="kpi-today-cash"]')!.textContent).toContain(money(2950)); // opening 3000 + cash sales 0 (baki) − expense 50
     expect(q('[data-testid="kpi-hand-cash"]')!.textContent).toContain(money(2950));
     await act(async () => { root.unmount(); });
+  });
+});
+
+describe("শুরুর স্টক MRP from the Sheet-synced entries (UI)", () => {
+  it("an old phone-only value is moved into the synced entries once; changing it in the monthly tab saves there", async () => {
+    await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
+    localStorage.setItem("dsp_opening_stock", "4000"); // saved the old way (only on this phone)
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "admin");
+    const root = await mount();
+    expect(q('[data-testid="kpi-opening-stock"]')!.textContent).toContain(money(4000));
+    expect(localStorage.getItem("dsp_opening_stock")).toBeNull(); // old copy removed
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-")).map((x) => x.amount)).toEqual([4000]);
+
+    await click(byText("button.tab-btn", "মাসের হিসাব")!);
+    const input = document.querySelector<HTMLInputElement>(".opening-stock-input")!;
+    await setValue(input, "6500");
+    await submit(input.closest("form")!);
+    expect(q('[data-testid="kpi-opening-stock"]')!.textContent).toContain(money(6500));
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-")).map((x) => x.amount)).toEqual([6500]);
+    expect(localStorage.getItem("dsp_opening_stock")).toBeNull();
+    await act(async () => { root.unmount(); });
+    sessionStorage.setItem("dsp_session_role", "manager");
   });
 });

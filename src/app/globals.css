@@ -882,6 +882,7 @@ span.mobile-only {
 .kpi-grid-7 > :last-child { grid-column: span 2; }
 @media (min-width: 768px) {
   .kpi-grid.kpi-grid-6 { grid-template-columns: repeat(3, 1fr); }
+  .kpi-grid.kpi-grid-8 { grid-template-columns: repeat(4, 1fr); }
   .kpi-grid.kpi-grid-7 { grid-template-columns: repeat(4, 1fr); }
   .kpi-grid-7 > :last-child { grid-column: auto; }
 }

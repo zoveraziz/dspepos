@@ -25,7 +25,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanExpenseText, handCashFromData, entryKind, buildLoans } from "@/lib/expense";
+import { cleanExpenseText, handCashFromData, computeHandCash, entryKind, buildLoans } from "@/lib/expense";
 import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
@@ -175,6 +175,7 @@ export default function ShowroomApp() {
   // Month's Opening Stock (মাসের শুরুর স্টক)
   const [openingStock, setOpeningStock] = useState<number>(0);
   const openingStockRef = useRef<number>(0);
+  const stockMigratingRef = useRef(false);
   const openingStockInputRef = useRef<HTMLInputElement>(null);
   const [openingStockSaved, setOpeningStockSaved] = useState(false);
 
@@ -284,12 +285,6 @@ export default function ShowroomApp() {
       const savedPin = localStorage.getItem("dsp_admin_pin");
       if (savedPin) {
         setAdminPin(savedPin);
-      }
-
-      const savedOpeningStock = parseFloat(localStorage.getItem("dsp_opening_stock") || "0");
-      if (!isNaN(savedOpeningStock) && savedOpeningStock >= 0) {
-        setOpeningStock(savedOpeningStock);
-        openingStockRef.current = savedOpeningStock;
       }
 
       // Dynamic domain/host detection for custom domain support
@@ -659,7 +654,35 @@ export default function ShowroomApp() {
       // 2b. Due Ledger entries (cheap; only shown when the add-on is switched on)
       setDueEntries(await dbManager.getDueEntries());
       // 2c. Daily Expense entries + today's sales total (for "আজকের ক্যাশ")
-      setExpenseEntries(await dbManager.getExpenseEntries());
+      let expenseRows = await dbManager.getExpenseEntries();
+      // শুরুর স্টক MRP comes from the Sheet-synced entries (same on every phone). A value that was saved the
+      // old way (only on this phone) is moved into the Sheet once, then the old copy is removed.
+      let stockRow = expenseRows.filter((x) => entryKind(x.id) === "STOCK").sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+      if (!stockRow) {
+        let legacy = 0;
+        try {
+          legacy = parseFloat(localStorage.getItem("dsp_opening_stock") || "0");
+        } catch {}
+        if (legacy > 0 && !stockMigratingRef.current) {
+          // (refreshAllData can run several times at once: only one of them may do the move)
+          stockMigratingRef.current = true;
+          try {
+            await dbManager.setOpeningStock(legacy);
+            try {
+              localStorage.removeItem("dsp_opening_stock");
+            } catch {}
+            expenseRows = await dbManager.getExpenseEntries();
+            stockRow = expenseRows.filter((x) => entryKind(x.id) === "STOCK")[0];
+            syncEngine.triggerSync();
+          } finally {
+            stockMigratingRef.current = false;
+          }
+        }
+      }
+      const stockValue = stockRow ? stockRow.amount : 0;
+      openingStockRef.current = stockValue;
+      setOpeningStock(stockValue);
+      setExpenseEntries(expenseRows);
 
       // 3. Compute Today's Totals
       const todaySalesTotal = sales.reduce((acc, curr) => acc + curr.amount, 0);
@@ -893,12 +916,9 @@ export default function ShowroomApp() {
     if (e) e.preventDefault();
     const raw = openingStockInputRef.current?.value ?? "0";
     const parsed = Math.max(0, parseFloat(toEnglishDigits(raw)) || 0);
-    setOpeningStock(parsed);
-    openingStockRef.current = parsed;
-    try {
-      localStorage.setItem("dsp_opening_stock", String(parsed));
-    } catch {}
+    await dbManager.setOpeningStock(parsed, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
     await refreshAllData();
+    syncEngine.triggerSync();
     setOpeningStockSaved(true);
     setTimeout(() => setOpeningStockSaved(false), 2500);
   };
@@ -1850,14 +1870,27 @@ export default function ShowroomApp() {
   const loanLedger = buildLoans(cashMoves);
   const dueOn = featureFlags.addon_due_ledger;
   // হ্যান্ড ক্যাশ: running balance from the one "শুরুর ক্যাশ" entry — never reset at day end
-  const { handCash, openingCash: openingAmount, openingId } = handCashFromData({
+  const { handCash, openingCash: openingAmount, openingId, sinceDate: openingDate } = handCashFromData({
     entries: expenseEntries,
     salesByDate: dailySales,
     dues: dueOn ? dueEntries : [],
     dueOn: !!dueOn,
   });
-  // cards: sales, purchase, cash box (শুরুর + হ্যান্ড ক্যাশ), opening stock, remaining stock, expense (+ baki)
-  const kpiCount = 6 + (dueOn ? 1 : 0);
+  // "আজকের ক্যাশ" (unchanged): today only — opening cash (if it was set today) + today's sales − baki given
+  // + baki collected today − today's expenses
+  const todayCash = computeHandCash({
+    openingCash: openingId && openingDate === expenseToday ? openingAmount : 0,
+    sales: dailySales.filter((x) => x.date === expenseToday).reduce((sum, x) => sum + x.total, 0),
+    creditSales: dueOn ? dueEntries.filter((d) => d.date === expenseToday).reduce((sum, d) => sum + d.amount, 0) : 0,
+    collected: dueOn
+      ? dueEntries.reduce((sum, d) => sum + d.payments.filter((p) => p.at.startsWith(expenseToday)).reduce((x, p) => x + p.amount, 0), 0)
+      : 0,
+    expenses: todayExpenseTotal,
+    out: 0,
+    returned: 0,
+  });
+  // cards: sales, purchase, cash box (শুরুর + হ্যান্ড ক্যাশ), opening stock, remaining stock, expense, today's cash (+ baki)
+  const kpiCount = 7 + (dueOn ? 1 : 0);
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
@@ -2223,6 +2256,13 @@ export default function ShowroomApp() {
               <div className="kpi-card kpi-card-orange" data-testid="kpi-today-expense">
                 <div className="kpi-label">{uiLang === "en" ? "Today's Expense" : "আজকের মোট খরচ"}</div>
                 <div className="kpi-value kpi-value-orange">{formatCurrency(todayExpenseTotal, digitMode)}</div>
+              </div>
+              <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
+                <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
+                <div className="kpi-value kpi-value-teal">{formatCurrency(todayCash, digitMode)}</div>
+                <div className="kpi-sub kpi-sub-teal" data-testid="kpi-drawer-cash">
+                  {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(handCash, digitMode)}
+                </div>
               </div>
             </>
           )}
