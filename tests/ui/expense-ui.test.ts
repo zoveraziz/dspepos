@@ -214,15 +214,14 @@ describe("Daily Expense UI (real component)", () => {
     expect(totals).toContain(money(15000)); // still outside, all days: 5000 old + 10000
     // the old outflow is listed (with its date) but did not touch today's drawer
     const table = q('[data-testid="cash-move-table"]')!.textContent || "";
-    expect(table).toContain("গতকাল নগদ নিলেন");
-    expect(table).toContain("মালিক");
+        expect(table).toContain("মালিক");
     expect(table).toContain("2020-01-01");
     expect(Array.from(document.querySelectorAll('[data-testid="cash-move-table"] th')).map((h) => (h.textContent || "").trim())).toEqual([
-      "তারিখ", "নাম", "বিবরণ (ঐচ্ছিক)", "টাকার পরিমাণ", "পরিশোধিত টাকার পরিমাণ", "অবশিষ্ট পাওনা", "অ্যাকশন",
+      "তারিখ", "নাম", "টাকার পরিমাণ", "পরিশোধিত টাকার পরিমাণ", "অবশিষ্ট পাওনা", "অ্যাকশন",
     ]);
 
     // "টাকা পাইছি": 4000 comes back today against today's 10000 → recorded on today's date only
-    const todayRow = Array.from(document.querySelectorAll<HTMLElement>("[data-loan-id]")).find((r) => (r.textContent || "").includes("বিকাশে নিলেন"))!;
+    const todayRow = Array.from(document.querySelectorAll<HTMLElement>("[data-loan-id]")).find((r) => (r.textContent || "").includes(money(10000)))!; // today's 10000 row (the old one is 5000)
     await click(todayRow.querySelector('[data-testid="repay-btn"]')!);
     const modal = q('[data-testid="repay-modal"]')!;
     expect(modal.textContent).toContain(money(10000)); // still owed shown
