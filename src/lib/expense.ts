@@ -18,14 +18,18 @@ export function cleanExpenseText(text: unknown): string {
 //   RET-  ড্রয়ারে ফেরত (that cash came back)
 //   OPN-  শুরুর ক্যাশ (the day's opening cash)
 // STOCK = the "শুরুর স্টক MRP" (opening stock) — kept here so it lives in the Google Sheet like everything else
-export type CashEntryKind = "EXPENSE" | "OUT" | "RETURN" | "OPENING" | "STOCK";
-export const KIND_PREFIX: Record<CashEntryKind, string> = { EXPENSE: "EXP-", OUT: "OUT-", RETURN: "RET-", OPENING: "OPN-", STOCK: "STK-" };
+// RECV / RECV_PAY = "শুরুর পাওনা": money other people owe the shop at the start (e.g. 50,000 from Masud
+// Saheb) and what they paid back — part of the business's opening cash but not cash in hand yet.
+export type CashEntryKind = "EXPENSE" | "OUT" | "RETURN" | "OPENING" | "STOCK" | "RECV" | "RECV_PAY";
+export const KIND_PREFIX: Record<CashEntryKind, string> = { EXPENSE: "EXP-", OUT: "OUT-", RETURN: "RET-", OPENING: "OPN-", STOCK: "STK-", RECV: "RCV-", RECV_PAY: "RCP-" };
 export const KIND_LABEL: Record<CashEntryKind, string> = {
   EXPENSE: "খরচ",
   OUT: "ড্রয়ারের বাইরে",
   RETURN: "ড্রয়ারে ফেরত",
   OPENING: "শুরুর ক্যাশ",
   STOCK: "শুরুর স্টক",
+  RECV: "শুরুর পাওনা",
+  RECV_PAY: "পাওনা আদায়",
 };
 export function entryKind(id: unknown): CashEntryKind | null {
   const s = String(id ?? "");
@@ -33,6 +37,17 @@ export function entryKind(id: unknown): CashEntryKind | null {
   return null;
 }
 export const isExpenseId = (id: unknown) => entryKind(id) !== null;
+
+// ক্যাশ সামারী (its own page + Sheet tab): opening cash, opening receivables and their payments, cash
+// taken out of the drawer and what came back. These are permanent: "নতুন করে শুরু" never deletes them.
+export const CASH_SUMMARY_KINDS: CashEntryKind[] = ["OPENING", "RECV", "RECV_PAY", "OUT", "RETURN"];
+export const isCashSummaryId = (id: unknown) => {
+  const k = entryKind(id);
+  return k !== null && CASH_SUMMARY_KINDS.includes(k);
+};
+const CASH_SUMMARY_LIKE = CASH_SUMMARY_KINDS.map((k) => KIND_PREFIX[k]);
+/** SQL fragment: true for rows that a fresh start must keep (id / record_id column name given). */
+export const keepCashSummarySql = (col: string) => CASH_SUMMARY_LIKE.map((p) => `${col} LIKE '${p}%'`).join(" OR ");
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -64,7 +79,15 @@ export function handCashFromData(i: {
   salesByDate: { date: string; total: number }[]; // total sales per day
   dues: HandCashDue[];
   dueOn: boolean;
-}): { handCash: number; openingCash: number; openingId: string | null; sinceDate: string } {
+}): {
+  handCash: number;
+  openingCash: number; // the cash that was physically in hand at the start (নগদ)
+  openingId: string | null;
+  sinceDate: string;
+  receivableTotal: number; // Σ শুরুর পাওনা as first written (e.g. Masud Saheb 50,000)
+  receivableRemaining: number; // what is still not paid back
+  totalOpening: number; // শুরুর ক্যাশ (মোট) = নগদ + পাওনা
+} {
   const opening = i.entries
     .filter((x) => entryKind(x.id) === "OPENING")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
@@ -81,9 +104,21 @@ export function handCashFromData(i: {
       : 0,
     expenses: sumOf("EXPENSE"),
     out: sumOf("OUT"),
-    returned: sumOf("RETURN"),
+    // money coming back (cash samari) and opening receivables paid back both land in hand
+    returned: sumOf("RETURN") + sumOf("RECV_PAY"),
   });
-  return { handCash, openingCash: opening ? opening.amount : 0, openingId: opening ? opening.id : null, sinceDate: since };
+  const recv = buildReceivables(i.entries as unknown as CashRowLike[]);
+  const receivableTotal = round2(recv.reduce((a, r) => a + r.amount, 0));
+  const openingCash = opening ? opening.amount : 0;
+  return {
+    handCash,
+    openingCash,
+    openingId: opening ? opening.id : null,
+    sinceDate: since,
+    receivableTotal,
+    receivableRemaining: round2(recv.reduce((a, r) => a + r.remaining, 0)),
+    totalOpening: round2(openingCash + receivableTotal),
+  };
 }
 
 // ---- ক্যাশ সামারী: cash that left the drawer (OUT) and the repayments against it -------------
@@ -127,17 +162,23 @@ export interface LoanRow {
   payments: LoanPayment[]; paid: number; remaining: number;
 }
 
-export function buildLoans(rows: CashRowLike[]): { loans: LoanRow[]; legacyReturns: CashRowLike[] } {
+function buildLinked(
+  rows: CashRowLike[],
+  outKind: CashEntryKind,
+  retKind: CashEntryKind,
+  linkOf: (id: string) => string | null,
+  parse: (desc: string) => { name: string; detail: string }
+): { loans: LoanRow[]; legacyReturns: CashRowLike[] } {
   const loans = new Map<string, LoanRow>();
   for (const r of rows) {
-    if (entryKind(r.id) !== "OUT") continue;
-    const { name, detail } = parseOutText(r.description);
+    if (entryKind(r.id) !== outKind) continue;
+    const { name, detail } = parse(r.description);
     loans.set(r.id, { id: r.id, date: r.date, time: r.time, name, detail, amount: r.amount, payments: [], paid: 0, remaining: r.amount });
   }
   const legacyReturns: CashRowLike[] = [];
   for (const r of rows) {
-    if (entryKind(r.id) !== "RETURN") continue;
-    const loan = loans.get(retLoanId(r.id) ?? "");
+    if (entryKind(r.id) !== retKind) continue;
+    const loan = loans.get(linkOf(r.id) ?? "");
     if (!loan) { legacyReturns.push(r); continue; }
     loan.payments.push({ id: r.id, amount: r.amount, date: r.date, time: r.time });
   }
@@ -148,3 +189,23 @@ export function buildLoans(rows: CashRowLike[]): { loans: LoanRow[]; legacyRetur
   }
   return { loans: [...loans.values()], legacyReturns };
 }
+
+export function buildLoans(rows: CashRowLike[]): { loans: LoanRow[]; legacyReturns: CashRowLike[] } {
+  return buildLinked(rows, "OUT", "RETURN", retLoanId, parseOutText);
+}
+
+/** "RCP-<rcvUuid>.<uuid>" → "RCV-<rcvUuid>" (null when it is not a payment against a পাওনা). */
+export function recvIdOfPayment(id: unknown): string | null {
+  const s = String(id ?? "");
+  if (!s.startsWith(KIND_PREFIX.RECV_PAY)) return null;
+  const dot = s.indexOf(".");
+  if (dot < 0) return null;
+  return KIND_PREFIX.RECV + s.slice(KIND_PREFIX.RECV_PAY.length, dot);
+}
+export const recvPaymentId = (rcvId: string, uuid: string) => `${KIND_PREFIX.RECV_PAY}${rcvId.slice(KIND_PREFIX.RECV.length)}.${uuid}`;
+
+/** The opening receivables ("শুরুর পাওনা"): who owes how much, what was paid back, what is left. */
+export function buildReceivables(rows: CashRowLike[]): LoanRow[] {
+  return buildLinked(rows, "RECV", "RECV_PAY", recvIdOfPayment, (d) => ({ name: String(d ?? "").trim(), detail: "" })).loans;
+}
+

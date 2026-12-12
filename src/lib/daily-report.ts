@@ -80,7 +80,7 @@ export function buildDailyReport(i: DailyReportInput): string {
       sum(i.expenses.filter((x) => entryKind(x.id) === "OUT")) - sum(i.expenses.filter((x) => entryKind(x.id) === "RETURN"));
 
     // হ্যান্ড ক্যাশ: running balance (not reset at day end), same rule as the app
-    const { handCash, openingCash } = handCashFromData({
+    const { handCash, totalOpening, receivableTotal, receivableRemaining } = handCashFromData({
       entries: i.expenses,
       salesByDate: i.salesByDate ?? [{ date: i.today, total: totalSale }],
       dues: i.dueOn ? i.dues : [],
@@ -102,7 +102,8 @@ export function buildDailyReport(i: DailyReportInput): string {
 
     lines.push(
       bar,
-      `🏦 *${L("শুরুর ক্যাশ", "Opening Cash")}:* ${m(openingCash)}`,
+      `🏦 *${L("শুরুর ক্যাশ", "Opening Cash")}:* ${m(totalOpening)}`,
+      ...(receivableTotal > 0 ? [`   ${L("এখনো পাওনা (শুরুর)", "Opening receivables still due")}: ${m(receivableRemaining)}`] : []),
       `🧾 *${L("আজকের মোট খরচ", "Total Expenses")}:* ${m(totalExpense)}`,
       ...listBlock(`${L("খরচের বিবরণ", "Expense details")}:`, expenseList),
       bar,

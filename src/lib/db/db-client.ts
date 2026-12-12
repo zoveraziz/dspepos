@@ -1,7 +1,7 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement, DueRecord, ExpenseRecord } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
-import { cleanExpenseText, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId } from "../expense";
+import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId, buildReceivables, recvIdOfPayment, recvPaymentId } from "../expense";
 import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
 
 class DatabaseManager {
@@ -519,6 +519,22 @@ class DatabaseManager {
     return this.addCashEntry("RETURN", loan.name || loan.detail, amt, operator, repaymentId(outId, crypto.randomUUID()));
   }
 
+  // শুরুর পাওনা: money someone owes the shop at the start (e.g. "মাসুদ সাহেব" 50,000).
+  async addReceivable(name: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
+    const who = cleanExpenseText(name).replace(/‖/g, " ").trim().slice(0, 40);
+    if (!who) return null;
+    return this.addCashEntry("RECV", who, amount, operator);
+  }
+
+  // "টাকা পাইছি" against one শুরুর পাওনা: a (possibly partial) payment dated today; never above what is left.
+  async addReceivablePayment(rcvId: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
+    const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
+    if (!Number.isFinite(amt) || amt <= 0) return null;
+    const item = buildReceivables(await this.getExpenseEntries()).find((r) => r.id === rcvId);
+    if (!item || amt > item.remaining + 0.0001) return null;
+    return this.addCashEntry("RECV_PAY", item.name, amt, operator, recvPaymentId(rcvId, crypto.randomUUID()));
+  }
+
   // Sets the opening cash (শুরুর ক্যাশ). There is only ever one; setting it again replaces it.
   async setOpeningCash(amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
     const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
@@ -554,6 +570,8 @@ class DatabaseManager {
     const ids = [id];
     if (id.startsWith(KIND_PREFIX.OUT)) {
       for (const x of await this.getExpenseEntries()) if (retLoanId(x.id) === id) ids.push(x.id);
+    } else if (id.startsWith(KIND_PREFIX.RECV)) {
+      for (const x of await this.getExpenseEntries()) if (recvIdOfPayment(x.id) === id) ids.push(x.id);
     }
     return this.serialize(async () => {
       const statements: DbTransactionStatement[] = [];
@@ -1129,12 +1147,21 @@ class DatabaseManager {
     return this.serialize(() => this._clearAllDataUnsafe());
   }
 
-  private async _clearAllDataUnsafe(): Promise<void> {
+  // Wipes literally everything, including the permanent ক্যাশ সামারী records (opening cash, পাওনা,
+  // cash taken out / back). Not reachable from the app's UI; used by tests and by a full device reset.
+  async clearEverything(): Promise<void> {
+    return this.serialize(() => this._clearAllDataUnsafe(false));
+  }
+
+  private async _clearAllDataUnsafe(keepCashSummary: boolean = true): Promise<void> {
     await this.init();
     if (!this.isFallbackMode && this.worker && this.dbId) {
-      // বাকি খাতা is deliberately NOT cleared (its rows and its pending sync mutations stay).
+      // বাকি খাতা and ক্যাশ সামারী (opening cash, পাওনা, cash taken out / back) are deliberately NOT
+      // cleared: their rows and their pending sync mutations stay.
       await this.post("exec", {
-        sql: `DELETE FROM transactions; DELETE FROM expense_entries; DELETE FROM sync_outbox WHERE payload NOT LIKE '%"kind":"DUE"%';`,
+        sql: keepCashSummary
+          ? `DELETE FROM transactions; DELETE FROM expense_entries WHERE NOT (${keepCashSummarySql("id")}); DELETE FROM sync_outbox WHERE payload NOT LIKE '%"kind":"DUE"%' AND NOT (${keepCashSummarySql("record_id")});`
+          : `DELETE FROM transactions; DELETE FROM expense_entries; DELETE FROM sync_outbox WHERE payload NOT LIKE '%"kind":"DUE"%';`,
       });
     }
     if (this.idb) {
@@ -1143,11 +1170,15 @@ class DatabaseManager {
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.objectStore("transactions").clear();
-        tx.objectStore("expense_entries").clear();
+        const ee = tx.objectStore("expense_entries");
+        const eReq = ee.getAll();
+        eReq.onsuccess = () => {
+          for (const x of eReq.result as any[]) if (!keepCashSummary || !isCashSummaryId(x.id)) ee.delete(x.id);
+        };
         const ob = tx.objectStore("sync_outbox");
         const req = ob.getAll();
         req.onsuccess = () => {
-          for (const m of req.result as any[]) if (!this.idbIsDueOutbox(m)) ob.delete(m.mutation_id);
+          for (const m of req.result as any[]) if (!this.idbIsDueOutbox(m) && !(keepCashSummary && isCashSummaryId(m.record_id))) ob.delete(m.mutation_id);
         };
       });
     }

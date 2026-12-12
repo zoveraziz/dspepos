@@ -30,7 +30,7 @@ describe("homepage cards", () => {
   });
 
   it("default: exactly the 3 basic cards, with the new পণ্য ক্রয় name; numbers are right", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addSale(1000);
     await dbManager.addPurchase(400, "mal");

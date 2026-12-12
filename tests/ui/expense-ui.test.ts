@@ -49,7 +49,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("always ON for every shop: even if settings say OFF (or nothing is saved) the tab + cards show", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: false }));
     let root = await mount();
     expect(byText("button.tab-btn", "দৈনিক খরচ")).toBeDefined();
@@ -64,7 +64,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("flag ON (no baki): add expenses → tab total + 2 cards; cash = sales − expense; purchase & stock untouched", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.addSale(1000);
     await dbManager.addSale(500);
     await dbManager.addPurchase(400, "mal");
@@ -111,7 +111,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("flag ON + baki ON: cash = cash sales + collected − expense (baki is NOT cash)", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addSale(8000); // cash sale
     const credit = await dbManager.addSale(2000, "ম্যানেজার", "করিম"); // baki sale → counted in sales, not cash
@@ -131,7 +131,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("admin can delete an expense (needs the admin PIN); cash goes back up", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addSale(1000);
     await dbManager.addExpense("ভুল এন্ট্রি", 400);
@@ -154,7 +154,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("শুরুর ক্যাশ: admin deletes it (PIN) and hand cash restarts; a manager cannot; hand cash carries over to the next day", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addSale(1000); // today
     // earlier days (written straight into the table): opening cash + an expense two days ago, a cash-out yesterday
@@ -173,13 +173,13 @@ describe("Daily Expense UI (real component)", () => {
     let root = await mount();
     expect(handCashText()).toContain(money(1200)); // 500 + 1000 − 100 (2 days ago) − 200 (yesterday): earlier days still count today
     expect(todayCashValue()).toContain(money(1000)); // "আজকের ক্যাশ" is today only: just today's sale
-    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="opening-delete"]')).toBeNull(); // manager: no delete
     await act(async () => { root.unmount(); });
 
     sessionStorage.setItem("dsp_session_role", "admin");
     root = await mount();
-    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     await click(q('[data-testid="opening-delete"]')!);
     await setValue(q<HTMLInputElement>(".modal-card input")!, "0000");
     await submit(q(".modal-card form")!);
@@ -194,7 +194,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("homepage: শুরুর স্টক MRP card; remaining stock = opening + purchases − sales, not reset", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_opening_stock", "5000");
     await dbManager.addPurchase(400, "mal");
@@ -212,7 +212,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("guest cannot add expenses (locked form)", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
     sessionStorage.setItem("dsp_session_role", "guest");
     const root = await mount();
@@ -224,7 +224,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("drawer: opening cash, cash taken out today (not an expense), earlier-day outflow stays in the list, return counted on its day", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     // 100000 sales, 20000 expense → cash 80000 (as the owner described)
     await dbManager.addSale(100000);
@@ -247,7 +247,7 @@ describe("Daily Expense UI (real component)", () => {
     expect(cash()).toContain(money(75000));
     expect(q('[data-testid="kpi-cash-box"]')!.textContent).toContain("দেওয়া হয়নি");
 
-    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     // the tab section is called "শুরুর ক্যাশ" and has 2 options: 1 শুরুর ক্যাশ, 2 হ্যান্ড ক্যাশ
     expect(q('[data-testid="cash-box-tab"]')!.textContent).toContain("শুরুর ক্যাশ");
     expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain("হ্যান্ড ক্যাশ");
@@ -270,7 +270,7 @@ describe("Daily Expense UI (real component)", () => {
     await setValue(inputs[0], "মালিক");
     await setValue(inputs[1], "10000");
     await submit(form);
-    expect(q('[data-testid="expense-today-total"]')!.textContent).toContain(money(20000)); // unchanged
+    expect(expenseCard()).toContain(money(20000)); // unchanged (the cash taken out is not an expense)
     expect(drawer()).toContain(money(72000)); // 82000 − 10000 (cash taken out is NOT an expense, but hand cash goes down)
     const totals = q('[data-testid="cash-move-totals"]')!.textContent || "";
     expect(totals).toContain(money(10000)); // out today
@@ -314,7 +314,7 @@ describe("Daily Expense UI (real component)", () => {
   });
 
   it("homepage: opening-cash card replaces the customers card; no customer/entry counts on the baki / expense cards", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addSale(500, "ম্যানেজার", "করিম");
     await dbManager.addExpense("চা", 50);
@@ -331,7 +331,7 @@ describe("Daily Expense UI (real component)", () => {
     expect(q('[data-testid="kpi-cash-box"] input')).toBeNull();
     expect(q('[data-testid="kpi-today-cash"]')!.textContent).not.toContain("বিক্রি − খরচ");
     expect(q('[data-testid="kpi-today-cash"]')!.textContent).not.toContain("নগদ বিক্রি");
-    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "3000");
     await submit(q('[data-testid="opening-form"]')!);
     expect(q('[data-testid="kpi-cash-box"]')!.textContent).toContain(money(3000));
@@ -343,7 +343,7 @@ describe("Daily Expense UI (real component)", () => {
 
 describe("শুরুর স্টক MRP from the Sheet-synced entries (UI)", () => {
   it("an old phone-only value is moved into the synced entries once; changing it in the monthly tab saves there", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_opening_stock", "4000"); // saved the old way (only on this phone)
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
@@ -367,7 +367,7 @@ describe("শুরুর স্টক MRP from the Sheet-synced entries (UI)", 
 
 describe("দৈনিক ক্রয়, বিক্রি ও অবশিষ্ট স্টক শিট: খরচ column", () => {
   it("last column shows each day's expenses (a day with only expenses gets a row); footer total; stock columns unchanged; CSV has it", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addPurchase(400, "mal");
     await dbManager.addSale(1000);
@@ -422,24 +422,95 @@ describe("A4 print report: খরচ column", () => {
   });
 });
 
-describe("দৈনিক খরচ page order", () => {
-  it("1. দৈনিক খরচ  2. ক্যাশ সামারী  3. শুরুর ক্যাশ; the ক্যাশ সামারী intro line is gone", async () => {
-    await dbManager.clearAllData();
+describe("pages: দৈনিক খরচ and ক্যাশ সামারী", () => {
+  it("দৈনিক খরচ has only the daily expense; ক্যাশ সামারী is its own page: 1. ক্যাশ সামারী 2. শুরুর ক্যাশ; intro line gone", async () => {
+    await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     sessionStorage.setItem("dsp_session_role", "manager");
     const root = await mount();
     await click(byText("button.tab-btn", "দৈনিক খরচ")!);
-    const a = q('[data-testid="expense-form"]')!;
+    expect(q('[data-testid="expense-form"]')).not.toBeNull();
+    expect(q('[data-testid="cash-move-form"]')).toBeNull();
+    expect(q('[data-testid="cash-box-tab"]')).toBeNull();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="expense-form"]')).toBeNull();
     const b = q('[data-testid="cash-move-form"]')!;
     const c = q('[data-testid="cash-box-tab"]')!;
-    const before = (x: Element, y: Element) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(before(a, b)).toBe(true);
-    expect(before(b, c)).toBe(true);
-    const titles = Array.from(document.querySelectorAll("h2.table-title")).map((h) => (h.textContent || "").trim());
-    expect(titles.findIndex((t) => t.includes("দৈনিক খরচ"))).toBeLessThan(titles.findIndex((t) => t.includes("ক্যাশ সামারী")));
-    expect(titles.findIndex((t) => t.includes("ক্যাশ সামারী"))).toBeLessThan(titles.findIndex((t) => t.includes("শুরুর ক্যাশ")));
+    expect(Boolean(b.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(document.body.textContent).not.toContain("যে টাকা ড্রয়ার থেকে বেরিয়েছে কিন্তু খরচ নয়");
-    expect(q('[data-testid="cash-move-totals"]')).not.toBeNull(); // the totals strip under the title stays
+    expect(q('[data-testid="cash-move-totals"]')).not.toBeNull();
     await act(async () => { root.unmount(); });
+  });
+});
+
+describe("ক্যাশ সামারী page: শুরুর ক্যাশ with পাওনা (মাসুদ সাহেব)", () => {
+  it("100000 in hand + Masud owes 50000 = 150000; he pays back in parts with dates; manager cannot delete, admin can; fresh start keeps it", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    let root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+
+    // the cash in hand at the start (typed once)
+    await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "100000");
+    await submit(q('[data-testid="opening-form"]')!);
+    // Masud Saheb owes 50000
+    const f = q('[data-testid="recv-form"]')!;
+    const inputs = f.querySelectorAll<HTMLInputElement>("input");
+    await setValue(inputs[0], "মাসুদ সাহেব");
+    await setValue(inputs[1], "50000");
+    await submit(f);
+    expect(q('[data-testid="opening-total"]')!.textContent).toContain(money(150000));
+    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(100000)); // Masud's money is not in hand yet
+    let heads = Array.from(document.querySelectorAll('[data-testid="recv-table"] th')).map((h) => (h.textContent || "").trim());
+    expect(heads).toEqual(["তারিখ", "নাম", "টাকার পরিমাণ", "পরিশোধিত টাকার পরিমাণ", "অবশিষ্ট পাওনা", "অ্যাকশন"]);
+    let row = document.querySelector<HTMLElement>("[data-recv-id]")!;
+    expect(row.textContent).toContain("মাসুদ সাহেব");
+    expect(row.textContent).toContain(money(50000, 2));
+
+    // he pays 20000, then tries too much, then the rest
+    await click(row.querySelector('[data-testid="recv-repay-btn"]')!);
+    await setValue(q('[data-testid="repay-modal"]')!.querySelector<HTMLInputElement>("input")!, "20000");
+    await submit(q('[data-testid="repay-modal"]')!.querySelector("form")!);
+    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(120000));
+    row = document.querySelector<HTMLElement>("[data-recv-id]")!;
+    expect(row.textContent).toContain(money(20000, 2)); // repaid
+    expect(row.textContent).toContain(money(30000, 2)); // still owed
+    await click(row.querySelector('[data-testid="recv-repay-btn"]')!);
+    await setValue(q('[data-testid="repay-modal"]')!.querySelector<HTMLInputElement>("input")!, "30001");
+    await submit(q('[data-testid="repay-modal"]')!.querySelector("form")!);
+    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(120000)); // refused
+    await setValue(q('[data-testid="repay-modal"]')!.querySelector<HTMLInputElement>("input")!, "30000");
+    await submit(q('[data-testid="repay-modal"]')!.querySelector("form")!);
+    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(150000));
+    row = document.querySelector<HTMLElement>("[data-recv-id]")!;
+    expect(row.textContent).toContain("পরিশোধিত");
+    expect(row.querySelector('[data-testid="recv-repay-btn"]')).toBeNull();
+    expect(q('[data-testid="opening-total"]')!.textContent).toContain(money(150000)); // the opening figure itself does not change
+
+    // a manager has no delete button anywhere on this page
+    expect(document.querySelector('[data-testid="cash-box-tab"] .btn-table-danger')).toBeNull();
+    await act(async () => { root.unmount(); });
+
+    // "সব ডাটা মুছে নতুন করে শুরু" does not touch it
+    await dbManager.clearAllData();
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="opening-total"]')!.textContent).toContain(money(150000));
+    expect(document.querySelector("[data-recv-id]")).not.toBeNull();
+    await act(async () => { root.unmount(); });
+
+    // an admin can delete the পাওনা entry (PIN), its payments go with it
+    sessionStorage.setItem("dsp_session_role", "admin");
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    await click(document.querySelector<HTMLElement>("[data-recv-id] .btn-table-danger")!);
+    await setValue(q<HTMLInputElement>(".modal-card input")!, localStorage.getItem("dsp_admin_pin") || "7788");
+    await submit(q(".modal-card form")!);
+    expect(document.querySelector("[data-recv-id]")).toBeNull();
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("RCV-") || x.id.startsWith("RCP-")).length).toBe(0);
+    await act(async () => { root.unmount(); });
+    sessionStorage.setItem("dsp_session_role", "manager");
   });
 });

@@ -26,7 +26,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanExpenseText, handCashFromData, computeHandCash, entryKind, buildLoans } from "@/lib/expense";
+import { cleanExpenseText, handCashFromData, computeHandCash, entryKind, buildLoans, buildReceivables } from "@/lib/expense";
 import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
@@ -96,12 +96,12 @@ export default function ShowroomApp() {
   const [deletePinError, setDeletePinError] = useState<string>("");
   const userRoleRef = useRef<"guest" | "manager" | "admin">(userRole);
   userRoleRef.current = userRole;
-  const pendingTabRef = useRef<"counter" | "due" | "expense" | "monthly" | "purchase" | "sync" | null>(null);
+  const pendingTabRef = useRef<"counter" | "due" | "expense" | "cash" | "monthly" | "purchase" | "sync" | null>(null);
   const managerPinInputRef = useRef<HTMLInputElement>(null);
   const adminPinInputRef = useRef<HTMLInputElement>(null);
 
   // Active Tab State (Explicit and reliable)
-  const [activeTab, setActiveTab] = useState<"counter" | "due" | "expense" | "monthly" | "purchase" | "sync">("counter");
+  const [activeTab, setActiveTab] = useState<"counter" | "due" | "expense" | "cash" | "monthly" | "purchase" | "sync">("counter");
   const [gasCopied, setGasCopied] = useState(false);
 
   // Due Ledger (বাকি খাতা) add-on
@@ -120,6 +120,8 @@ export default function ShowroomApp() {
   const [repayLoanId, setRepayLoanId] = useState<string | null>(null);
   const repayAmountInputRef = useRef<HTMLInputElement>(null);
   const outNameInputRef = useRef<HTMLInputElement>(null);
+  const recvNameInputRef = useRef<HTMLInputElement>(null);
+  const recvAmountInputRef = useRef<HTMLInputElement>(null);
   const openingInputRef = useRef<HTMLInputElement>(null);
   const isSavingCashRef = useRef(false);
   // Payment-received slip (opens when the manager taps "বাকি পাইলাম" / "রসিদ")
@@ -411,7 +413,7 @@ export default function ShowroomApp() {
     } catch {}
   };
 
-  const openLoginModal = (role: "manager" | "admin", pendingTab: "counter" | "due" | "expense" | "monthly" | "purchase" | "sync" | null = null) => {
+  const openLoginModal = (role: "manager" | "admin", pendingTab: "counter" | "due" | "expense" | "cash" | "monthly" | "purchase" | "sync" | null = null) => {
     pendingTabRef.current = pendingTab;
     setLoginModalRole(role);
     setPinError("");
@@ -488,8 +490,8 @@ export default function ShowroomApp() {
     }
   };
 
-  const handleTabClick = (tab: "counter" | "due" | "expense" | "monthly" | "purchase" | "sync") => {
-    if (tab === "counter" || tab === "purchase" || tab === "due" || tab === "expense") {
+  const handleTabClick = (tab: "counter" | "due" | "expense" | "cash" | "monthly" | "purchase" | "sync") => {
+    if (tab === "counter" || tab === "purchase" || tab === "due" || tab === "expense" || tab === "cash") {
       setActiveTab(tab);
       return;
     }
@@ -635,7 +637,7 @@ export default function ShowroomApp() {
       setActiveTab("counter");
     } else if (activeTab === "due" && !featureFlags.addon_due_ledger) {
       setActiveTab("counter");
-    } else if (activeTab === "expense" && !featureFlags.addon_expense) {
+    } else if ((activeTab === "expense" || activeTab === "cash") && !featureFlags.addon_expense) {
       setActiveTab("counter");
     }
   }, [activeTab, featureFlags]);
@@ -1285,7 +1287,8 @@ export default function ShowroomApp() {
       return;
     }
     if (!repayLoanId || !repayAmountInputRef.current || isSavingCashRef.current) return;
-    const loan = buildLoans(expenseEntries).loans.find((l) => l.id === repayLoanId);
+    const isRecv = repayLoanId.startsWith("RCV-");
+    const loan = (isRecv ? buildReceivables(expenseEntries) : buildLoans(expenseEntries).loans).find((l) => l.id === repayLoanId);
     if (!loan) {
       setRepayLoanId(null);
       return;
@@ -1308,7 +1311,8 @@ export default function ShowroomApp() {
     }
     isSavingCashRef.current = true;
     try {
-      const rec = await dbManager.addRepayment(loan.id, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      const by = userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার";
+      const rec = isRecv ? await dbManager.addReceivablePayment(loan.id, val, by) : await dbManager.addRepayment(loan.id, val, by);
       if (!rec) {
         showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
         return;
@@ -1316,6 +1320,45 @@ export default function ShowroomApp() {
       setRepayLoanId(null);
       await refreshAllData();
       showToast(uiLang === "en" ? `Received ${val} from ${loan.name || loan.detail}.` : `${loan.name || loan.detail}-এর কাছ থেকে ${val} টাকা পাওয়া গেছে।`, "success");
+      syncEngine.triggerSync();
+    } catch (err: any) {
+      showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      isSavingCashRef.current = false;
+    }
+  };
+
+  // শুরুর পাওনা: someone owes the shop money at the start (name + amount). A manager can add; only an admin can delete.
+  const handleRecvSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!recvNameInputRef.current || !recvAmountInputRef.current || isSavingCashRef.current) return;
+    const who = cleanExpenseText(recvNameInputRef.current.value);
+    const val = parseFloat(recvAmountInputRef.current.value);
+    if (!who) {
+      showToast(uiLang === "en" ? "Please write the name." : "নাম লিখুন।", "error");
+      recvNameInputRef.current.focus();
+      return;
+    }
+    if (!val || val <= 0) {
+      showToast(uiLang === "en" ? "Please enter a valid amount." : "সঠিক টাকার পরিমাণ লিখুন।", "error");
+      recvAmountInputRef.current.focus();
+      return;
+    }
+    isSavingCashRef.current = true;
+    try {
+      const rec = await dbManager.addReceivable(who, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      if (!rec) {
+        showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
+        return;
+      }
+      recvNameInputRef.current.value = "";
+      recvAmountInputRef.current.value = "";
+      await refreshAllData();
+      showToast(uiLang === "en" ? `Recorded: ${who} owes ${val}.` : `লেখা হয়েছে: ${who}-এর কাছে ${val} টাকা পাওনা।`, "success");
       syncEngine.triggerSync();
     } catch (err: any) {
       showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
@@ -1876,8 +1919,8 @@ export default function ShowroomApp() {
     setPendingDeleteAction({
       type: "clear_all",
       summary: uiLang === "en"
-        ? "ALL sales, purchases, expenses & Google Sheet data (Full System Reset). The Due Ledger is kept."
-        : "সমস্ত বিক্রি, মাল ক্রয়, খরচ ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট)। বাকি খাতা মুছবে না — সুরক্ষিত থাকবে।",
+        ? "ALL sales, purchases, expenses & Google Sheet data (Full System Reset). The Due Ledger and the Cash Summary (opening cash, receivables, cash taken out) are kept."
+        : "সমস্ত বিক্রি, মাল ক্রয়, খরচ ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট)। বাকি খাতা ও ক্যাশ সামারী (শুরুর ক্যাশ, পাওনা, বের হওয়া টাকা) মুছবে না — সুরক্ষিত থাকবে।",
     });
   };
 
@@ -1896,9 +1939,10 @@ export default function ShowroomApp() {
   const returnedToday = sumKind("RETURN", true);
   const stillOutside = sumKind("OUT", false) - sumKind("RETURN", false);
   const loanLedger = buildLoans(cashMoves);
+  const receivables = buildReceivables(expenseEntries);
   const dueOn = featureFlags.addon_due_ledger;
   // হ্যান্ড ক্যাশ: running balance from the one "শুরুর ক্যাশ" entry — never reset at day end
-  const { handCash, openingCash: openingAmount, openingId, sinceDate: openingDate } = handCashFromData({
+  const { handCash, openingCash: openingAmount, openingId, sinceDate: openingDate, receivableTotal, receivableRemaining, totalOpening } = handCashFromData({
     entries: expenseEntries,
     salesByDate: dailySales,
     dues: dueOn ? dueEntries : [],
@@ -2249,7 +2293,7 @@ export default function ShowroomApp() {
             <div className="kpi-card kpi-card-amber" data-testid="kpi-cash-box">
               <div className="kpi-label">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
               <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">
-                {openingId ? formatCurrency(openingAmount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
+                {openingId || receivableTotal > 0 ? formatCurrency(totalOpening, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
               </div>
               <div className="kpi-sub kpi-sub-teal" data-testid="kpi-hand-cash">
                 {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(handCash, digitMode)}
@@ -2334,6 +2378,17 @@ export default function ShowroomApp() {
               <span className="tab-icon">💸</span>
               <span className="desktop-only">{uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</span>
               <span className="mobile-only">{uiLang === "en" ? "Expense" : "খরচ"}</span>
+            </button>
+          )}
+          {featureFlags.addon_expense && (
+            <button
+              type="button"
+              onClick={() => handleTabClick("cash")}
+              className={`tab-btn ${activeTab === "cash" ? "tab-btn-active" : ""}`}
+            >
+              <span className="tab-icon">👛</span>
+              <span className="desktop-only">{uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</span>
+              <span className="mobile-only">{uiLang === "en" ? "Cash" : "ক্যাশ"}</span>
             </button>
           )}
           {featureFlags.purchase_tab && (
@@ -2927,7 +2982,7 @@ export default function ShowroomApp() {
         {/* DAILY EXPENSE (দৈনিক খরচ) — only for shops with the add-on */}
         {activeTab === "expense" && featureFlags.addon_expense && (
           <div className="space-y-6 w-full">
-            {/* page order: 1. দৈনিক খরচ  2. ক্যাশ সামারী  3. শুরুর ক্যাশ */}
+            {/* দৈনিক খরচ: today's expenses (cash samari / opening cash live on their own page: ক্যাশ সামারী) */}
             <div className="table-card p-6 border-2 border-orange-500/40">
               <h2 className="table-title mb-1">💸 {uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</h2>
               <div className="mb-4" data-testid="expense-today-total">
@@ -3037,7 +3092,12 @@ export default function ShowroomApp() {
                 </table>
               </div>
             </div>
+          </div>
+        )}
 
+        {/* ক্যাশ সামারী (own page): cash taken out + শুরুর ক্যাশ with পাওনা — permanent, never reset */}
+        {activeTab === "cash" && featureFlags.addon_expense && (
+          <div className="space-y-6 w-full">
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
@@ -3200,17 +3260,32 @@ export default function ShowroomApp() {
               </div>
             </div>
 
-            {/* শুরুর ক্যাশ: option 1 = opening cash (set once), option 2 = হ্যান্ড ক্যাশ (running balance) */}
+            {/* শুরুর ক্যাশ — the business's opening cash = নগদ (cash in hand) + পাওনা (what others owe, e.g. মাসুদ সাহেব) */}
             <div className="table-card p-4 border-2 border-amber-500/40" data-testid="cash-box-tab">
               <h2 className="table-title mb-3">🏦 {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</h2>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div data-testid="opening-cash-tab">
-                  <div className="text-slate-400 text-sm">1. {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
+                  <div className="text-slate-400 text-sm">1. {uiLang === "en" ? "Opening Cash (total)" : "শুরুর ক্যাশ (মোট)"}</div>
+                  <div className="text-xl font-bold text-amber-400" data-testid="opening-total">
+                    {openingId || receivableTotal > 0 ? formatCurrency(totalOpening, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
+                  </div>
+                  <div className="text-slate-400 text-xs">
+                    {uiLang === "en" ? "Cash in hand" : "নগদ"}: {formatCurrency(openingAmount, digitMode)} + {uiLang === "en" ? "Receivable" : "পাওনা"}: {formatCurrency(receivableTotal, digitMode)}
+                  </div>
+                </div>
+                <div data-testid="hand-cash-tab">
+                  <div className="text-slate-400 text-sm">2. {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}</div>
+                  <div className="text-xl font-bold text-teal-400">{formatCurrency(handCash, digitMode)}</div>
+                </div>
+              </div>
+
+              {/* cash in hand at the start: typed once; a manager cannot change or delete it, only an admin can delete */}
+              <div className="mt-4" data-testid="opening-cash-input">
+                <div className="text-slate-300 text-sm mb-1">{uiLang === "en" ? "Cash in hand at the start (৳)" : "শুরুতে হাতে নগদ কত টাকা (৳)"}</div>
+                {openingId ? (
                   <div className="flex items-center gap-2">
-                    <span className="text-xl font-bold text-amber-400">
-                      {openingId ? formatCurrency(openingAmount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
-                    </span>
-                    {openingId && userRole === "admin" && (
+                    <span className="text-lg font-bold text-amber-300" data-testid="opening-cash-view">{formatCurrency(openingAmount, digitMode)}</span>
+                    {userRole === "admin" && (
                       <button
                         type="button"
                         data-testid="opening-delete"
@@ -3222,8 +3297,8 @@ export default function ShowroomApp() {
                             recordId: openingId,
                             summary:
                               uiLang === "en"
-                                ? `Delete the opening cash (${formatCurrency(openingAmount, digitModeRef.current)}). Hand Cash will start over from the next opening cash.`
-                                : `শুরুর ক্যাশ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন। নতুন শুরুর ক্যাশ দিলে হ্যান্ড ক্যাশের হিসাব সেখান থেকে নতুন করে শুরু হবে।`,
+                                ? `Delete the opening cash in hand (${formatCurrency(openingAmount, digitModeRef.current)}). Hand Cash will start over from the next opening cash.`
+                                : `শুরুর নগদ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন। নতুন শুরুর ক্যাশ দিলে হ্যান্ড ক্যাশের হিসাব সেখান থেকে নতুন করে শুরু হবে।`,
                           });
                         }}
                         className="btn-table-danger"
@@ -3233,33 +3308,150 @@ export default function ShowroomApp() {
                       </button>
                     )}
                   </div>
-                  {!openingId && (
-                    <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center mt-2">
-                      <input
-                        ref={openingInputRef}
-                        type="number"
-                        step="any"
-                        min="1"
-                        disabled={userRole === "guest"}
-                        placeholder={uiLang === "en" ? "Opening cash" : "শুরুর ক্যাশ"}
-                        className="form-input"
-                        style={{ width: "9rem" }}
-                      />
-                      <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
-                        {uiLang === "en" ? "Set" : "সেট করুন"}
-                      </button>
-                    </form>
-                  )}
+                ) : (
+                  <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center">
+                    <input
+                      ref={openingInputRef}
+                      type="number"
+                      step="any"
+                      min="1"
+                      disabled={userRole === "guest"}
+                      placeholder={uiLang === "en" ? "e.g. 100000" : "যেমন: 100000"}
+                      className="form-input"
+                      style={{ width: "10rem" }}
+                    />
+                    <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
+                      {uiLang === "en" ? "Set" : "সেট করুন"}
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              {/* শুরুর পাওনা: who owes the shop how much at the start (e.g. মাসুদ সাহেব 50,000) */}
+              <div className="mt-5">
+                <div className="text-slate-300 text-sm mb-2">{uiLang === "en" ? "Opening receivables — who owes the shop" : "শুরুর পাওনা — কার কাছে কত টাকা পাওনা"}</div>
+                <form onSubmit={handleRecvSubmit} data-testid="recv-form" className="flex flex-wrap gap-2 items-end mb-3">
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label>{uiLang === "en" ? "Name" : "নাম"}</label>
+                    <input
+                      ref={recvNameInputRef}
+                      maxLength={40}
+                      disabled={userRole === "guest"}
+                      readOnly={userRole === "guest"}
+                      placeholder={uiLang === "en" ? "e.g. Masud Saheb" : "যেমন: মাসুদ সাহেব"}
+                      className="form-input"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
+                    <input
+                      ref={recvAmountInputRef}
+                      type="number"
+                      step="any"
+                      min="1"
+                      disabled={userRole === "guest"}
+                      readOnly={userRole === "guest"}
+                      className="form-input"
+                      style={{ width: "9rem" }}
+                    />
+                  </div>
+                  <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
+                    {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "+ Save" : "+ সেভ করুন"}
+                  </button>
+                </form>
+                <div className="table-wrapper">
+                  <table className="data-table" data-testid="recv-table">
+                    <thead>
+                      <tr>
+                        <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
+                        <th>{uiLang === "en" ? "Name" : "নাম"}</th>
+                        <th>{uiLang === "en" ? "Amount" : "টাকার পরিমাণ"}</th>
+                        <th>{uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}</th>
+                        <th>{uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}</th>
+                        <th className="text-right">{uiLang === "en" ? "Action" : "অ্যাকশন"}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {receivables.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="text-center py-6 text-slate-400">
+                            {uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।"}
+                          </td>
+                        </tr>
+                      ) : (
+                        receivables.map((r) => (
+                          <tr key={r.id} data-recv-id={r.id}>
+                            <td className="text-slate-300">{formatDigitString(r.date, digitMode)}</td>
+                            <td className="font-medium text-white">{r.name || "—"}</td>
+                            <td className="font-bold text-amber-300">{formatCurrency(r.amount, digitMode, { decimals: 2 })}</td>
+                            <td>
+                              <div className="font-bold text-emerald-300">{formatCurrency(r.paid, digitMode, { decimals: 2 })}</div>
+                              {r.payments.map((p) => (
+                                <div key={p.id} className="text-slate-400" style={{ fontSize: "0.72rem", lineHeight: 1.4 }}>
+                                  {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode, { decimals: 2 })}
+                                </div>
+                              ))}
+                            </td>
+                            <td className={`font-bold ${r.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`}>
+                              {r.remaining > 0 ? formatCurrency(r.remaining, digitMode, { decimals: 2 }) : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
+                            </td>
+                            <td className="text-right">
+                              <div className="flex gap-1 justify-end flex-wrap">
+                                {r.remaining > 0 && (
+                                  <button
+                                    type="button"
+                                    data-testid="recv-repay-btn"
+                                    onClick={() => {
+                                      if (userRole === "guest") {
+                                        openLoginModal("manager");
+                                        return;
+                                      }
+                                      setRepayLoanId(r.id);
+                                    }}
+                                    className="btn-table-action cursor-pointer"
+                                  >
+                                    💵 {uiLang === "en" ? "Received money" : "টাকা পাইছি"}
+                                  </button>
+                                )}
+                                {userRole === "admin" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeletePinInput("");
+                                      setDeletePinError("");
+                                      setPendingDeleteAction({
+                                        type: "expense",
+                                        recordId: r.id,
+                                        summary:
+                                          uiLang === "en"
+                                            ? `Delete this entry (and its payments): ${r.name} (${formatCurrency(r.amount, digitModeRef.current, { decimals: 2 })}).`
+                                            : `এই পাওনা (ও এর পরিশোধগুলো) মুছুন: ${r.name} (${formatCurrency(r.amount, digitModeRef.current, { decimals: 2 })})।`,
+                                      });
+                                    }}
+                                    className="btn-table-danger"
+                                    title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                                  >
+                                    🗑️
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
                 </div>
-                <div data-testid="hand-cash-tab">
-                  <div className="text-slate-400 text-sm">2. {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}</div>
-                  <div className="text-xl font-bold text-teal-400">{formatCurrency(handCash, digitMode)}</div>
+                <div className="text-slate-400 text-xs mt-2">
+                  {uiLang === "en" ? "Still to receive" : "এখনো পাওনা"}: <b className="text-amber-300">{formatCurrency(receivableRemaining, digitMode)}</b>
                 </div>
               </div>
+
               <p className="text-slate-400 text-xs mt-3">
                 {uiLang === "en"
-                  ? "Both numbers carry on day after day — nothing resets at the end of the day."
-                  : "দিনের শেষে কিছুই রিসেট হয় না — দুটো হিসাবই পরের দিনেও চলতে থাকে।"}
+                  ? "Nothing here ever resets (not at the end of the day, not on a fresh start). Once saved, a manager cannot delete an entry; only an admin can (with the PIN)."
+                  : "এখানকার কিছুই কখনো রিসেট হয় না (দিনের শেষে বা নতুন করে শুরু করলেও না)। সেভ করার পর ম্যানেজার কিছু মুছতে পারবেন না; শুধু অ্যাডমিন (পিন দিয়ে) মুছতে পারবেন।"}
               </p>
             </div>
           </div>
@@ -4006,7 +4198,7 @@ export default function ShowroomApp() {
       {/* DUE PAYMENT SLIP: enter the amount received, then share the receipt on WhatsApp / print */}
       {/* "টাকা পাইছি" — money received back against one cash-out entry */}
       {repayLoanId && (() => {
-        const loan = buildLoans(expenseEntries).loans.find((l) => l.id === repayLoanId);
+        const loan = (repayLoanId.startsWith("RCV-") ? buildReceivables(expenseEntries) : buildLoans(expenseEntries).loans).find((l) => l.id === repayLoanId);
         if (!loan) return null;
         return (
           <div className="modal-backdrop" onClick={() => setRepayLoanId(null)}>

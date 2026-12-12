@@ -48,7 +48,7 @@ describe("WhatsApp daily summary button (real component)", () => {
   });
 
   it("baki OFF → no baki lines; baki ON → baki lines added; expense/drawer always included", async () => {
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     await dbManager.addSale(1000);
     await dbManager.addPurchase(400, "mal");
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: false, addon_due_ledger: false }));

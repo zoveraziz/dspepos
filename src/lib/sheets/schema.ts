@@ -12,6 +12,9 @@ export const TABS = {
   DUE: "বাকি_খাতা",
   // Created lazily, only once a shop with the Daily Expense add-on records its first খরচ.
   EXPENSE: "খরচ_খাতা",
+  // Permanent cash records: opening cash, opening receivables (পাওনা) + payments, cash taken out / back.
+  // A fresh start ("সব ডাটা মুছে") never empties it.
+  CASH: "ক্যাশ_সামারী",
 } as const;
 
 // লেনদেন_বিস্তারিত (log) columns, 1-indexed to match Sheets ranges.
@@ -48,6 +51,9 @@ export const DUE_HEADER_ROW = [
 // H ("ধরন") is for people to read: খরচ / ড্রয়ারের বাইরে / ড্রয়ারে ফেরত / শুরুর ক্যাশ. The app itself goes by the id prefix.
 export const EXPENSE_COLUMNS = { DATE: 1, TIME: 2, DESC: 3, AMOUNT: 4, OPERATOR: 5, UPDATED_AT: 6, ID: 7, KIND: 8 } as const;
 export const EXPENSE_HEADER_ROW = ["তারিখ", "সময়", "বিবরণ", "টাকা (৳)", "অপারেটর", "আপডেট সময়", "আইডি", "ধরন"];
+
+// ক্যাশ_সামারী uses the same columns; C holds a person's name for পাওনা / cash-out rows.
+export const CASH_HEADER_ROW = ["তারিখ", "সময়", "নাম / বিবরণ", "টাকা (৳)", "অপারেটর", "আপডেট সময়", "আইডি", "ধরন"];
 
 export const SUMMARY_HEADER_ROW = [
   "তারিখ", "মাল ক্রয় (৳)", "মাল বিক্রি (৳)", "অবশিষ্ট স্টক (৳)", "কাস্টমার সংখ্যা", "সর্বশেষ আপডেট", "খরচ (৳)",

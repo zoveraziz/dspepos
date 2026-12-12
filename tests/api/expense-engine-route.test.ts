@@ -17,6 +17,7 @@ import { _resetRateLimitForTests } from "@/lib/sheets/rate-limit";
 const SHEET_ID = "c".repeat(44);
 const originalFetch = globalThis.fetch;
 const tab = () => fake._sheets.get("খরচ_খাতা")?.rows.slice(1).filter((r) => r[6]) ?? [];
+const cashTab = () => fake._sheets.get("ক্যাশ_সামারী")?.rows.slice(1).filter((r) => r[6]) ?? [];
 
 beforeEach(async () => {
   Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
@@ -26,7 +27,7 @@ beforeEach(async () => {
   _resetExpenseEnsureCacheForTests();
   _resetRateLimitForTests();
   await dbManager.init();
-  await dbManager.clearAllData();
+  await dbManager.clearEverything();
   localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
   localStorage.removeItem("madhuban_last_sync_time");
   syncEngine.setEndpointUrl(SHEET_ID);
@@ -68,7 +69,7 @@ describe("sync engine ⇄ route ⇄ Sheet: দৈনিক খরচ", () => {
   it("a second device gets the expenses from the Sheet", async () => {
     await dbManager.addExpense("ভাড়া", 700);
     await syncEngine.triggerSync();
-    await dbManager.clearAllData(); // simulate a fresh phone: empty local DB
+    await dbManager.clearEverything(); // simulate a fresh phone: empty local DB
     expect((await dbManager.getExpenseEntries()).length).toBe(0);
     (syncEngine as any).lastExpensePullAt = 0;
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
@@ -104,14 +105,15 @@ describe("ক্যাশ সামারী: cash-out + repayments through the 
     expect(await dbManager.addRepayment("OUT-nope", 10)).toBeNull();
 
     expect(await syncEngine.triggerSync()).toBe(true);
-    const rows = tab();
+    expect(tab().length).toBe(0); // none of these are expenses: they live in the ক্যাশ_সামারী tab
+    const rows = cashTab();
     expect(rows.length).toBe(3);
     const kinds = rows.map((r) => r[7]).sort();
     expect(kinds).toEqual(["ড্রয়ারে ফেরত", "ড্রয়ারে ফেরত", "ড্রয়ারের বাইরে"]);
     expect(rows.find((r) => r[7] === "ড্রয়ারের বাইরে")![2]).toBe("মালিক ‖ বিকাশে নিলেন");
 
     // a brand-new phone rebuilds the same ledger from the Sheet
-    await dbManager.clearAllData();
+    await dbManager.clearEverything();
     (syncEngine as any).lastExpensePullAt = 0;
     await syncEngine.triggerSync();
     const { buildLoans } = await import("@/lib/expense");
@@ -124,7 +126,42 @@ describe("ক্যাশ সামারী: cash-out + repayments through the 
     await dbManager.deleteExpense(loans[0].id);
     expect((await dbManager.getExpenseEntries()).length).toBe(0);
     await syncEngine.triggerSync();
+    expect(cashTab().length).toBe(0);
+  });
+
+  it("শুরুর ক্যাশ + পাওনা (মাসুদ সাহেব): synced to ক্যাশ_সামারী, partial payments with dates, survives a fresh start, a new phone reads it", async () => {
+    await dbManager.setOpeningCash(100000);
+    const masud = await dbManager.addReceivable("মাসুদ সাহেব", 50000);
+    expect(masud).not.toBeNull();
+    expect(await dbManager.addReceivable("", 10)).toBeNull(); // a name is required
+    expect(await dbManager.addReceivablePayment(masud!.id, 20000)).not.toBeNull();
+    expect(await dbManager.addReceivablePayment(masud!.id, 40000)).toBeNull(); // only 30000 left
+    expect(await dbManager.addReceivablePayment(masud!.id, 30000)).not.toBeNull();
+    expect(await dbManager.addReceivablePayment(masud!.id, 1)).toBeNull(); // settled
+    expect(await syncEngine.triggerSync()).toBe(true);
+    const rows = cashTab();
+    expect(rows.map((r) => r[7]).sort()).toEqual(["পাওনা আদায়", "পাওনা আদায়", "শুরুর পাওনা", "শুরুর ক্যাশ"].sort());
+    expect(rows.find((r) => r[7] === "শুরুর পাওনা")![2]).toBe("মাসুদ সাহেব");
     expect(tab().length).toBe(0);
+
+    // "সব ডাটা মুছে নতুন করে শুরু": sales / expenses go, the cash summary stays (app AND Sheet)
+    await dbManager.addExpense("ভাড়া", 100);
+    await syncEngine.triggerSync();
+    expect(tab().length).toBe(1);
+    expect(await syncEngine.clearRemoteAndLocalData("7788")).toBe(true);
+    expect(tab().length).toBe(0);
+    expect(cashTab().length).toBe(4);
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-") || x.id.startsWith("RCV-") || x.id.startsWith("RCP-")).length).toBe(4);
+
+    await dbManager.clearEverything(); // a brand-new phone
+    (syncEngine as any).lastExpensePullAt = 0;
+    await syncEngine.triggerSync();
+    const { handCashFromData, buildReceivables } = await import("@/lib/expense");
+    const all = await dbManager.getExpenseEntries();
+    const r = handCashFromData({ entries: all, salesByDate: [], dues: [], dueOn: false });
+    expect([r.openingCash, r.receivableTotal, r.receivableRemaining, r.totalOpening]).toEqual([100000, 50000, 0, 150000]);
+    expect(r.handCash).toBe(150000); // 100000 in hand + 50000 Masud paid back
+    expect(buildReceivables(all)[0].payments.length).toBe(2);
   });
 });
 
@@ -137,7 +174,7 @@ describe("শুরুর স্টক MRP lives in the Sheet (same on every pho
     expect(rows.length).toBe(1);
     expect([rows[0][3], rows[0][7]]).toEqual([7500, "শুরুর স্টক"]);
 
-    await dbManager.clearAllData(); // a fresh phone
+    await dbManager.clearEverything(); // a fresh phone
     (syncEngine as any).lastExpensePullAt = 0;
     await syncEngine.triggerSync();
     const stk = (await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-"));

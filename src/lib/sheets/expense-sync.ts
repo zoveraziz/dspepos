@@ -3,9 +3,9 @@
 // snapshot back, so a row an admin edits or deletes in the Sheet shows up in every app.
 import { sheets_v4 } from "googleapis";
 import { getSheetsClient } from "./auth";
-import { TABS, EXPENSE_COLUMNS as C, EXPENSE_HEADER_ROW } from "./schema";
+import { TABS, EXPENSE_COLUMNS as C, EXPENSE_HEADER_ROW, CASH_HEADER_ROW } from "./schema";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
-import { cleanExpenseText, entryKind, KIND_LABEL } from "../expense";
+import { cleanExpenseText, entryKind, KIND_LABEL, isCashSummaryId, type CashEntryKind } from "../expense";
 
 export interface ExpenseServerRecord {
   id: string;
@@ -28,7 +28,34 @@ export interface ExpenseMutationInput {
 export const isExpenseMutation = (m: { payload?: unknown }) =>
   Boolean(m && m.payload && typeof m.payload === "object" && (m.payload as { kind?: unknown }).kind === "EXPENSE");
 
-const RANGE = `${TABS.EXPENSE}!A2:H`;
+// Two tabs share this code and the column layout:
+//   খরচ_খাতা     — expenses (EXP-) and the opening stock (STK-); "নতুন করে শুরু" empties it
+//   ক্যাশ_সামারী — opening cash, opening পাওনা + payments, cash taken out / back; permanent
+interface TabSpec {
+  title: string;
+  range: string;
+  header: string[];
+  totals: [label: string, kind: CashEntryKind][]; // label in row 1 of J.., formula right under it
+}
+const EXPENSE_SPEC: TabSpec = {
+  title: TABS.EXPENSE,
+  range: `${TABS.EXPENSE}!A2:H`,
+  header: EXPENSE_HEADER_ROW,
+  totals: [["মোট খরচ", "EXPENSE"]],
+};
+const CASH_SPEC: TabSpec = {
+  title: TABS.CASH,
+  range: `${TABS.CASH}!A2:H`,
+  header: CASH_HEADER_ROW,
+  totals: [
+    ["ড্রয়ারের বাইরে", "OUT"],
+    ["ড্রয়ারে ফেরত", "RETURN"],
+    ["শুরুর পাওনা", "RECV"],
+    ["পাওনা আদায়", "RECV_PAY"],
+  ],
+};
+const specFor = (id: string): TabSpec => (isCashSummaryId(id) ? CASH_SPEC : EXPENSE_SPEC);
+
 const kindLabelOf = (id: string) => KIND_LABEL[entryKind(id) || "EXPENSE"];
 const ensured = new Map<string, number>();
 const ENSURE_TTL_MS = 10 * 60 * 1000;
@@ -37,66 +64,61 @@ export function _resetExpenseEnsureCacheForTests() {
   ensured.clear();
 }
 
-// Totals sit in J:L with the label in row 1 and the amount right UNDER it (row 2), using
+// Totals sit in J.. with the label in row 1 and the amount (formula) right UNDER it (row 2), using
 // whole-column refs (a range like D2:D drifts when rows are inserted). Each total only adds up
-// its own kind (column H), so cash taken out of the drawer is never mixed into "মোট খরচ".
-// Rows are only ever appended / deleted inside columns A:H (see syncExpenses), so J:L never move.
-const TOTALS_LABELS = ["মোট খরচ", "ড্রয়ারের বাইরে", "ড্রয়ারে ফেরত"];
-const TOTALS_FORMULAS = [
-  `=SUMIF(H:H,"${KIND_LABEL.EXPENSE}",D:D)`,
-  `=SUMIF(H:H,"${KIND_LABEL.OUT}",D:D)`,
-  `=SUMIF(H:H,"${KIND_LABEL.RETURN}",D:D)`,
-];
-
-async function ensureTotals(sheetId: string, force: boolean): Promise<void> {
+// its own kind (column H). Rows are only ever appended / deleted inside columns A:H (see
+// syncExpenses), so the totals never move. Columns after the last total (up to O) are blanked.
+async function ensureTotals(sheetId: string, spec: TabSpec, force: boolean): Promise<void> {
   const sheets = await getSheetsClient();
+  const labels = spec.totals.map(([l]) => l);
+  const formulas = spec.totals.map(([, k]) => `=SUMIF(H:H,"${KIND_LABEL[k]}",D:D)`);
+  const pad = Array.from({ length: 6 - labels.length }, () => "");
   if (!force) {
     const cur = await sheets.spreadsheets.values.get({
       spreadsheetId: sheetId,
-      range: `${TABS.EXPENSE}!J1:O2`,
+      range: `${spec.title}!J1:O2`,
       valueRenderOption: "FORMULA",
     });
     const [r1 = [], r2 = []] = cur.data.values || [];
     const same =
-      TOTALS_LABELS.every((l, i) => r1[i] === l) &&
-      TOTALS_FORMULAS.every((f, i) => r2[i] === f) &&
-      [3, 4, 5].every((i) => !String(r1[i] ?? "").trim() && !String(r2[i] ?? "").trim());
+      labels.every((l, i) => r1[i] === l) &&
+      formulas.every((f, i) => r2[i] === f) &&
+      pad.every((_, i) => !String(r1[labels.length + i] ?? "").trim() && !String(r2[labels.length + i] ?? "").trim());
     if (same) return;
   }
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
-    range: `${TABS.EXPENSE}!J1:O2`,
+    range: `${spec.title}!J1:O2`,
     valueInputOption: "USER_ENTERED",
-    // (M:O held the first layout's side-by-side totals: blanked)
-    requestBody: { values: [[...TOTALS_LABELS, "", "", ""], [...TOTALS_FORMULAS, "", "", ""]] },
+    requestBody: { values: [[...labels, ...pad], [...formulas, ...pad]] },
   });
 }
 
-// Creates the tab on first use (shops without the add-on never get it). Returns its numeric id.
-export async function ensureExpenseTab(sheetId: string): Promise<number> {
+// Creates the tab on first use. Returns its numeric id.
+async function ensureTab(sheetId: string, spec: TabSpec): Promise<number> {
   const sheets = await getSheetsClient();
   const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
-  const existing = (meta.data.sheets || []).find((s) => s.properties?.title === TABS.EXPENSE);
+  const existing = (meta.data.sheets || []).find((s) => s.properties?.title === spec.title);
   if (existing) {
-    await ensureKindColumn(sheetId);
-    await ensureTotals(sheetId, false);
-    ensured.set(sheetId, Date.now());
+    if (spec === EXPENSE_SPEC) await ensureKindColumn(sheetId);
+    await ensureTotals(sheetId, spec, false);
+    ensured.set(`${sheetId}|${spec.title}`, Date.now());
     return existing.properties!.sheetId as number;
   }
   await sheets.spreadsheets.batchUpdate({
     spreadsheetId: sheetId,
-    requestBody: { requests: [{ addSheet: { properties: { title: TABS.EXPENSE } } }] },
+    requestBody: { requests: [{ addSheet: { properties: { title: spec.title } } }] },
   });
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
-    range: `${TABS.EXPENSE}!A1:H1`,
+    range: `${spec.title}!A1:H1`,
     valueInputOption: "RAW",
-    requestBody: { values: [EXPENSE_HEADER_ROW] },
+    requestBody: { values: [spec.header] },
   });
-  await ensureTotals(sheetId, true);
+  await ensureTotals(sheetId, spec, true);
   const meta2 = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
-  ensured.set(sheetId, Date.now());
-  return (meta2.data.sheets || []).find((s) => s.properties?.title === TABS.EXPENSE)!.properties!.sheetId as number;
+  ensured.set(`${sheetId}|${spec.title}`, Date.now());
+  return (meta2.data.sheets || []).find((s) => s.properties?.title === spec.title)!.properties!.sheetId as number;
 }
 
 // Tabs created by the first version had no "ধরন" column: add its header and label the
@@ -140,9 +162,9 @@ interface ExpenseRow {
   record: ExpenseServerRecord;
 }
 
-async function readRows(sheetId: string): Promise<ExpenseRow[]> {
+async function readRows(sheetId: string, spec: TabSpec): Promise<ExpenseRow[]> {
   const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: RANGE });
+  const res = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: spec.range });
   const out: ExpenseRow[] = [];
   (res.data.values || []).forEach((r, idx) => {
     const id = String(r[C.ID - 1] || "").trim();
@@ -177,87 +199,104 @@ export async function syncExpenses(
 ): Promise<ExpenseServerRecord[] | null> {
   if (mutations.length === 0 && !wantSnapshot) return null;
 
-  const last = ensured.get(sheetId);
-  let sheetNumericId: number | null = null;
-  if (!last || Date.now() - last > ENSURE_TTL_MS || mutations.length > 0) {
-    sheetNumericId = await ensureExpenseTab(sheetId);
+  const idOf = (m: ExpenseMutationInput) => String(m.record_id || (m.payload as { id?: unknown }).id || "").trim();
+  const groups = new Map<TabSpec, ExpenseMutationInput[]>([
+    [EXPENSE_SPEC, mutations.filter((m) => specFor(idOf(m)) === EXPENSE_SPEC)],
+    [CASH_SPEC, mutations.filter((m) => specFor(idOf(m)) === CASH_SPEC)],
+  ]);
+
+  const snapshot: ExpenseServerRecord[] = [];
+  for (const [spec, muts] of groups) {
+    // a tab is only touched when it has changes to apply or a snapshot is wanted
+    if (muts.length === 0 && !wantSnapshot) continue;
+    const last = ensured.get(`${sheetId}|${spec.title}`);
+    let sheetNumericId: number | null = null;
+    if (!last || Date.now() - last > ENSURE_TTL_MS || muts.length > 0) {
+      sheetNumericId = await ensureTab(sheetId, spec);
+    }
+    if (muts.length > 0) {
+      if (sheetNumericId === null) sheetNumericId = await ensureTab(sheetId, spec);
+      await applyMutations(sheetId, spec, sheetNumericId, muts, idOf);
+    }
+    if (wantSnapshot) snapshot.push(...(await readRows(sheetId, spec)).map((r) => r.record));
   }
-
-  const sheets = await getSheetsClient();
-  const now = new Date().toISOString();
-
-  if (mutations.length > 0) {
-    const rows = await readRows(sheetId);
-    const byId = new Map(rows.map((r) => [r.record.id, r]));
-    const appends: unknown[][] = [];
-    const deletions = new Set<number>();
-    // An id deleted anywhere in this batch is never (re)inserted by it, whatever the order.
-    const deletedInBatch = new Set(
-      mutations.filter((m) => m.action === "DELETE").map((m) => String(m.record_id || (m.payload as { id?: unknown }).id || "").trim())
-    );
-
-    for (const m of mutations) {
-      const id = String(m.record_id || (m.payload as { id?: unknown }).id || "").trim();
-      if (!id) continue;
-      const existing = byId.get(id);
-
-      if (m.action === "DELETE") {
-        if (existing) deletions.add(existing.rowNumber);
-        byId.delete(id);
-        continue;
-      }
-      // INSERT (idempotent: a row that already exists — even if an admin edited it — is kept as is)
-      if (existing || m.action !== "INSERT" || deletedInBatch.has(id)) continue;
-      const p = m.payload as Record<string, unknown>;
-      const amount = parseAmount(p.amount);
-      const description = cleanExpenseText(p.description);
-      if (!(amount > 0) || !description) continue;
-      const rec: ExpenseServerRecord = {
-        id,
-        description,
-        amount,
-        date: normalizeDate(p.date as string, "") || normalizeDate(new Date()),
-        time: normalizeTime(p.time as string),
-        operator: String(p.operator || "ম্যানেজার"),
-        created_at: now,
-        updated_at: now,
-      };
-      appends.push(toRowValues(rec));
-      byId.set(id, { rowNumber: -1, record: rec });
-    }
-
-    if (deletions.size > 0) {
-      const requests: sheets_v4.Schema$Request[] = [...deletions]
-        .sort((a, b) => b - a)
-        .map((row) => ({
-          // delete the row's cells in A:H only and pull the rows below up; J:L (the totals) stay put
-          deleteRange: {
-            range: { sheetId: sheetNumericId as number, startRowIndex: row - 1, endRowIndex: row, startColumnIndex: 0, endColumnIndex: 8 },
-            shiftDimension: "ROWS",
-          },
-        }));
-      await sheets.spreadsheets.batchUpdate({ spreadsheetId: sheetId, requestBody: { requests } });
-    }
-    if (appends.length > 0) {
-      await sheets.spreadsheets.values.append({
-        spreadsheetId: sheetId,
-        range: RANGE,
-        valueInputOption: "RAW",
-        // (not INSERT_ROWS: inserting whole rows would push the totals in J:L down)
-        requestBody: { values: appends },
-      });
-    }
-  }
-
-  if (!wantSnapshot) return null;
-  return (await readRows(sheetId)).map((r) => r.record);
+  return wantSnapshot ? snapshot : null;
 }
 
-// "Clear all data" empties the expense rows too (they are part of the day-to-day accounts).
-// A shop that never used the add-on has no tab: nothing to do.
+async function applyMutations(
+  sheetId: string,
+  spec: TabSpec,
+  sheetNumericId: number,
+  mutations: ExpenseMutationInput[],
+  idOf: (m: ExpenseMutationInput) => string
+): Promise<void> {
+  const sheets = await getSheetsClient();
+  const now = new Date().toISOString();
+  const rows = await readRows(sheetId, spec);
+  const byId = new Map(rows.map((r) => [r.record.id, r]));
+  const appends: unknown[][] = [];
+  const deletions = new Set<number>();
+  // An id deleted anywhere in this batch is never (re)inserted by it, whatever the order.
+  const deletedInBatch = new Set(mutations.filter((m) => m.action === "DELETE").map(idOf));
+
+  for (const m of mutations) {
+    const id = idOf(m);
+    if (!id) continue;
+    const existing = byId.get(id);
+
+    if (m.action === "DELETE") {
+      if (existing) deletions.add(existing.rowNumber);
+      byId.delete(id);
+      continue;
+    }
+    // INSERT (idempotent: a row that already exists — even if an admin edited it — is kept as is)
+    if (existing || m.action !== "INSERT" || deletedInBatch.has(id)) continue;
+    const p = m.payload as Record<string, unknown>;
+    const amount = parseAmount(p.amount);
+    const description = cleanExpenseText(p.description);
+    if (!(amount > 0) || !description) continue;
+    const rec: ExpenseServerRecord = {
+      id,
+      description,
+      amount,
+      date: normalizeDate(p.date as string, "") || normalizeDate(new Date()),
+      time: normalizeTime(p.time as string),
+      operator: String(p.operator || "ম্যানেজার"),
+      created_at: now,
+      updated_at: now,
+    };
+    appends.push(toRowValues(rec));
+    byId.set(id, { rowNumber: -1, record: rec });
+  }
+
+  if (deletions.size > 0) {
+    const requests: sheets_v4.Schema$Request[] = [...deletions]
+      .sort((a, b) => b - a)
+      .map((row) => ({
+        // delete the row's cells in A:H only and pull the rows below up; the totals in J.. stay put
+        deleteRange: {
+          range: { sheetId: sheetNumericId, startRowIndex: row - 1, endRowIndex: row, startColumnIndex: 0, endColumnIndex: 8 },
+          shiftDimension: "ROWS",
+        },
+      }));
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId: sheetId, requestBody: { requests } });
+  }
+  if (appends.length > 0) {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: sheetId,
+      range: spec.range,
+      valueInputOption: "RAW",
+      // (not INSERT_ROWS: inserting whole rows would push the totals in J.. down)
+      requestBody: { values: appends },
+    });
+  }
+}
+
+// "Clear all data" empties the খরচ_খাতা rows (expenses, opening stock) — the day-to-day accounts.
+// ক্যাশ_সামারী is permanent and is NOT touched. A shop that never used the add-on has no tab: nothing to do.
 export async function clearExpenseRows(sheetId: string): Promise<void> {
   const sheets = await getSheetsClient();
   const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
   if (!(meta.data.sheets || []).some((s) => s.properties?.title === TABS.EXPENSE)) return;
-  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: RANGE });
+  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: EXPENSE_SPEC.range });
 }
