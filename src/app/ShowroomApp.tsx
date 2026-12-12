@@ -1961,6 +1961,24 @@ export default function ShowroomApp() {
     out: 0,
     returned: 0,
   });
+  // ক্যাশ সামারী page, 2 boxes for TODAY only:
+  //   1. আজকের ক্যাশ = আজকের বিক্রি − আজকের খরচ   (baki: only the cash part of the sales + baki collected today)
+  //   2. আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − আজ বের হয়েছে (+ আজ ফেরত / পাওনা আদায় হয়ে থাকলে)
+  const recvPaidToday = expenseEntries
+    .filter((x) => entryKind(x.id) === "RECV_PAY" && x.date === expenseToday)
+    .reduce((sum, x) => sum + x.amount, 0);
+  const todayNet = computeHandCash({
+    openingCash: 0,
+    sales: dailySales.filter((x) => x.date === expenseToday).reduce((sum, x) => sum + x.total, 0),
+    creditSales: dueOn ? dueEntries.filter((d) => d.date === expenseToday).reduce((sum, d) => sum + d.amount, 0) : 0,
+    collected: dueOn
+      ? dueEntries.reduce((sum, d) => sum + d.payments.filter((p) => p.at.startsWith(expenseToday)).reduce((x, p) => x + p.amount, 0), 0)
+      : 0,
+    expenses: todayExpenseTotal,
+    out: 0,
+    returned: 0,
+  });
+  const todayHandCash = computeHandCash({ openingCash: 0, sales: todayNet, expenses: 0, out: outToday, returned: returnedToday + recvPaidToday });
   // basic cards: sales, purchase, expense; the extra ones (cash box, opening stock, remaining stock, today's cash, baki) only when shown
   const showExtraCards = showHomeExtraCards();
   const kpiCount = showExtraCards ? 7 + (dueOn ? 1 : 0) : 3;
@@ -3101,6 +3119,19 @@ export default function ShowroomApp() {
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
+              {/* today's two boxes, like the homepage */}
+              <div className="kpi-grid mb-4" data-testid="today-cash-boxes" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
+                <div className="kpi-card kpi-card-teal" data-testid="today-cash-box">
+                  <div className="kpi-label">1. {uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
+                  <div className="kpi-value kpi-value-teal" data-testid="today-cash-value">{formatCurrency(todayNet, digitMode)}</div>
+                  <div className="kpi-sub kpi-sub-teal">{uiLang === "en" ? "sales − expenses" : "আজকের বিক্রি − আজকের খরচ"}</div>
+                </div>
+                <div className="kpi-card kpi-card-amber" data-testid="today-hand-cash-box">
+                  <div className="kpi-label">2. {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}</div>
+                  <div className="kpi-value kpi-value-amber" data-testid="today-hand-cash-value">{formatCurrency(todayHandCash, digitMode)}</div>
+                  <div className="kpi-sub kpi-sub-teal">{uiLang === "en" ? "today's cash − taken out today" : "আজকের ক্যাশ − আজ বের হয়েছে"}</div>
+                </div>
+              </div>
               <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1" data-testid="cash-move-totals">
                 <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Out today" : "আজ বের হয়েছে"}: </span><b className="text-teal-300">{formatCurrency(outToday, digitMode)}</b></span>
                 <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Received back today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
@@ -3268,11 +3299,10 @@ export default function ShowroomApp() {
                 <div className="kpi-card kpi-card-amber" data-testid="opening-cash-input">
                   <div className="kpi-label">1. {uiLang === "en" ? "Cash in hand" : "নগদ ক্যাশ"}</div>
                   {openingId ? (
-                    <>
+                    <div className="flex items-center gap-2">
                       <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">{formatCurrency(openingAmount, digitMode)}</div>
                       {userRole === "admin" && (
-                        <div className="kpi-sub">
-                          <button
+                        <button
                             type="button"
                             data-testid="opening-delete"
                             onClick={() => {
@@ -3292,9 +3322,8 @@ export default function ShowroomApp() {
                           >
                             🗑️
                           </button>
-                        </div>
                       )}
-                    </>
+                    </div>
                   ) : (
                     <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center flex-wrap">
                       <input

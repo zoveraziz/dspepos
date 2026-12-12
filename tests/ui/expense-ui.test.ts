@@ -272,6 +272,11 @@ describe("Daily Expense UI (real component)", () => {
     await submit(form);
     expect(expenseCard()).toContain(money(20000)); // unchanged (the cash taken out is not an expense)
     expect(drawer()).toContain(money(72000)); // 82000 − 10000 (cash taken out is NOT an expense, but hand cash goes down)
+    // the two boxes on this page, for today: 1. আজকের ক্যাশ = বিক্রি − খরচ, 2. আজকের হ্যান্ড ক্যাশ = ১ − আজ বের হয়েছে
+    const todayBox = () => q('[data-testid="today-cash-value"]')!.textContent || "";
+    const todayHand = () => q('[data-testid="today-hand-cash-value"]')!.textContent || "";
+    expect(todayBox()).toContain(money(80000)); // 100000 − 20000
+    expect(todayHand()).toContain(money(70000)); // 80000 − 10000
     const totals = q('[data-testid="cash-move-totals"]')!.textContent || "";
     expect(totals).toContain(money(10000)); // out today
     expect(totals).toContain(money(15000)); // still outside, all days: 5000 old + 10000
@@ -296,6 +301,8 @@ describe("Daily Expense UI (real component)", () => {
     await submit(q('[data-testid="repay-modal"]')!.querySelector("form")!);
     expect(q('[data-testid="repay-modal"]')).toBeNull();
     expect(drawer()).toContain(money(76000));
+    expect(todayBox()).toContain(money(80000)); // unchanged: money coming back is not a sale
+    expect(todayHand()).toContain(money(74000)); // 80000 − 10000 + 4000 back
     expect(expenseCard()).toContain(money(20000));
     expect((q('[data-testid="cash-move-totals"]')!.textContent || "")).toContain(money(11000)); // still owed 15000−4000
     const rowAfter = document.querySelector<HTMLElement>(`[data-loan-id="${todayRow.getAttribute("data-loan-id")}"]`)!.textContent || "";
