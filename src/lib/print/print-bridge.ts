@@ -159,7 +159,7 @@ class PrintBridge {
   printLedgerReport(
     rows: DailySummaryRow[],
     periodTitle: string,
-    totals: { opening: number; purchase: number; totalStock: number; sale: number; stock: number; customers: number },
+    totals: { opening: number; purchase: number; totalStock: number; sale: number; stock: number; customers: number; expense?: number },
     profile?: ReceiptProfile
   ) {
     if (typeof document === "undefined") return;
@@ -195,6 +195,7 @@ class PrintBridge {
         <td style="padding: 6px 8px; text-align: right; color: #047857; font-weight: 600;">${formatBnMoney(r.total_sale)}</td>
         <td style="padding: 6px 8px; text-align: right; font-weight: 700; color: ${r.remaining_stock < 0 ? '#dc2626' : '#b45309'};">${formatBnMoney(r.remaining_stock)}</td>
         <td style="padding: 6px 8px; text-align: center;">${r.sales_count} জন</td>
+        <td style="padding: 6px 8px; text-align: right; color: #c2410c; font-weight: 600;">${formatBnMoney(r.total_expense || 0)}</td>
       </tr>
     `;
         }
@@ -247,10 +248,11 @@ class PrintBridge {
               <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: right;">মাল বিক্রি (৳)</th>
               <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: right;">অবশিষ্ট স্টক (৳)</th>
               <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: center;">কাস্টমার</th>
+              <th style="padding: 7px 6px; border: 1px solid #cbd5e1; text-align: right;">খরচ (৳)</th>
             </tr>
           </thead>
           <tbody>
-            ${rowsHtml || `<tr><td colspan="7" style="text-align: center; padding: 15px; color: #94a3b8;">কোনো তথ্য পাওয়া যায়নি</td></tr>`}
+            ${rowsHtml || `<tr><td colspan="8" style="text-align: center; padding: 15px; color: #94a3b8;">কোনো তথ্য পাওয়া যায়নি</td></tr>`}
           </tbody>
           <tfoot>
             <tr style="background: #e2e8f0; font-weight: 800; font-size: 11px; border-top: 2px solid #0f172a;">
@@ -261,6 +263,7 @@ class PrintBridge {
               <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: right; color: #047857;">${formatBnMoney(totals.sale)}</td>
               <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: right; color: #b45309;">${formatBnMoney(totals.stock)}</td>
               <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: center;">${totals.customers} জন</td>
+              <td style="padding: 8px 6px; border: 1px solid #cbd5e1; text-align: right; color: #c2410c;">${formatBnMoney(totals.expense || 0)}</td>
             </tr>
           </tfoot>
         </table>

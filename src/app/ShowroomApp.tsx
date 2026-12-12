@@ -1002,11 +1002,13 @@ export default function ShowroomApp() {
     let totalPurch = 0;
     let totalSale = 0;
     let totalCust = 0;
+    let totalExp = 0;
 
     rows.forEach((r) => {
       totalPurch += r.total_purchase;
       totalSale += r.total_sale;
       totalCust += r.sales_count;
+      totalExp += r.total_expense || 0;
     });
 
     const periodOpen = rows.length > 0 ? (rows[rows.length - 1].opening_stock || 0) : openingStockRef.current;
@@ -1032,6 +1034,7 @@ export default function ShowroomApp() {
         sale: totalSale,
         stock: periodRemaining,
         customers: totalCust,
+        expense: totalExp,
       },
       { shopName, subtitle: shopSubtitle, phone: shopPhone }
     );

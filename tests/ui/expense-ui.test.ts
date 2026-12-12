@@ -397,3 +397,27 @@ describe("দৈনিক ক্রয়, বিক্রি ও অবশি�
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 });
+
+describe("A4 print report: খরচ column", () => {
+  it("the printed ledger has the খরচ (৳) column and its total", async () => {
+    const { printBridge } = await import("@/lib/print/print-bridge");
+    (window as any).print = () => {};
+    const row = (date: string, expense: number) => ({ date, opening_stock: 0, total_purchase: 400, total_stock: 400, total_sale: 1000, remaining_stock: -600, sales_count: 3, total_expense: expense });
+    printBridge.printLedgerReport(
+      [row("2026-12-12", 200), row("2026-12-11", 70)],
+      "সব দিন",
+      { opening: 0, purchase: 800, totalStock: 800, sale: 2000, stock: -1200, customers: 6, expense: 270 },
+      { shopName: "টেস্ট", subtitle: "", phone: "" }
+    );
+    const html = document.getElementById("epos-print-mount")!;
+    const heads = Array.from(html.querySelectorAll("thead th")).map((h) => (h.textContent || "").trim());
+    expect(heads[heads.length - 1]).toBe("খরচ (৳)");
+    const bodyRows = Array.from(html.querySelectorAll("tbody tr"));
+    expect(bodyRows.length).toBe(2);
+    expect(bodyRows.every((r) => r.querySelectorAll("td").length === heads.length)).toBe(true);
+    expect(bodyRows[0].textContent).toContain("২০০");
+    const foot = html.querySelector("tfoot tr")!;
+    expect(foot.querySelectorAll("td").length).toBe(heads.length);
+    expect(foot.textContent).toContain("২৭০"); // total
+  });
+});
