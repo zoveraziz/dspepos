@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { batchSync, clearAllData } from "@/lib/sheets/sync";
+import { batchSync, clearAllData, rewriteSummaryForDates } from "@/lib/sheets/sync";
 import { syncDues, isDueMutation } from "@/lib/sheets/due-sync";
 import { syncExpenses, isExpenseMutation } from "@/lib/sheets/expense-sync";
 import {
@@ -130,6 +130,14 @@ export async function POST(req: NextRequest) {
     const result = await batchSync(sheetId, saleMutations, lastSyncTime);
     const dueEntries = await syncDues(sheetId, dueMutations, payload.wantDue === true);
     const expenseEntries = await syncExpenses(sheetId, expenseMutations, payload.wantExpense === true);
+    // an expense was added / deleted → the daily summary's খরচ column must follow (best effort: never fails the sync)
+    if (expenseMutations.some((m: { record_id?: string }) => String(m.record_id || "").startsWith("EXP-"))) {
+      try {
+        await rewriteSummaryForDates(sheetId);
+      } catch (e) {
+        console.error("[Sheets Sync] summary refresh after expense failed:", e);
+      }
+    }
     return NextResponse.json({
       success: true,
       serverTime: result.serverTime,

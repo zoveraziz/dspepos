@@ -50,7 +50,7 @@ export const EXPENSE_COLUMNS = { DATE: 1, TIME: 2, DESC: 3, AMOUNT: 4, OPERATOR:
 export const EXPENSE_HEADER_ROW = ["তারিখ", "সময়", "বিবরণ", "টাকা (৳)", "অপারেটর", "আপডেট সময়", "আইডি", "ধরন"];
 
 export const SUMMARY_HEADER_ROW = [
-  "তারিখ", "মাল ক্রয় (৳)", "মাল বিক্রি (৳)", "অবশিষ্ট স্টক (৳)", "কাস্টমার সংখ্যা", "সর্বশেষ আপডেট",
+  "তারিখ", "মাল ক্রয় (৳)", "মাল বিক্রি (৳)", "অবশিষ্ট স্টক (৳)", "কাস্টমার সংখ্যা", "সর্বশেষ আপডেট", "খরচ (৳)",
 ];
 
 // পাসওয়ার্ড_ও_সেটিংস fixed cell locations (match gas-template.ts's readAuthConfig/B3/B4).

@@ -1,7 +1,8 @@
 import { getSheetsClient } from "./auth";
 import { readAuthConfig } from "./settings";
 import { clearExpenseRows } from "./expense-sync";
-import { TABS, LOG_COLUMNS, TYPE_LABEL } from "./schema";
+import { TABS, LOG_COLUMNS, TYPE_LABEL, SUMMARY_HEADER_ROW } from "./schema";
+import { KIND_LABEL } from "../expense";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
 
 export interface SyncMutationInput {
@@ -225,11 +226,34 @@ export async function batchSync(
 // rewritten in one call — this tab stays small (one row per calendar day of
 // operation, not per transaction), so a full rewrite of it is cheap indefinitely,
 // unlike the log tab.
-async function rewriteSummaryForDates(sheetId: string): Promise<void> {
+// Each day's খরচ (৳) = the "খরচ" rows of the খরচ_খাতা tab for that date (cash-outs / opening cash /
+// stock rows are not expenses). Missing tab or any read problem = no expenses; sales never depend on it.
+async function readExpenseTotalsByDate(sheetId: string): Promise<Map<string, number>> {
+  const totals = new Map<string, number>();
+  try {
+    const sheets = await getSheetsClient();
+    const res = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: `${TABS.EXPENSE}!A2:H` });
+    for (const r of res.data.values || []) {
+      const date = String(r?.[0] ?? "").trim();
+      const kind = String(r?.[7] ?? "").trim();
+      const amount = Number(r?.[3]);
+      if (!date || !String(r?.[6] ?? "").trim() || !Number.isFinite(amount)) continue; // junk row / no id
+      if (kind && kind !== KIND_LABEL.EXPENSE) continue;
+      totals.set(date, (totals.get(date) || 0) + amount);
+    }
+  } catch {
+    /* no খরচ_খাতা tab (add-on never used) → no expense column values */
+  }
+  return totals;
+}
+
+export async function rewriteSummaryForDates(sheetId: string): Promise<void> {
   const sheets = await getSheetsClient();
   const rows = (await readAllLogRows(sheetId)).filter((r) => !r.record.is_deleted);
 
+  const expenseByDate = await readExpenseTotalsByDate(sheetId);
   const dateMap = new Map<string, { purchase: number; sale: number; count: number }>();
+  for (const date of expenseByDate.keys()) dateMap.set(date, { purchase: 0, sale: 0, count: 0 });
   for (const { record } of rows) {
     if (!dateMap.has(record.date)) dateMap.set(record.date, { purchase: 0, sale: 0, count: 0 });
     const d = dateMap.get(record.date)!;
@@ -245,6 +269,7 @@ async function rewriteSummaryForDates(sheetId: string): Promise<void> {
   let totalPurchase = 0;
   let totalSale = 0;
   let totalCustomers = 0;
+  let totalExpense = 0;
   const summaryRows: unknown[][] = [];
   for (const date of sortedDates) {
     const d = dateMap.get(date)!;
@@ -252,10 +277,12 @@ async function rewriteSummaryForDates(sheetId: string): Promise<void> {
     totalPurchase += d.purchase;
     totalSale += d.sale;
     totalCustomers += d.count;
-    summaryRows.push([date, d.purchase, d.sale, running, d.count, new Date().toISOString()]);
+    const expense = Math.round(((expenseByDate.get(date) || 0) + Number.EPSILON) * 100) / 100;
+    totalExpense += expense;
+    summaryRows.push([date, d.purchase, d.sale, running, d.count, new Date().toISOString(), expense]);
   }
   if (summaryRows.length > 0) {
-    summaryRows.push(["মোট সর্বমোট হিসাব", totalPurchase, totalSale, running, totalCustomers, "সার্বিক ব্যালেন্স"]);
+    summaryRows.push(["মোট সর্বমোট হিসাব", totalPurchase, totalSale, running, totalCustomers, "সার্বিক ব্যালেন্স", Math.round((totalExpense + Number.EPSILON) * 100) / 100]);
   }
 
   const sheetsMeta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
@@ -272,11 +299,12 @@ async function rewriteSummaryForDates(sheetId: string): Promise<void> {
     });
   }
   if (summaryRows.length > 0) {
+    // header too (G1 "খরচ (৳)" for tabs created before the column existed)
     await sheets.spreadsheets.values.update({
       spreadsheetId: sheetId,
-      range: `${TABS.SUMMARY}!A2`,
+      range: `${TABS.SUMMARY}!A1`,
       valueInputOption: "RAW",
-      requestBody: { values: summaryRows },
+      requestBody: { values: [SUMMARY_HEADER_ROW, ...summaryRows] },
     });
   }
 }
@@ -294,7 +322,7 @@ export async function clearAllData(
   }
   const sheets = await getSheetsClient();
   await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.LOG}!A2:J` });
-  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.SUMMARY}!A2:F` });
+  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: `${TABS.SUMMARY}!A2:G` });
   // বাকি খাতা tab is deliberately left alone: dues are not sales data.
   await clearExpenseRows(sheetId);
   return { ok: true };

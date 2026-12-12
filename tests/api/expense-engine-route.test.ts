@@ -148,3 +148,37 @@ describe("শুরুর স্টক MRP lives in the Sheet (same on every pho
     expect(tab().length).toBe(0);
   });
 });
+
+describe("দৈনিক_ক্রয়_বিক্রয়_স্টক: খরচ (৳) column", () => {
+  const summary = () => fake._sheets.get("দৈনিক_ক্রয়_বিক্রয়_স্টক")!.rows;
+  it("each day shows that day's expenses (not cash-outs); follows adds / deletes; sales columns unchanged; total row", async () => {
+    await dbManager.addSale(1000);
+    await dbManager.addPurchase(300, "mal");
+    const e1 = await dbManager.addExpense("ভাড়া", 150);
+    await dbManager.addExpense("চা", 50);
+    await dbManager.addLoanOut("মালিক", "", 999); // a cash-out is NOT an expense
+    await dbManager.setOpeningCash(5000); // neither is opening cash
+    expect(await syncEngine.triggerSync()).toBe(true);
+    let rows = summary();
+    expect(rows[0][6]).toBe("খরচ (৳)");
+    const today = dbManager.getTodayDateString();
+    const day = rows.find((r) => r[0] === today)!;
+    expect([day[1], day[2], day[3], day[4], day[6]]).toEqual([300, 1000, -700, 1, 200]); // purchase, sale, stock, customers, expense
+    expect(rows[rows.length - 1][0]).toBe("মোট সর্বমোট হিসাব");
+    expect(rows[rows.length - 1][6]).toBe(200);
+
+    await dbManager.deleteExpense(e1!.id); // deleting an expense updates the column even with no new sale
+    expect(await syncEngine.triggerSync()).toBe(true);
+    rows = summary();
+    expect(rows.find((r) => r[0] === today)![6]).toBe(50);
+    expect(rows[rows.length - 1][6]).toBe(50);
+  });
+
+  it("an old 6-column summary tab gets the new header; shops without the expense tab just show 0", async () => {
+    await dbManager.addSale(500);
+    expect(await syncEngine.triggerSync()).toBe(true);
+    const rows = summary();
+    expect(rows[0].length).toBe(7);
+    expect(rows.find((r) => r[0] === dbManager.getTodayDateString())![6]).toBe(0);
+  });
+});

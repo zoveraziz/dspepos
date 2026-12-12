@@ -41,7 +41,7 @@ export async function ensureSheets(sheetId: string): Promise<Set<string>> {
     valueUpdates.push({ range: `${TABS.LOG}!A1:J1`, values: [LOG_HEADER_ROW] });
   }
   if (!existingTitles.has(TABS.SUMMARY)) {
-    valueUpdates.push({ range: `${TABS.SUMMARY}!A1:F1`, values: [SUMMARY_HEADER_ROW] });
+    valueUpdates.push({ range: `${TABS.SUMMARY}!A1:G1`, values: [SUMMARY_HEADER_ROW] });
   }
   if (!existingTitles.has(TABS.SETTINGS)) {
     const featureRows = FEATURE_DEFINITIONS.map((f) => [f.labelBn, f.defaultOn ? "ON" : "OFF", f.key, f.descBn]);
