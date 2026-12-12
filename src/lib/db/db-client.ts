@@ -1,7 +1,7 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement, DueRecord, ExpenseRecord } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
-import { cleanExpenseText, CashEntryKind, KIND_PREFIX } from "../expense";
+import { cleanExpenseText, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId } from "../expense";
 import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
 
 class DatabaseManager {
@@ -472,7 +472,8 @@ class DatabaseManager {
     kind: CashEntryKind,
     description: string,
     amount: number,
-    operator: string = "ম্যানেজার"
+    operator: string = "ম্যানেজার",
+    idOverride?: string
   ): Promise<ExpenseRecord | null> {
     return this.serialize(async () => {
       const desc = cleanExpenseText(description);
@@ -480,7 +481,7 @@ class DatabaseManager {
       if (!desc || !Number.isFinite(amt) || amt <= 0) return null;
       const nowIso = this.nextTimestamp();
       const rec: ExpenseRecord = {
-        id: `${KIND_PREFIX[kind]}${crypto.randomUUID()}`,
+        id: idOverride ?? `${KIND_PREFIX[kind]}${crypto.randomUUID()}`,
         description: desc,
         amount: amt,
         date: this.getTodayDateString(),
@@ -498,6 +499,24 @@ class DatabaseManager {
       ]);
       return rec;
     });
+  }
+
+  // ক্যাশ সামারী: money that left the drawer, with the person who took it ("নাম ‖ বিবরণ").
+  async addLoanOut(name: string, detail: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
+    if (!cleanExpenseText(name)) return null;
+    const text = makeOutText(name, detail);
+    return this.addCashEntry("OUT", text, amount, operator);
+  }
+
+  // "টাকা পাইছি": a (possibly partial) repayment against one OUT entry, dated today. Never more than
+  // what is still owed; returns null when the entry is missing / already settled / amount too big.
+  async addRepayment(outId: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
+    const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
+    if (!Number.isFinite(amt) || amt <= 0) return null;
+    const { loans } = buildLoans(await this.getExpenseEntries());
+    const loan = loans.find((l) => l.id === outId);
+    if (!loan || amt > loan.remaining + 0.0001) return null;
+    return this.addCashEntry("RETURN", loan.name || loan.detail, amt, operator, repaymentId(outId, crypto.randomUUID()));
   }
 
   // Sets today's opening cash (replaces one already entered today, on any device).
@@ -520,14 +539,23 @@ class DatabaseManager {
   }
 
   async deleteExpense(id: string): Promise<void> {
+    // deleting a cash-out entry also removes the repayments recorded against it
+    const ids = [id];
+    if (id.startsWith(KIND_PREFIX.OUT)) {
+      for (const x of await this.getExpenseEntries()) if (retLoanId(x.id) === id) ids.push(x.id);
+    }
     return this.serialize(async () => {
-      await this.executeTransaction([
-        { sql: `DELETE FROM expense_entries WHERE id = ?`, params: [id] },
-        {
-          sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
-          params: [crypto.randomUUID(), id, "DELETE", JSON.stringify({ kind: "EXPENSE", id })],
-        },
-      ]);
+      const statements: DbTransactionStatement[] = [];
+      for (const rid of ids) {
+        statements.push(
+          { sql: `DELETE FROM expense_entries WHERE id = ?`, params: [rid] },
+          {
+            sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+            params: [crypto.randomUUID(), rid, "DELETE", JSON.stringify({ kind: "EXPENSE", id: rid })],
+          }
+        );
+      }
+      await this.executeTransaction(statements);
     });
   }
 

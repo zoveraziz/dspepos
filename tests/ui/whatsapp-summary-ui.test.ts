@@ -55,13 +55,13 @@ describe("WhatsApp daily summary button (real component)", () => {
     let root = await mount();
     let msg = await sendAndRead();
     expect(msg).toContain("আজকের মোট বিক্রি");
-    expect(msg).toContain("ড্রয়ারে আছে");
+    expect(msg).toContain("হ্যান্ড ক্যাশ");
     expect(msg).not.toContain("বাকি");
     await act(async () => { root.unmount(); });
 
     await dbManager.addExpense("দোকান ভাড়া", 300);
     await dbManager.setOpeningCash(500);
-    await dbManager.addCashEntry("OUT", "বিকাশে পাঠানো", 200);
+    await dbManager.addLoanOut("মালিক", "বিকাশে নিলেন", 200);
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true }));
     root = await mount();
     msg = await sendAndRead();
@@ -69,8 +69,8 @@ describe("WhatsApp daily summary button (real component)", () => {
     expect(msg).toContain("• দোকান ভাড়া");
     expect(msg).toContain("শুরুর ক্যাশ");
     expect(msg).toContain("আজকের ক্যাশ:* ৳1,200"); // 500 + 1000 − 300
-    expect(msg).toContain("• বিকাশে পাঠানো");
-    expect(msg).toContain("ড্রয়ারে আছে:* ৳1,000"); // 1200 − 200
+    expect(msg).toContain("• মালিক — বিকাশে নিলেন");
+    expect(msg).toContain("হ্যান্ড ক্যাশ:* ৳1,000"); // 1200 − 200
     expect(msg).toContain("নগদ বিক্রি");
     await act(async () => { root.unmount(); });
   });

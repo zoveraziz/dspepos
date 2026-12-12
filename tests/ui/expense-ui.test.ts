@@ -169,7 +169,7 @@ describe("Daily Expense UI (real component)", () => {
     await dbManager.addSale(100000);
     await dbManager.addExpense("খরচ", 20000);
     // an older outflow from "yesterday" (must stay in the list but not change today's drawer)
-    const old = await dbManager.addCashEntry("OUT", "গতকাল মালিককে নগদ", 5000);
+    const old = await dbManager.addLoanOut("মালিক", "গতকাল নগদ নিলেন", 5000);
     {
       const rows = await (dbManager as any).query("SELECT * FROM expense_entries");
       expect(rows.length).toBe(2);
@@ -202,8 +202,9 @@ describe("Daily Expense UI (real component)", () => {
     // owner takes 10000 by bKash → drawer −10000, expense total and "today's cash" unchanged
     const form = q('[data-testid="cash-move-form"]')!;
     const inputs = form.querySelectorAll<HTMLInputElement>("input");
-    await setValue(inputs[0], "মালিককে বিকাশে পাঠানো হলো");
-    await setValue(inputs[1], "10000");
+    await setValue(inputs[0], "মালিক");
+    await setValue(inputs[1], "বিকাশে নিলেন");
+    await setValue(inputs[2], "10000");
     await submit(form);
     expect(q('[data-testid="expense-today-total"]')!.textContent).toContain(money(20000)); // unchanged
     expect(cash()).toContain(money(82000)); // unchanged by cash taken out (2000 opening + 100000 − 20000)
@@ -213,19 +214,35 @@ describe("Daily Expense UI (real component)", () => {
     expect(totals).toContain(money(15000)); // still outside, all days: 5000 old + 10000
     // the old outflow is listed (with its date) but did not touch today's drawer
     const table = q('[data-testid="cash-move-table"]')!.textContent || "";
-    expect(table).toContain("গতকাল মালিককে নগদ");
+    expect(table).toContain("গতকাল নগদ নিলেন");
+    expect(table).toContain("মালিক");
     expect(table).toContain("2020-01-01");
 
-    // 4000 comes back today → recorded on today's date only
-    await click(q('[data-testid="kind-return"]')!);
-    const f2 = q('[data-testid="cash-move-form"]')!;
-    const i2 = f2.querySelectorAll<HTMLInputElement>("input");
-    await setValue(i2[0], "মালিক ফেরত দিলেন");
-    await setValue(i2[1], "4000");
-    await submit(f2);
+    // "টাকা পাইছি": 4000 comes back today against today's 10000 → recorded on today's date only
+    const todayRow = Array.from(document.querySelectorAll<HTMLElement>("[data-loan-id]")).find((r) => (r.textContent || "").includes("বিকাশে নিলেন"))!;
+    await click(todayRow.querySelector('[data-testid="repay-btn"]')!);
+    const modal = q('[data-testid="repay-modal"]')!;
+    expect(modal.textContent).toContain(money(10000)); // still owed shown
+    // more than owed is refused
+    await setValue(modal.querySelector<HTMLInputElement>("input")!, "10001");
+    await submit(modal.querySelector("form")!);
+    expect(drawer()).toContain(money(72000));
+    await setValue(q('[data-testid="repay-modal"]')!.querySelector<HTMLInputElement>("input")!, "4000");
+    await submit(q('[data-testid="repay-modal"]')!.querySelector("form")!);
+    expect(q('[data-testid="repay-modal"]')).toBeNull();
     expect(drawer()).toContain(money(76000));
     expect(expenseCard()).toContain(money(20000));
-    expect((q('[data-testid="cash-move-totals"]')!.textContent || "")).toContain(money(11000)); // still outside 15000−4000
+    expect((q('[data-testid="cash-move-totals"]')!.textContent || "")).toContain(money(11000)); // still owed 15000−4000
+    const rowAfter = document.querySelector<HTMLElement>(`[data-loan-id="${todayRow.getAttribute("data-loan-id")}"]`)!.textContent || "";
+    expect(rowAfter).toContain(money(4000)); // paid
+    expect(rowAfter).toContain(money(6000)); // still owed on this entry
+    // the rest, then it is settled and the button disappears
+    await click(document.querySelector<HTMLElement>(`[data-loan-id="${todayRow.getAttribute("data-loan-id")}"] [data-testid="repay-btn"]`)!);
+    await setValue(q('[data-testid="repay-modal"]')!.querySelector<HTMLInputElement>("input")!, "6000");
+    await submit(q('[data-testid="repay-modal"]')!.querySelector("form")!);
+    expect(drawer()).toContain(money(82000));
+    expect(document.querySelector(`[data-loan-id="${todayRow.getAttribute("data-loan-id")}"] [data-testid="repay-btn"]`)).toBeNull();
+    expect(document.querySelector(`[data-loan-id="${todayRow.getAttribute("data-loan-id")}"]`)!.textContent).toContain("পরিশোধিত");
     // purchases/sales untouched by any of this
     expect(q(".kpi-card-emerald")!.textContent).toContain(money(100000));
     await act(async () => { root.unmount(); });

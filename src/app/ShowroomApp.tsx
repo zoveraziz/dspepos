@@ -25,7 +25,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanExpenseText, computeTodayCash, computeDrawerCash, entryKind, KIND_LABEL } from "@/lib/expense";
+import { cleanExpenseText, computeTodayCash, computeDrawerCash, entryKind, buildLoans } from "@/lib/expense";
 import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
@@ -117,7 +117,9 @@ export default function ShowroomApp() {
   // cash that leaves / returns to the drawer, and the day's opening cash
   const outDescInputRef = useRef<HTMLInputElement>(null);
   const outAmountInputRef = useRef<HTMLInputElement>(null);
-  const [outKind, setOutKind] = useState<"OUT" | "RETURN">("OUT");
+  const [repayLoanId, setRepayLoanId] = useState<string | null>(null);
+  const repayAmountInputRef = useRef<HTMLInputElement>(null);
+  const outNameInputRef = useRef<HTMLInputElement>(null);
   const openingInputRef = useRef<HTMLInputElement>(null);
   const isSavingCashRef = useRef(false);
   // Payment-received slip (opens when the manager taps "বাকি পাইলাম" / "রসিদ")
@@ -1185,6 +1187,7 @@ export default function ShowroomApp() {
   };
 
   // Cash that left the drawer (e.g. sent to the owner by bKash) or came back. NOT an expense.
+  // ক্যাশ সামারী: cash that left the drawer — who took it, short details, amount.
   const handleCashMoveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (userRoleRef.current === "guest") {
@@ -1192,13 +1195,14 @@ export default function ShowroomApp() {
       return;
     }
     if (!featureFlags.addon_expense) return;
-    if (!outDescInputRef.current || !outAmountInputRef.current) return;
+    if (!outNameInputRef.current || !outDescInputRef.current || !outAmountInputRef.current) return;
     if (isSavingCashRef.current) return;
+    const who = cleanExpenseText(outNameInputRef.current.value);
     const desc = cleanExpenseText(outDescInputRef.current.value);
     const val = parseFloat(outAmountInputRef.current.value);
-    if (!desc) {
-      showToast(uiLang === "en" ? "Please write the details." : "বিবরণ লিখুন।", "error");
-      outDescInputRef.current.focus();
+    if (!who) {
+      showToast(uiLang === "en" ? "Please write who took the money." : "কে নিয়েছেন তার নাম লিখুন।", "error");
+      outNameInputRef.current.focus();
       return;
     }
     if (!val || val <= 0) {
@@ -1208,20 +1212,63 @@ export default function ShowroomApp() {
     }
     isSavingCashRef.current = true;
     try {
-      const rec = await dbManager.addCashEntry(outKind, desc, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      const rec = await dbManager.addLoanOut(who, desc, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
       if (!rec) {
         showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
         return;
       }
+      outNameInputRef.current.value = "";
       outDescInputRef.current.value = "";
       outAmountInputRef.current.value = "";
       await refreshAllData();
+      showToast(uiLang === "en" ? `Recorded: ${val} taken by ${who}.` : `লেখা হয়েছে: ${who} ${val} টাকা নিয়েছেন।`, "success");
+      syncEngine.triggerSync();
+    } catch (err: any) {
+      showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      isSavingCashRef.current = false;
+    }
+  };
+
+  // "টাকা পাইছি": money given back against one cash-out entry (partial is fine, never above what is owed).
+  const handleRepaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!repayLoanId || !repayAmountInputRef.current || isSavingCashRef.current) return;
+    const loan = buildLoans(expenseEntries).loans.find((l) => l.id === repayLoanId);
+    if (!loan) {
+      setRepayLoanId(null);
+      return;
+    }
+    const val = parseFloat(repayAmountInputRef.current.value);
+    if (!val || val <= 0) {
+      showToast(uiLang === "en" ? "Please enter a valid amount." : "সঠিক টাকার পরিমাণ লিখুন।", "error");
+      repayAmountInputRef.current.focus();
+      return;
+    }
+    if (val > loan.remaining + 0.0001) {
       showToast(
-        outKind === "OUT"
-          ? (uiLang === "en" ? `Recorded: ${val} left the drawer.` : `ড্রয়ারের বাইরে লেখা হয়েছে: ${val} টাকা।`)
-          : (uiLang === "en" ? `Recorded: ${val} returned to the drawer.` : `ড্রয়ারে ফেরত লেখা হয়েছে: ${val} টাকা।`),
-        "success"
+        uiLang === "en"
+          ? `Cannot be more than the amount still owed (${formatCurrency(loan.remaining, digitModeRef.current, { decimals: 2 })}).`
+          : `বাকি পাওনার (${formatCurrency(loan.remaining, digitModeRef.current, { decimals: 2 })}) বেশি হতে পারবে না।`,
+        "error"
       );
+      repayAmountInputRef.current.focus();
+      return;
+    }
+    isSavingCashRef.current = true;
+    try {
+      const rec = await dbManager.addRepayment(loan.id, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      if (!rec) {
+        showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
+        return;
+      }
+      setRepayLoanId(null);
+      await refreshAllData();
+      showToast(uiLang === "en" ? `Received ${val} from ${loan.name || loan.detail}.` : `${loan.name || loan.detail}-এর কাছ থেকে ${val} টাকা পাওয়া গেছে।`, "success");
       syncEngine.triggerSync();
     } catch (err: any) {
       showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
@@ -1799,6 +1846,7 @@ export default function ShowroomApp() {
   const openingToday = expenseEntries
     .filter((x) => entryKind(x.id) === "OPENING" && x.date === expenseToday)
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const loanLedger = buildLoans(cashMoves);
   const dueOn = featureFlags.addon_due_ledger;
   const todayCash = computeTodayCash({
     salesTotal: todaySalesTotal,
@@ -2189,7 +2237,7 @@ export default function ShowroomApp() {
                 <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
                 <div className="kpi-value kpi-value-teal">{formatCurrency(todayCash, digitMode)}</div>
                 <div className="kpi-sub kpi-sub-teal" data-testid="kpi-drawer-cash">
-                  {uiLang === "en" ? "In drawer" : "ড্রয়ারে আছে"}: {formatCurrency(drawerCash, digitMode)}
+                  {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(drawerCash, digitMode)}
                 </div>
               </div>
             </>
@@ -2957,40 +3005,42 @@ export default function ShowroomApp() {
               </div>
             </div>
 
-            {/* Cash that left / returned to the drawer — NOT an expense */}
+            {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
-              <h2 className="table-title mb-1">👛 {uiLang === "en" ? "Cash outside the drawer" : "ড্রয়ারের বাইরে ক্যাশ"}</h2>
+              <h2 className="table-title mb-1">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
               <p className="text-slate-400 text-sm mb-3">
                 {uiLang === "en"
-                  ? "Money that left the drawer but is not an expense (e.g. sent to the owner by bKash). It never changes \"Today's Expense\"."
-                  : "যে টাকা ড্রয়ার থেকে বেরিয়েছে কিন্তু খরচ নয় (যেমন মালিককে বিকাশে পাঠানো)। এটা \"আজকের মোট খরচ\"-এ যোগ হয় না।"}
+                  ? "Money that left the drawer but is not an expense (e.g. the owner took it by bKash). It never changes \"Today's Expense\"."
+                  : "যে টাকা ড্রয়ার থেকে বেরিয়েছে কিন্তু খরচ নয় (যেমন মালিক বিকাশে নিলেন)। এটা \"আজকের মোট খরচ\"-এ যোগ হয় না।"}
               </p>
               <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1" data-testid="cash-move-totals">
                 <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Out today" : "আজ বের হয়েছে"}: </span><b className="text-teal-300">{formatCurrency(outToday, digitMode)}</b></span>
-                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Returned today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
-                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still outside (all days)" : "এখনো বাইরে (সব দিনের)"}: </span><b className="text-amber-300">{formatCurrency(stillOutside, digitMode)}</b></span>
+                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Received back today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
+                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive (all days)" : "এখনো পাওনা (সব দিনের)"}: </span><b className="text-amber-300">{formatCurrency(stillOutside, digitMode)}</b></span>
               </div>
               <form onSubmit={handleCashMoveSubmit} data-testid="cash-move-form" className="space-y-4">
                 <div className="form-group">
-                  <label>{uiLang === "en" ? "Type" : "ধরন"}</label>
-                  <div className="flex gap-2">
-                    <button type="button" data-testid="kind-out" onClick={() => setOutKind("OUT")} className={`btn-table-action ${outKind === "OUT" ? "tab-btn-active" : ""}`}>
-                      ⬆️ {uiLang === "en" ? "Cash taken out" : "ড্রয়ার থেকে বের হলো"}
-                    </button>
-                    <button type="button" data-testid="kind-return" onClick={() => setOutKind("RETURN")} className={`btn-table-action ${outKind === "RETURN" ? "tab-btn-active" : ""}`}>
-                      ⬇️ {uiLang === "en" ? "Returned to drawer" : "ড্রয়ারে ফেরত পেলাম"}
-                    </button>
-                  </div>
+                  <label>{uiLang === "en" ? "Who took it" : "কে নিয়েছেন (নাম)"}</label>
+                  <input
+                    ref={outNameInputRef}
+                    maxLength={30}
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder={uiLang === "en" ? "e.g. Owner" : "যেমন: মালিক"}
+                    className="form-input"
+                    autoComplete="off"
+                  />
                 </div>
                 <div className="form-group">
                   <label>{uiLang === "en" ? "Details" : "বিবরণ"}</label>
                   <input
                     ref={outDescInputRef}
-                    maxLength={120}
+                    maxLength={80}
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
-                    placeholder={uiLang === "en" ? "e.g. Sent to owner by bKash" : "যেমন: মালিককে বিকাশে পাঠানো হলো"}
+                    placeholder={uiLang === "en" ? "e.g. bKash" : "যেমন: বিকাশে নিলেন"}
                     className="form-input"
+                    autoComplete="off"
                   />
                 </div>
                 <div className="form-group">
@@ -3013,37 +3063,102 @@ export default function ShowroomApp() {
 
             <div className="table-card">
               <div className="table-header">
-                <h3 className="table-title">{uiLang === "en" ? "Cash outside the drawer — all days" : "ড্রয়ারের বাইরে ক্যাশের তালিকা (সব দিনের)"}</h3>
+                <h3 className="table-title">{uiLang === "en" ? "Cash Summary — who took how much" : "ক্যাশ সামারী তালিকা — কে কত নিয়েছেন"}</h3>
               </div>
               <div className="table-wrapper">
                 <table className="data-table" data-testid="cash-move-table">
                   <thead>
                     <tr>
-                      <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
-                      <th>{t.colTime}</th>
-                      <th>{uiLang === "en" ? "Type" : "ধরন"}</th>
+                      <th>{uiLang === "en" ? "Date taken" : "কবে নিয়েছেন"}</th>
+                      <th>{uiLang === "en" ? "Who" : "কে নিয়েছেন"}</th>
                       <th>{uiLang === "en" ? "Details" : "বিবরণ"}</th>
-                      <th>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</th>
+                      <th>{uiLang === "en" ? "Taken (৳)" : "নিয়েছেন (৳)"}</th>
+                      <th>{uiLang === "en" ? "Paid back (৳)" : "পরিশোধ (৳)"}</th>
+                      <th>{uiLang === "en" ? "Paid on" : "কবে পরিশোধ করলেন"}</th>
+                      <th>{uiLang === "en" ? "Still owed (৳)" : "বাকি পাওনা (৳)"}</th>
                       <th className="text-right">{t.colAction}</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {cashMoves.length === 0 ? (
+                    {loanLedger.loans.length === 0 && loanLedger.legacyReturns.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="text-center py-8 text-slate-400">
+                        <td colSpan={8} className="text-center py-8 text-slate-400">
                           {uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।"}
                         </td>
                       </tr>
                     ) : (
-                      cashMoves.map((x) => {
-                        const isOut = entryKind(x.id) === "OUT";
-                        return (
+                      <>
+                        {loanLedger.loans.map((l) => (
+                          <tr key={l.id} data-loan-id={l.id}>
+                            <td className="text-slate-300">{formatDigitString(l.date, digitMode)}</td>
+                            <td className="font-medium text-white">{l.name || "—"}</td>
+                            <td className="text-slate-300">{l.detail || "—"}</td>
+                            <td className="font-bold text-teal-300">{formatCurrency(l.amount, digitMode, { decimals: 2 })}</td>
+                            <td className="font-bold text-emerald-300">{formatCurrency(l.paid, digitMode, { decimals: 2 })}</td>
+                            <td className="text-slate-300">
+                              {l.payments.length === 0
+                                ? "—"
+                                : l.payments.map((p) => (
+                                    <div key={p.id}>
+                                      {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode, { decimals: 2 })}
+                                    </div>
+                                  ))}
+                            </td>
+                            <td className={`font-bold ${l.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`}>
+                              {l.remaining > 0 ? formatCurrency(l.remaining, digitMode, { decimals: 2 }) : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
+                            </td>
+                            <td className="text-right">
+                              <div className="flex gap-1 justify-end flex-wrap">
+                                {l.remaining > 0 && (
+                                  <button
+                                    type="button"
+                                    data-testid="repay-btn"
+                                    onClick={() => {
+                                      if (userRole === "guest") {
+                                        openLoginModal("manager");
+                                        return;
+                                      }
+                                      setRepayLoanId(l.id);
+                                    }}
+                                    className="btn-table-action cursor-pointer"
+                                  >
+                                    💵 {uiLang === "en" ? "Received money" : "টাকা পাইছি"}
+                                  </button>
+                                )}
+                                {userRole === "admin" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeletePinInput("");
+                                      setDeletePinError("");
+                                      setPendingDeleteAction({
+                                        type: "expense",
+                                        recordId: l.id,
+                                        summary:
+                                          uiLang === "en"
+                                            ? `Delete this entry (and its repayments): ${l.name} ${l.detail} (${formatCurrency(l.amount, digitModeRef.current, { decimals: 2 })}).`
+                                            : `এই এন্ট্রি (ও এর পরিশোধগুলো) মুছুন: ${l.name} ${l.detail} (${formatCurrency(l.amount, digitModeRef.current, { decimals: 2 })})।`,
+                                      });
+                                    }}
+                                    className="btn-table-danger"
+                                    title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                                  >
+                                    🗑️
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                        {loanLedger.legacyReturns.map((x) => (
                           <tr key={x.id}>
                             <td className="text-slate-300">{formatDigitString(x.date, digitMode)}</td>
-                            <td className="text-slate-300">{formatDigitString(x.time, digitMode)}</td>
-                            <td className={isOut ? "text-amber-300" : "text-emerald-300"}>{isOut ? "⬆️ " + KIND_LABEL.OUT : "⬇️ " + KIND_LABEL.RETURN}</td>
-                            <td className="font-medium text-white">{x.description}</td>
-                            <td className="font-bold text-teal-300">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</td>
+                            <td className="text-slate-400">—</td>
+                            <td className="text-slate-300">{x.description}</td>
+                            <td className="text-slate-400">—</td>
+                            <td className="font-bold text-emerald-300">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</td>
+                            <td className="text-slate-300">{formatDigitString(x.date, digitMode)}</td>
+                            <td className="text-slate-400">—</td>
                             <td className="text-right">
                               {userRole === "admin" && (
                                 <button
@@ -3054,10 +3169,7 @@ export default function ShowroomApp() {
                                     setPendingDeleteAction({
                                       type: "expense",
                                       recordId: x.id,
-                                      summary:
-                                        uiLang === "en"
-                                          ? `Delete this entry: ${x.description} (${formatCurrency(x.amount, digitModeRef.current, { decimals: 2 })}).`
-                                          : `এই এন্ট্রি মুছুন: ${x.description} (${formatCurrency(x.amount, digitModeRef.current, { decimals: 2 })})।`,
+                                      summary: uiLang === "en" ? `Delete this entry: ${x.description}.` : `এই এন্ট্রি মুছুন: ${x.description}।`,
                                     });
                                   }}
                                   className="btn-table-danger"
@@ -3068,8 +3180,8 @@ export default function ShowroomApp() {
                               )}
                             </td>
                           </tr>
-                        );
-                      })
+                        ))}
+                      </>
                     )}
                   </tbody>
                 </table>
@@ -3817,6 +3929,57 @@ export default function ShowroomApp() {
       )}
 
       {/* DUE PAYMENT SLIP: enter the amount received, then share the receipt on WhatsApp / print */}
+      {/* "টাকা পাইছি" — money received back against one cash-out entry */}
+      {repayLoanId && (() => {
+        const loan = buildLoans(expenseEntries).loans.find((l) => l.id === repayLoanId);
+        if (!loan) return null;
+        return (
+          <div className="modal-backdrop" onClick={() => setRepayLoanId(null)}>
+            <div className="modal-card" data-testid="repay-modal" style={{ borderColor: "rgba(20, 184, 166, 0.55)" }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <span style={{ fontSize: "1.5rem" }}>💵</span>
+                  <h3 style={{ fontSize: "1.08rem", fontWeight: 700 }}>{uiLang === "en" ? "Received money" : "টাকা পাইছি"}</h3>
+                </div>
+                <button type="button" onClick={() => setRepayLoanId(null)} className="modal-close-btn">✕</button>
+              </div>
+              <div style={{ marginTop: "0.9rem", lineHeight: 1.8, fontSize: "0.92rem" }}>
+                <div>👤 {uiLang === "en" ? "Who" : "কে নিয়েছেন"}: <b>{loan.name || "—"}</b></div>
+                {loan.detail && <div>📝 {loan.detail}</div>}
+                <div>📅 {uiLang === "en" ? "Date taken" : "কবে নিয়েছেন"}: {loan.date}</div>
+                <div>💳 {uiLang === "en" ? "Taken" : "নিয়েছেন"}: {formatCurrency(loan.amount, digitMode, { decimals: 2 })}</div>
+                <div>📊 {uiLang === "en" ? "Paid so far" : "এ পর্যন্ত পরিশোধ"}: {formatCurrency(loan.paid, digitMode, { decimals: 2 })}</div>
+                <div style={{ fontWeight: 800, color: "#fbbf24" }}>
+                  {uiLang === "en" ? "Still owed" : "বাকি পাওনা"}: {formatCurrency(loan.remaining, digitMode, { decimals: 2 })}
+                </div>
+              </div>
+              <form onSubmit={handleRepaySubmit} className="space-y-3" style={{ marginTop: "0.9rem" }}>
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Amount received today (৳)" : "আজ কত টাকা পেলেন (৳)"}</label>
+                  <input
+                    ref={repayAmountInputRef}
+                    type="number"
+                    step="any"
+                    min="1"
+                    max={loan.remaining}
+                    autoFocus
+                    className="form-input text-lg font-bold text-teal-400"
+                  />
+                </div>
+                <div style={{ display: "flex", gap: "0.75rem" }}>
+                  <button type="button" onClick={() => setRepayLoanId(null)} className="btn-secondary" style={{ flex: 1, padding: "0.65rem" }}>
+                    {uiLang === "en" ? "Cancel" : "বাতিল"}
+                  </button>
+                  <button type="submit" className="btn-primary cursor-pointer" style={{ flex: 1, padding: "0.65rem" }}>
+                    ✅ {uiLang === "en" ? "Yes, received" : "হ্যাঁ, পেয়েছি"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
       {dueSlip && (() => {
         const payments = dueSlip.payments;
         const remaining = remainingOf(dueSlip.amount, dueSlip.payments);

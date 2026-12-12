@@ -27,7 +27,7 @@ describe("buildDailyReport", () => {
       expenses: [
         ex("OPN-1", "শুরুর ক্যাশ", 2000),
         ex("EXP-1", "দোকান ভাড়া", 15000), ex("EXP-2", "চা-নাস্তা", 5000),
-        ex("OUT-1", "মালিককে বিকাশ", 10000),
+        ex("OUT-1", "মালিক ‖ বিকাশে নিলেন", 10000),
         ex("OUT-0", "আগের দিনের", 5000, "2026-12-11"),
       ],
     });
@@ -36,10 +36,10 @@ describe("buildDailyReport", () => {
     expect(r).toContain("• দোকান ভাড়া: ৳15,000");
     expect(r).toContain("• চা-নাস্তা: ৳5,000");
     expect(r).toContain("আজকের ক্যাশ:* ৳82,000");
-    expect(r).toContain("ড্রয়ার থেকে বের হয়েছে:* ৳10,000");
-    expect(r).toContain("• মালিককে বিকাশ: ৳10,000");
-    expect(r).toContain("ড্রয়ারে আছে:* ৳72,000");
-    expect(r).toContain("এখনো বাইরে (সব দিনের): ৳15,000"); // 10000 today + 5000 yesterday
+    expect(r).toContain("আজ বের হয়েছে:* ৳10,000");
+    expect(r).toContain("• মালিক — বিকাশে নিলেন: ৳10,000");
+    expect(r).toContain("হ্যান্ড ক্যাশ:* ৳72,000");
+    expect(r).toContain("এখনো পাওনা (সব দিনের): ৳15,000"); // 10000 today + 5000 yesterday
     expect(r).not.toContain("আগের দিনের"); // old-day details stay out of today's lines
     expect(r).toContain("আজকের মাল ক্রয়:* ৳7,000"); // purchase never touches cash
   });
@@ -71,6 +71,6 @@ describe("buildDailyReport", () => {
     const r = buildDailyReport({ ...base, lang: "en", expenseOn: true, expenses: many });
     expect(r).toContain("Total Expenses:* ৳200");
     expect(r).toContain("and 5 more");
-    expect(r).toContain("In the drawer now");
+    expect(r).toContain("Hand Cash");
   });
 });

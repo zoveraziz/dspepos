@@ -58,3 +58,66 @@ export function computeTodayCash(opts: {
   const collected = opts.collectedToday || 0;
   return round2((opts.openingCash || 0) + opts.salesTotal - credit + collected - opts.expenseTotal);
 }
+
+// ---- ক্যাশ সামারী: cash that left the drawer (OUT) and the repayments against it -------------
+// No schema change: the name rides inside the description ("নাম ‖ বিবরণ"), and a repayment's id
+// carries the OUT entry it belongs to ("RET-<outUuid>.<uuid>"). Older standalone RET entries
+// (no "." in the id) are kept as "legacy returns".
+export const OUT_SEP = " ‖ ";
+export const MAX_OUT_NAME = 30;
+export const MAX_OUT_DETAIL = 80;
+
+export function makeOutText(name: unknown, detail: unknown): string {
+  const clean = (v: unknown, max: number) => cleanExpenseText(v).replace(/‖/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim();
+  const n = clean(name, MAX_OUT_NAME);
+  const d = clean(detail, MAX_OUT_DETAIL);
+  if (!n) return d;
+  return d ? `${n}${OUT_SEP}${d}` : n;
+}
+
+export function parseOutText(desc: unknown): { name: string; detail: string } {
+  const s = String(desc ?? "");
+  const i = s.indexOf("‖");
+  if (i < 0) return { name: "", detail: s.trim() };
+  return { name: s.slice(0, i).trim(), detail: s.slice(i + 1).trim() };
+}
+
+/** "RET-<outUuid>.<uuid>" → "OUT-<outUuid>"; null for a standalone / legacy return. */
+export function retLoanId(id: unknown): string | null {
+  const s = String(id ?? "");
+  if (!s.startsWith(KIND_PREFIX.RETURN)) return null;
+  const dot = s.indexOf(".");
+  if (dot < 0) return null;
+  return KIND_PREFIX.OUT + s.slice(KIND_PREFIX.RETURN.length, dot);
+}
+
+export const repaymentId = (outId: string, uuid: string) => `${KIND_PREFIX.RETURN}${outId.slice(KIND_PREFIX.OUT.length)}.${uuid}`;
+
+interface CashRowLike { id: string; description: string; amount: number; date: string; time: string }
+export interface LoanPayment { id: string; amount: number; date: string; time: string }
+export interface LoanRow {
+  id: string; date: string; time: string; name: string; detail: string; amount: number;
+  payments: LoanPayment[]; paid: number; remaining: number;
+}
+
+export function buildLoans(rows: CashRowLike[]): { loans: LoanRow[]; legacyReturns: CashRowLike[] } {
+  const loans = new Map<string, LoanRow>();
+  for (const r of rows) {
+    if (entryKind(r.id) !== "OUT") continue;
+    const { name, detail } = parseOutText(r.description);
+    loans.set(r.id, { id: r.id, date: r.date, time: r.time, name, detail, amount: r.amount, payments: [], paid: 0, remaining: r.amount });
+  }
+  const legacyReturns: CashRowLike[] = [];
+  for (const r of rows) {
+    if (entryKind(r.id) !== "RETURN") continue;
+    const loan = loans.get(retLoanId(r.id) ?? "");
+    if (!loan) { legacyReturns.push(r); continue; }
+    loan.payments.push({ id: r.id, amount: r.amount, date: r.date, time: r.time });
+  }
+  for (const l of loans.values()) {
+    l.payments.sort((a, b) => (a.date + " " + a.time).localeCompare(b.date + " " + b.time));
+    l.paid = round2(l.payments.reduce((x, p) => x + p.amount, 0));
+    l.remaining = Math.max(0, round2(l.amount - l.paid));
+  }
+  return { loans: [...loans.values()], legacyReturns };
+}

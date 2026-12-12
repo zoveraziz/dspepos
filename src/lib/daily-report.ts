@@ -2,7 +2,7 @@
 // Pure function (no DB / DOM) so it can be unit-tested. Add-on sections (baki khata,
 // daily expense / cash drawer) appear only when that add-on is ON for the shop.
 import { formatCurrency, formatCustomerCount, type DigitMode, type UiLang } from "@/lib/i18n";
-import { computeDrawerCash, computeTodayCash, entryKind } from "@/lib/expense";
+import { computeDrawerCash, computeTodayCash, entryKind, parseOutText } from "@/lib/expense";
 import { remainingOf } from "@/lib/due-ledger";
 
 interface Money { amount: number }
@@ -86,9 +86,15 @@ export function buildDailyReport(i: DailyReportInput): string {
     });
     const drawer = computeDrawerCash({ todayCash, outToday, returnedToday: returned });
 
+    // cash-out rows read "নাম ‖ বিবরণ" → show "নাম — বিবরণ"
+    const label = (x: ExpenseLike) => {
+      if (entryKind(x.id) !== "OUT") return x.description || "-";
+      const { name, detail } = parseOutText(x.description);
+      return [name, detail].filter(Boolean).join(" — ") || "-";
+    };
     const listBlock = (title: string, rows: ExpenseLike[]) => {
       if (rows.length === 0) return [] as string[];
-      const shown = rows.slice(0, MAX_LINES).map((x) => `   • ${x.description || "-"}: ${m(x.amount)}`);
+      const shown = rows.slice(0, MAX_LINES).map((x) => `   • ${label(x)}: ${m(x.amount)}`);
       if (rows.length > MAX_LINES) shown.push(`   … ${L(`আরও ${rows.length - MAX_LINES} টি`, `and ${rows.length - MAX_LINES} more`)}`);
       return [title, ...shown];
     };
@@ -100,12 +106,12 @@ export function buildDailyReport(i: DailyReportInput): string {
       ...listBlock(`${L("খরচের বিবরণ", "Expense details")}:`, expenseList),
       `💵 *${L("আজকের ক্যাশ", "Today's Cash")}:* ${m(todayCash)}`,
       bar,
-      `📤 *${L("ড্রয়ার থেকে বের হয়েছে", "Taken out of drawer")}:* ${m(outToday)}`,
+      `📤 *${L("ক্যাশ সামারী — আজ বের হয়েছে", "Cash Summary — out today")}:* ${m(outToday)}`,
       ...listBlock(`${L("বিবরণ", "Details")}:`, outList),
-      `📥 *${L("ড্রয়ারে ফেরত এসেছে", "Returned to drawer")}:* ${m(returned)}`,
+      `📥 *${L("আজ ফেরত এসেছে", "Received back today")}:* ${m(returned)}`,
       ...listBlock(`${L("বিবরণ", "Details")}:`, retList),
-      `🗄️ *${L("ড্রয়ারে আছে", "In the drawer now")}:* ${m(drawer)}`,
-      `⏳ ${L("এখনো বাইরে (সব দিনের)", "Still outside (all days)")}: ${m(stillOutside)}`
+      `🗄️ *${L("হ্যান্ড ক্যাশ", "Hand Cash")}:* ${m(drawer)}`,
+      `⏳ ${L("এখনো পাওনা (সব দিনের)", "Still to receive (all days)")}: ${m(stillOutside)}`
     );
   }
 

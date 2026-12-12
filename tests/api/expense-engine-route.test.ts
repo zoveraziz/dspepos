@@ -91,3 +91,39 @@ describe("sync engine ⇄ route ⇄ Sheet: দৈনিক খরচ", () => {
     expect(muts[0].payload.kind).toBeUndefined();
   });
 });
+
+describe("ক্যাশ সামারী: cash-out + repayments through the engine, the Sheet and a second device", () => {
+  it("name/details, partial repayments, over-payment refused, Sheet rows, cascade delete, fresh phone sees it all", async () => {
+    const out = await dbManager.addLoanOut("মালিক", "বিকাশে নিলেন", 10000);
+    expect(out).not.toBeNull();
+    expect(await dbManager.addLoanOut("", "নামহীন", 50)).toBeNull(); // who took it is required
+    expect(await dbManager.addRepayment(out!.id, 4000)).not.toBeNull();
+    expect(await dbManager.addRepayment(out!.id, 7000)).toBeNull(); // only 6000 still owed
+    expect(await dbManager.addRepayment(out!.id, 6000)).not.toBeNull(); // settles it
+    expect(await dbManager.addRepayment(out!.id, 1)).toBeNull(); // nothing left
+    expect(await dbManager.addRepayment("OUT-nope", 10)).toBeNull();
+
+    expect(await syncEngine.triggerSync()).toBe(true);
+    const rows = tab();
+    expect(rows.length).toBe(3);
+    const kinds = rows.map((r) => r[7]).sort();
+    expect(kinds).toEqual(["ড্রয়ারে ফেরত", "ড্রয়ারে ফেরত", "ড্রয়ারের বাইরে"]);
+    expect(rows.find((r) => r[7] === "ড্রয়ারের বাইরে")![2]).toBe("মালিক ‖ বিকাশে নিলেন");
+
+    // a brand-new phone rebuilds the same ledger from the Sheet
+    await dbManager.clearAllData();
+    (syncEngine as any).lastExpensePullAt = 0;
+    await syncEngine.triggerSync();
+    const { buildLoans } = await import("@/lib/expense");
+    const { loans } = buildLoans(await dbManager.getExpenseEntries());
+    expect(loans.length).toBe(1);
+    expect([loans[0].name, loans[0].detail, loans[0].amount, loans[0].paid, loans[0].remaining]).toEqual(["মালিক", "বিকাশে নিলেন", 10000, 10000, 0]);
+    expect(loans[0].payments.length).toBe(2);
+
+    // deleting the cash-out entry removes its repayments too (locally and in the Sheet)
+    await dbManager.deleteExpense(loans[0].id);
+    expect((await dbManager.getExpenseEntries()).length).toBe(0);
+    await syncEngine.triggerSync();
+    expect(tab().length).toBe(0);
+  });
+});

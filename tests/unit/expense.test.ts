@@ -232,3 +232,37 @@ describe("খরচ_খাতা: kinds and old-tab upgrade", () => {
     expect(rows()[0][9]).toBeTruthy(); // J1 = new first label
   });
 });
+
+import { makeOutText, parseOutText, retLoanId, repaymentId, buildLoans } from "@/lib/expense";
+describe("ক্যাশ সামারী helpers", () => {
+  it("name ‖ details round-trips; separator characters are stripped; long text is capped", () => {
+    expect(makeOutText("মালিক", "বিকাশে")).toBe("মালিক ‖ বিকাশে");
+    expect(parseOutText("মালিক ‖ বিকাশে")).toEqual({ name: "মালিক", detail: "বিকাশে" });
+    expect(parseOutText("পুরোনো লেখা")).toEqual({ name: "", detail: "পুরোনো লেখা" });
+    expect(makeOutText("ক ‖ খ", "গ‖ঘ")).not.toMatch(/‖.*‖/);
+    expect(makeOutText("মালিক", "")).toBe("মালিক");
+    expect(makeOutText("x".repeat(100), "y".repeat(200)).length).toBeLessThanOrEqual(30 + 3 + 80);
+  });
+  it("repayment ids point at their cash-out entry; standalone returns do not", () => {
+    const id = repaymentId("OUT-abc", "uuid1");
+    expect(id).toBe("RET-abc.uuid1");
+    expect(retLoanId(id)).toBe("OUT-abc");
+    expect(retLoanId("RET-legacy-uuid")).toBeNull();
+    expect(retLoanId("EXP-1.2")).toBeNull();
+  });
+  it("buildLoans: paid / remaining per entry, payments oldest first, legacy returns kept apart", () => {
+    const r = (id: string, description: string, amount: number, date: string, time = "10:00:00") => ({ id, description, amount, date, time });
+    const { loans, legacyReturns } = buildLoans([
+      r("RET-a.2", "ক", 300, "2026-12-12"),
+      r("RET-a.1", "ক", 200, "2026-12-11"),
+      r("OUT-a", "ক ‖ নগদ", 1000, "2026-12-10"),
+      r("OUT-b", "খ ‖ বিকাশ", 50, "2026-12-12"),
+      r("RET-old-1", "পুরোনো", 70, "2026-12-09"),
+    ]);
+    expect(loans.length).toBe(2);
+    const a = loans.find((l) => l.id === "OUT-a")!;
+    expect([a.paid, a.remaining, a.payments.map((p) => p.amount)]).toEqual([500, 500, [200, 300]]);
+    expect(loans.find((l) => l.id === "OUT-b")!.remaining).toBe(50);
+    expect(legacyReturns.map((x) => x.id)).toEqual(["RET-old-1"]);
+  });
+});
