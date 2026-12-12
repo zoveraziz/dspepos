@@ -3069,20 +3069,19 @@ export default function ShowroomApp() {
                 <table className="data-table" data-testid="cash-move-table">
                   <thead>
                     <tr>
-                      <th>{uiLang === "en" ? "Date taken" : "কবে নিয়েছেন"}</th>
-                      <th>{uiLang === "en" ? "Who" : "কে নিয়েছেন"}</th>
-                      <th>{uiLang === "en" ? "Details" : "বিবরণ"}</th>
-                      <th>{uiLang === "en" ? "Taken (৳)" : "নিয়েছেন (৳)"}</th>
-                      <th>{uiLang === "en" ? "Paid back (৳)" : "পরিশোধ (৳)"}</th>
-                      <th>{uiLang === "en" ? "Paid on" : "কবে পরিশোধ করলেন"}</th>
-                      <th>{uiLang === "en" ? "Still owed (৳)" : "বাকি পাওনা (৳)"}</th>
-                      <th className="text-right">{t.colAction}</th>
+                      <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
+                      <th>{uiLang === "en" ? "Name" : "নাম"}</th>
+                      <th>{uiLang === "en" ? "Description (optional)" : "বিবরণ (ঐচ্ছিক)"}</th>
+                      <th>{uiLang === "en" ? "Amount" : "টাকার পরিমাণ"}</th>
+                      <th>{uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}</th>
+                      <th>{uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}</th>
+                      <th className="text-right">{uiLang === "en" ? "Action" : "অ্যাকশন"}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {loanLedger.loans.length === 0 && loanLedger.legacyReturns.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="text-center py-8 text-slate-400">
+                        <td colSpan={7} className="text-center py-8 text-slate-400">
                           {uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।"}
                         </td>
                       </tr>
@@ -3094,15 +3093,13 @@ export default function ShowroomApp() {
                             <td className="font-medium text-white">{l.name || "—"}</td>
                             <td className="text-slate-300">{l.detail || "—"}</td>
                             <td className="font-bold text-teal-300">{formatCurrency(l.amount, digitMode, { decimals: 2 })}</td>
-                            <td className="font-bold text-emerald-300">{formatCurrency(l.paid, digitMode, { decimals: 2 })}</td>
-                            <td className="text-slate-300">
-                              {l.payments.length === 0
-                                ? "—"
-                                : l.payments.map((p) => (
-                                    <div key={p.id}>
-                                      {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode, { decimals: 2 })}
-                                    </div>
-                                  ))}
+                            <td>
+                              <div className="font-bold text-emerald-300">{formatCurrency(l.paid, digitMode, { decimals: 2 })}</div>
+                              {l.payments.map((p) => (
+                                <div key={p.id} className="text-slate-400" style={{ fontSize: "0.72rem", lineHeight: 1.4 }}>
+                                  {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode, { decimals: 2 })}
+                                </div>
+                              ))}
                             </td>
                             <td className={`font-bold ${l.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`}>
                               {l.remaining > 0 ? formatCurrency(l.remaining, digitMode, { decimals: 2 }) : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
@@ -3156,8 +3153,10 @@ export default function ShowroomApp() {
                             <td className="text-slate-400">—</td>
                             <td className="text-slate-300">{x.description}</td>
                             <td className="text-slate-400">—</td>
-                            <td className="font-bold text-emerald-300">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</td>
-                            <td className="text-slate-300">{formatDigitString(x.date, digitMode)}</td>
+                            <td>
+                              <div className="font-bold text-emerald-300">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</div>
+                              <div className="text-slate-400" style={{ fontSize: "0.72rem", lineHeight: 1.4 }}>{formatDigitString(x.date, digitMode)}</div>
+                            </td>
                             <td className="text-slate-400">—</td>
                             <td className="text-right">
                               {userRole === "admin" && (
