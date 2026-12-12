@@ -25,7 +25,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanExpenseText, computeTodayCash, computeDrawerCash, entryKind, buildLoans } from "@/lib/expense";
+import { cleanExpenseText, handCashFromData, entryKind, buildLoans } from "@/lib/expense";
 import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
@@ -110,7 +110,7 @@ export default function ShowroomApp() {
   const isSavingDueRef = useRef(false);
   // Daily Expense (দৈনিক খরচ) add-on
   const [expenseEntries, setExpenseEntries] = useState<ExpenseRecord[]>([]);
-  const [todaySalesTotal, setTodaySalesTotal] = useState(0);
+  const [dailySales, setDailySales] = useState<{ date: string; total: number }[]>([]);
   const expenseDescInputRef = useRef<HTMLInputElement>(null);
   const expenseAmountInputRef = useRef<HTMLInputElement>(null);
   const isSavingExpenseRef = useRef(false);
@@ -660,7 +660,6 @@ export default function ShowroomApp() {
       setDueEntries(await dbManager.getDueEntries());
       // 2c. Daily Expense entries + today's sales total (for "আজকের ক্যাশ")
       setExpenseEntries(await dbManager.getExpenseEntries());
-      setTodaySalesTotal(sales.reduce((acc, curr) => acc + curr.amount, 0));
 
       // 3. Compute Today's Totals
       const todaySalesTotal = sales.reduce((acc, curr) => acc + curr.amount, 0);
@@ -677,6 +676,7 @@ export default function ShowroomApp() {
       // 4. Load Combined Monthly Sheet Table (with Month's Opening Stock) & update live Remaining Stock KPI
       const summaries = await dbManager.getDailySummaries(openingStockRef.current);
       const currentRemainingStock = summaries.length > 0 ? summaries[0].remaining_stock : openingStockRef.current;
+      setDailySales(summaries.map((r) => ({ date: r.date, total: r.total_sale })));
       if (liveNetCashRef.current) liveNetCashRef.current.textContent = formatCurrency(currentRemainingStock, curDigits);
       renderMonthlySummaries(summaries);
     } catch (e) {
@@ -1083,6 +1083,8 @@ export default function ShowroomApp() {
         sales: todaySales,
         purchases: todayPurchases,
         remainingStock,
+        openingStock: openingStockRef.current,
+        salesByDate: summaries.map((r) => ({ date: r.date, total: r.total_sale })),
         dueOn,
         expenseOn,
         dues: dueOn ? await dbManager.getDueEntries() : [],
@@ -1281,6 +1283,11 @@ export default function ShowroomApp() {
       return;
     }
     if (!featureFlags.addon_expense || !openingInputRef.current) return;
+    if (openingId) {
+      // already set: only an admin can delete it (🗑️) and start again
+      showToast(uiLang === "en" ? "Opening cash is already set. Only the Admin can delete it." : "শুরুর ক্যাশ দেওয়া আছে। বদলাতে অ্যাডমিনকে মুছতে হবে।", "error");
+      return;
+    }
     const val = parseFloat(openingInputRef.current.value);
     if (!val || val <= 0) {
       showToast(uiLang === "en" ? "Please enter a valid amount." : "সঠিক টাকার পরিমাণ লিখুন।", "error");
@@ -1292,7 +1299,7 @@ export default function ShowroomApp() {
       if (!rec) return;
       openingInputRef.current.value = "";
       await refreshAllData();
-      showToast(uiLang === "en" ? `Opening cash set: ${val}` : `আজকের শুরুর ক্যাশ: ${val} টাকা`, "success");
+      showToast(uiLang === "en" ? `Opening cash set: ${val}` : `শুরুর ক্যাশ: ${val} টাকা`, "success");
       syncEngine.triggerSync();
     } catch (err: any) {
       showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
@@ -1840,30 +1847,17 @@ export default function ShowroomApp() {
   const outToday = sumKind("OUT", true);
   const returnedToday = sumKind("RETURN", true);
   const stillOutside = sumKind("OUT", false) - sumKind("RETURN", false);
-  const openingToday = expenseEntries
-    .filter((x) => entryKind(x.id) === "OPENING" && x.date === expenseToday)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   const loanLedger = buildLoans(cashMoves);
   const dueOn = featureFlags.addon_due_ledger;
-  const todayCash = computeTodayCash({
-    salesTotal: todaySalesTotal,
-    expenseTotal: todayExpenseTotal,
-    openingCash: openingToday ? openingToday.amount : 0,
-    dueSalesToday: dueOn ? dueEntries.filter((d) => d.date === expenseToday).reduce((sum, d) => sum + d.amount, 0) : 0,
-    collectedToday: dueOn
-      ? dueEntries.reduce(
-          (sum, d) => sum + d.payments.filter((p) => p.at.startsWith(expenseToday)).reduce((x, p) => x + p.amount, 0),
-          0
-        )
-      : 0,
+  // হ্যান্ড ক্যাশ: running balance from the one "শুরুর ক্যাশ" entry — never reset at day end
+  const { handCash, openingCash: openingAmount, openingId } = handCashFromData({
+    entries: expenseEntries,
+    salesByDate: dailySales,
+    dues: dueOn ? dueEntries : [],
+    dueOn: !!dueOn,
   });
-  const drawerCash = computeDrawerCash({
-    todayCash,
-    outToday,
-    returnedToday,
-  });
-  // (with the expense add-on the customers card is swapped for opening cash, so it is still 4 + 2 new)
-  const kpiCount = 4 + (dueOn ? 1 : 0) + (featureFlags.addon_expense ? 2 : 0);
+  // cards: sales, purchase, cash box (শুরুর + হ্যান্ড ক্যাশ), opening stock, remaining stock, expense (+ baki)
+  const kpiCount = 6 + (dueOn ? 1 : 0);
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
@@ -2178,22 +2172,22 @@ export default function ShowroomApp() {
             </div>
           </div>
 
-          {featureFlags.addon_expense ? (
-            // Daily Expense add-on: this slot shows the day's opening cash (it is set in the খরচ tab) instead of the customer count
-            <div className="kpi-card kpi-card-amber" data-testid="kpi-opening-cash">
-              <div className="kpi-label">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
-              <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">
-                {openingToday ? formatCurrency(openingToday.amount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
-              </div>
+          {/* one box: শুরুর ক্যাশ with হ্যান্ড ক্যাশ (running balance) underneath — never reset at day end */}
+          <div className="kpi-card kpi-card-amber" data-testid="kpi-cash-box">
+            <div className="kpi-label">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
+            <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">
+              {openingId ? formatCurrency(openingAmount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
             </div>
-          ) : (
-            <div className="kpi-card kpi-card-amber">
-              <div className="kpi-label">{t.kpiCustomers}</div>
-              <div ref={liveCustomerCountRef} className="kpi-value kpi-value-amber">
-                {formatCustomerCount(0, digitMode, uiLang)}
-              </div>
+            <div className="kpi-sub kpi-sub-teal" data-testid="kpi-hand-cash">
+              {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(handCash, digitMode)}
             </div>
-          )}
+          </div>
+
+          {/* opening stock (MRP) — set in the monthly tab; remaining stock = opening + purchases − sales, never reset at day end */}
+          <div className="kpi-card kpi-card-blue" data-testid="kpi-opening-stock">
+            <div className="kpi-label">{uiLang === "en" ? "Opening Stock (MRP)" : "শুরুর স্টক MRP"}</div>
+            <div className="kpi-value kpi-value-blue">{formatCurrency(openingStock, digitMode)}</div>
+          </div>
 
           <div className="kpi-card kpi-card-purple">
             <div className="kpi-label">{t.kpiSpeed}</div>
@@ -2229,13 +2223,6 @@ export default function ShowroomApp() {
               <div className="kpi-card kpi-card-orange" data-testid="kpi-today-expense">
                 <div className="kpi-label">{uiLang === "en" ? "Today's Expense" : "আজকের মোট খরচ"}</div>
                 <div className="kpi-value kpi-value-orange">{formatCurrency(todayExpenseTotal, digitMode)}</div>
-              </div>
-              <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
-                <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
-                <div className="kpi-value kpi-value-teal">{formatCurrency(todayCash, digitMode)}</div>
-                <div className="kpi-sub kpi-sub-teal" data-testid="kpi-drawer-cash">
-                  {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(drawerCash, digitMode)}
-                </div>
               </div>
             </>
           )}
@@ -2865,31 +2852,67 @@ export default function ShowroomApp() {
         {/* DAILY EXPENSE (দৈনিক খরচ) — only for shops with the add-on */}
         {activeTab === "expense" && featureFlags.addon_expense && (
           <div className="space-y-6 w-full">
-            {/* Opening cash of the day (shown on the homepage card) */}
-            <div className="table-card p-4 border-2 border-amber-500/40">
-              <div className="flex flex-wrap items-center gap-3 justify-between">
+            {/* শুরুর ক্যাশ: option 1 = opening cash (set once), option 2 = হ্যান্ড ক্যাশ (running balance) */}
+            <div className="table-card p-4 border-2 border-amber-500/40" data-testid="cash-box-tab">
+              <h2 className="table-title mb-3">🏦 {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</h2>
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div data-testid="opening-cash-tab">
-                  <span className="text-slate-400 text-sm">{uiLang === "en" ? "Today's opening cash" : "আজকের শুরুর ক্যাশ"}: </span>
-                  <span className="text-xl font-bold text-amber-400">
-                    {openingToday ? formatCurrency(openingToday.amount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
-                  </span>
+                  <div className="text-slate-400 text-sm">1. {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl font-bold text-amber-400">
+                      {openingId ? formatCurrency(openingAmount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
+                    </span>
+                    {openingId && userRole === "admin" && (
+                      <button
+                        type="button"
+                        data-testid="opening-delete"
+                        onClick={() => {
+                          setDeletePinInput("");
+                          setDeletePinError("");
+                          setPendingDeleteAction({
+                            type: "expense",
+                            recordId: openingId,
+                            summary:
+                              uiLang === "en"
+                                ? `Delete the opening cash (${formatCurrency(openingAmount, digitModeRef.current)}). Hand Cash will start over from the next opening cash.`
+                                : `শুরুর ক্যাশ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন। নতুন শুরুর ক্যাশ দিলে হ্যান্ড ক্যাশের হিসাব সেখান থেকে নতুন করে শুরু হবে।`,
+                          });
+                        }}
+                        className="btn-table-danger"
+                        title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                      >
+                        🗑️
+                      </button>
+                    )}
+                  </div>
+                  {!openingId && (
+                    <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center mt-2">
+                      <input
+                        ref={openingInputRef}
+                        type="number"
+                        step="any"
+                        min="1"
+                        disabled={userRole === "guest"}
+                        placeholder={uiLang === "en" ? "Opening cash" : "শুরুর ক্যাশ"}
+                        className="form-input"
+                        style={{ width: "9rem" }}
+                      />
+                      <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
+                        {uiLang === "en" ? "Set" : "সেট করুন"}
+                      </button>
+                    </form>
+                  )}
                 </div>
-                <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center">
-                  <input
-                    ref={openingInputRef}
-                    type="number"
-                    step="any"
-                    min="1"
-                    disabled={userRole === "guest"}
-                    placeholder={uiLang === "en" ? "Opening cash" : "শুরুর ক্যাশ"}
-                    className="form-input"
-                    style={{ width: "9rem" }}
-                  />
-                  <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
-                    {openingToday ? (uiLang === "en" ? "Change" : "বদলান") : (uiLang === "en" ? "Set" : "সেট করুন")}
-                  </button>
-                </form>
+                <div data-testid="hand-cash-tab">
+                  <div className="text-slate-400 text-sm">2. {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}</div>
+                  <div className="text-xl font-bold text-teal-400">{formatCurrency(handCash, digitMode)}</div>
+                </div>
               </div>
+              <p className="text-slate-400 text-xs mt-3">
+                {uiLang === "en"
+                  ? "Both numbers carry on day after day — nothing resets at the end of the day."
+                  : "দিনের শেষে কিছুই রিসেট হয় না — দুটো হিসাবই পরের দিনেও চলতে থাকে।"}
+              </p>
             </div>
 
             <div className="table-card p-6 border-2 border-orange-500/40">

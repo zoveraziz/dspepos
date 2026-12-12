@@ -21,7 +21,7 @@ describe("buildDailyReport", () => {
     expect(r).not.toContain("খরচ");
   });
 
-  it("expense ON (no baki): 100000 sale, 20000 expense, 2000 opening, 10000 bKash out → cash 82000, drawer 72000", () => {
+  it("expense ON (no baki): 100000 sale, 20000 expense, 2000 opening, 10000 bKash out → hand cash 72000", () => {
     const r = buildDailyReport({
       ...base, expenseOn: true,
       expenses: [
@@ -35,7 +35,6 @@ describe("buildDailyReport", () => {
     expect(r).toContain("আজকের মোট খরচ:* ৳20,000");
     expect(r).toContain("• দোকান ভাড়া: ৳15,000");
     expect(r).toContain("• চা-নাস্তা: ৳5,000");
-    expect(r).toContain("আজকের ক্যাশ:* ৳82,000");
     expect(r).toContain("আজ বের হয়েছে:* ৳10,000");
     expect(r).toContain("• মালিক — বিকাশে নিলেন: ৳10,000");
     expect(r).toContain("হ্যান্ড ক্যাশ:* ৳72,000");
@@ -57,7 +56,23 @@ describe("buildDailyReport", () => {
     expect(r).toContain("বাকি বিক্রি: ৳2,000");
     expect(r).toContain("আজ বাকি আদায়: ৳500");
     expect(r).toContain("এখনো মোট বাকি (সব দিনের): ৳2,500"); // 2000 + (1000-500)
-    expect(r).toContain("আজকের ক্যাশ:* ৳8,700"); // 500 + 8000 + 500 − 300
+    expect(r).toContain("হ্যান্ড ক্যাশ:* ৳8,700"); // 500 + 8000 + 500 − 300
+  });
+
+  it("hand cash carries over: yesterday's sales / expenses / cash-out still count today", () => {
+    const r = buildDailyReport({
+      ...base, expenseOn: true, sales: [{ amount: 1000 }], openingStock: 5000,
+      salesByDate: [{ date: "2026-12-10", total: 4000 }, { date: "2026-12-11", total: 3000 }, { date: T, total: 1000 }],
+      expenses: [
+        ex("OPN-1", "x", 2000, "2026-12-10"),
+        ex("EXP-1", "ভাড়া", 500, "2026-12-11"),
+        ex("OUT-1", "মালিক ‖ বিকাশ", 1500, "2026-12-11"),
+        ex("RET-1.1", "মালিক", 400, T),
+      ],
+    });
+    expect(r).toContain("হ্যান্ড ক্যাশ:* ৳8,400"); // 2000 + 8000 − 500 − 1500 + 400
+    expect(r).toContain("আজ ফেরত এসেছে:* ৳400");
+    expect(r).toContain("শুরুর স্টক MRP:* ৳5,000");
   });
 
   it("baki ON only: baki lines, but no cash / drawer lines", () => {

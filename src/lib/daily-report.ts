@@ -2,7 +2,7 @@
 // Pure function (no DB / DOM) so it can be unit-tested. Add-on sections (baki khata,
 // daily expense / cash drawer) appear only when that add-on is ON for the shop.
 import { formatCurrency, formatCustomerCount, type DigitMode, type UiLang } from "@/lib/i18n";
-import { computeDrawerCash, computeTodayCash, entryKind, parseOutText } from "@/lib/expense";
+import { handCashFromData, entryKind, parseOutText } from "@/lib/expense";
 import { remainingOf } from "@/lib/due-ledger";
 
 interface Money { amount: number }
@@ -18,6 +18,8 @@ export interface DailyReportInput {
   sales: Money[];
   purchases: Money[];
   remainingStock: number;
+  openingStock?: number; // month's opening stock (MRP)
+  salesByDate?: { date: string; total: number }[]; // every day's total sales (for the running হ্যান্ড ক্যাশ)
   dueOn: boolean;
   expenseOn: boolean;
   dues: DueLike[];
@@ -77,14 +79,13 @@ export function buildDailyReport(i: DailyReportInput): string {
     const stillOutside =
       sum(i.expenses.filter((x) => entryKind(x.id) === "OUT")) - sum(i.expenses.filter((x) => entryKind(x.id) === "RETURN"));
 
-    const todayCash = computeTodayCash({
-      salesTotal: totalSale,
-      expenseTotal: totalExpense,
-      openingCash: opening ? opening.amount : 0,
-      dueSalesToday,
-      collectedToday,
+    // হ্যান্ড ক্যাশ: running balance (not reset at day end), same rule as the app
+    const { handCash, openingCash } = handCashFromData({
+      entries: i.expenses,
+      salesByDate: i.salesByDate ?? [{ date: i.today, total: totalSale }],
+      dues: i.dueOn ? i.dues : [],
+      dueOn: i.dueOn,
     });
-    const drawer = computeDrawerCash({ todayCash, outToday, returnedToday: returned });
 
     // cash-out rows read "নাম ‖ বিবরণ" → show "নাম — বিবরণ"
     const label = (x: ExpenseLike) => {
@@ -101,17 +102,16 @@ export function buildDailyReport(i: DailyReportInput): string {
 
     lines.push(
       bar,
-      `🏦 *${L("শুরুর ক্যাশ", "Opening Cash")}:* ${m(opening ? opening.amount : 0)}`,
+      `🏦 *${L("শুরুর ক্যাশ", "Opening Cash")}:* ${m(openingCash)}`,
       `🧾 *${L("আজকের মোট খরচ", "Total Expenses")}:* ${m(totalExpense)}`,
       ...listBlock(`${L("খরচের বিবরণ", "Expense details")}:`, expenseList),
-      `💵 *${L("আজকের ক্যাশ", "Today's Cash")}:* ${m(todayCash)}`,
       bar,
       `📤 *${L("ক্যাশ সামারী — আজ বের হয়েছে", "Cash Summary — out today")}:* ${m(outToday)}`,
       ...listBlock(`${L("বিবরণ", "Details")}:`, outList),
       `📥 *${L("আজ ফেরত এসেছে", "Received back today")}:* ${m(returned)}`,
       ...listBlock(`${L("বিবরণ", "Details")}:`, retList),
-      `🗄️ *${L("হ্যান্ড ক্যাশ", "Hand Cash")}:* ${m(drawer)}`,
-      `⏳ ${L("এখনো পাওনা (সব দিনের)", "Still to receive (all days)")}: ${m(stillOutside)}`
+      `⏳ ${L("এখনো পাওনা (সব দিনের)", "Still to receive (all days)")}: ${m(stillOutside)}`,
+      `🗄️ *${L("হ্যান্ড ক্যাশ", "Hand Cash")}:* ${m(handCash)}`
     );
   }
 
@@ -119,6 +119,7 @@ export function buildDailyReport(i: DailyReportInput): string {
     bar,
     `📦 *${L("আজকের মাল ক্রয়", "Total Purchases")}:* ${m(totalPurchase)}`,
     `👥 *${L("মোট কাস্টমার", "Total Customers")}:* ${formatCustomerCount(i.sales.length, i.digits, i.lang)}`,
+    ...(i.openingStock !== undefined ? [`🏁 *${L("শুরুর স্টক MRP", "Opening Stock (MRP)")}:* ${m(i.openingStock)}`] : []),
     `📈 *${L("বর্তমান অবশিষ্ট স্টক", "Remaining Stock")}:* ${m(i.remainingStock)}`,
     bar,
     `✅ *${i.shopName} ePOS System*`

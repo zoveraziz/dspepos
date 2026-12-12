@@ -34,29 +34,54 @@ export const isExpenseId = (id: unknown) => entryKind(id) !== null;
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-// Cash that should physically be in the drawer right now (today only):
-//   today's cash (which already includes the opening cash) − cash taken out today + cash returned today.
-// Money that left on an EARLIER day is not subtracted again (it is already outside the
-// opening cash); it simply stays in the list. When it comes back, only the return day shows it.
-export function computeDrawerCash(opts: { todayCash: number; outToday: number; returnedToday: number }): number {
-  return round2(opts.todayCash - opts.outToday + opts.returnedToday);
+// হ্যান্ড ক্যাশ — the cash that should be in hand RIGHT NOW. It is a running balance that is
+// never reset at the end of a day: it starts from the one "শুরুর ক্যাশ" entry and, from that
+// entry's date on, adds every sale and every baki payment received, and subtracts every expense
+// and every cash-out; money coming back (টাকা পাইছি) is added again on the day it comes back.
+//   - credit (baki) sales are not cash yet, so they are taken off the sales
+//   - purchases (মাল ক্রয়) are deliberately NOT part of this: they only concern stock
+// Deleting the opening entry (admin) starts the balance over from the next opening cash.
+export function computeHandCash(opts: {
+  openingCash: number;
+  sales: number;
+  creditSales?: number;
+  collected?: number;
+  expenses: number;
+  out: number;
+  returned: number;
+}): number {
+  return round2(opts.openingCash + opts.sales - (opts.creditSales || 0) + (opts.collected || 0) - opts.expenses - opts.out + opts.returned);
 }
 
-// "আজকের ক্যাশ":
-//  - without the Due Ledger:  opening cash + sales − expenses
-//  - with the Due Ledger:     opening cash + (sales − credit sales) + baki collected today − expenses
-//    (credit sales are not cash yet; money collected against ANY baki today is cash today)
-// Purchases (মাল ক্রয়) are deliberately NOT part of this: they only concern stock.
-export function computeTodayCash(opts: {
-  salesTotal: number;
-  expenseTotal: number;
-  openingCash?: number; // the day's "শুরুর ক্যাশ" (0 when not set)
-  dueSalesToday?: number; // only when the Due Ledger add-on is ON
-  collectedToday?: number;
-}): number {
-  const credit = opts.dueSalesToday || 0;
-  const collected = opts.collectedToday || 0;
-  return round2((opts.openingCash || 0) + opts.salesTotal - credit + collected - opts.expenseTotal);
+interface HandCashEntry { id: string; amount: number; date: string; created_at: string }
+interface HandCashDue { amount: number; date: string; payments: { amount: number; at: string }[] }
+
+/** Everything the homepage box / expense tab / WhatsApp summary need, from the raw lists. */
+export function handCashFromData(i: {
+  entries: HandCashEntry[]; // expense_entries rows (any kind, all days)
+  salesByDate: { date: string; total: number }[]; // total sales per day
+  dues: HandCashDue[];
+  dueOn: boolean;
+}): { handCash: number; openingCash: number; openingId: string | null; sinceDate: string } {
+  const opening = i.entries
+    .filter((x) => entryKind(x.id) === "OPENING")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const since = opening ? opening.date : "";
+  const inRange = (d: string) => !since || d >= since;
+  const sumOf = (kind: CashEntryKind) =>
+    i.entries.filter((x) => entryKind(x.id) === kind && inRange(x.date)).reduce((a, x) => a + x.amount, 0);
+  const handCash = computeHandCash({
+    openingCash: opening ? opening.amount : 0,
+    sales: i.salesByDate.filter((x) => inRange(x.date)).reduce((a, x) => a + x.total, 0),
+    creditSales: i.dueOn ? i.dues.filter((d) => inRange(d.date)).reduce((a, d) => a + d.amount, 0) : 0,
+    collected: i.dueOn
+      ? i.dues.reduce((a, d) => a + d.payments.filter((p) => inRange(String(p.at).slice(0, 10))).reduce((x, p) => x + p.amount, 0), 0)
+      : 0,
+    expenses: sumOf("EXPENSE"),
+    out: sumOf("OUT"),
+    returned: sumOf("RETURN"),
+  });
+  return { handCash, openingCash: opening ? opening.amount : 0, openingId: opening ? opening.id : null, sinceDate: since };
 }
 
 // ---- ক্যাশ সামারী: cash that left the drawer (OUT) and the repayments against it -------------

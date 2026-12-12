@@ -34,7 +34,7 @@ async function mount() {
   await wait(400);
   return root;
 }
-const cash = () => q('[data-testid="kpi-today-cash"]')!.textContent || "";
+const cash = () => q('[data-testid="kpi-hand-cash"]')!.textContent || "";
 const expenseCard = () => q('[data-testid="kpi-today-expense"]')!.textContent || "";
 
 describe("Daily Expense UI (real component)", () => {
@@ -50,7 +50,7 @@ describe("Daily Expense UI (real component)", () => {
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: false }));
     let root = await mount();
     expect(byText("button.tab-btn", "দৈনিক খরচ")).toBeDefined();
-    expect(q('[data-testid="kpi-today-cash"]')).not.toBeNull();
+    expect(q('[data-testid="kpi-hand-cash"]')).not.toBeNull();
     expect(document.querySelectorAll(".kpi-card").length).toBe(6);
     await act(async () => { root.unmount(); });
     localStorage.removeItem("dsp_feature_flags");
@@ -150,6 +150,61 @@ describe("Daily Expense UI (real component)", () => {
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 
+  it("শুরুর ক্যাশ: admin deletes it (PIN) and hand cash restarts; a manager cannot; hand cash carries over to the next day", async () => {
+    await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
+    await dbManager.addSale(1000);
+    await dbManager.setOpeningCash(500);
+    await dbManager.addExpense("ভাড়া", 100);
+    // move the opening cash + expense to "two days ago" and add yesterday's sale: nothing may reset at day end
+    const ago = (n: number) => { const d = new Date(Date.now() - n * 86400000); return d.toISOString().slice(0, 10); };
+    for (const x of await dbManager.getExpenseEntries()) {
+      await (dbManager as any).executeTransaction([{ sql: "UPDATE expense_entries SET date = ? WHERE id = ?", params: [ago(2), x.id] }]);
+    }
+    await (dbManager as any).executeTransaction([{ sql: "UPDATE transactions SET date = ? WHERE type = 'SALE'", params: [ago(1)] }]);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+
+    sessionStorage.setItem("dsp_session_role", "manager");
+    let root = await mount();
+    expect(cash()).toContain(money(1400)); // 500 + 1000 (yesterday) − 100 (two days ago): still in hand today
+    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    expect(q('[data-testid="opening-delete"]')).toBeNull(); // manager: no delete
+    await act(async () => { root.unmount(); });
+
+    sessionStorage.setItem("dsp_session_role", "admin");
+    root = await mount();
+    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    await click(q('[data-testid="opening-delete"]')!);
+    await setValue(q<HTMLInputElement>(".modal-card input")!, "0000");
+    await submit(q(".modal-card form")!);
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(1); // wrong PIN refused
+    await setValue(q<HTMLInputElement>(".modal-card input")!, localStorage.getItem("dsp_admin_pin") || "7788");
+    await submit(q(".modal-card form")!);
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(0);
+    expect(q('[data-testid="opening-form"]')).not.toBeNull(); // can be set again
+    expect(cash()).toContain(money(900)); // no opening cash: 1000 − 100
+    await act(async () => { root.unmount(); });
+    sessionStorage.setItem("dsp_session_role", "manager");
+  });
+
+  it("homepage: শুরুর স্টক MRP card; remaining stock = opening + purchases − sales, not reset", async () => {
+    await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
+    localStorage.setItem("dsp_opening_stock", "5000");
+    await dbManager.addPurchase(400, "mal");
+    await dbManager.addSale(100);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    const root = await mount();
+    const opening = q('[data-testid="kpi-opening-stock"]')!;
+    expect(opening.textContent).toContain("শুরুর স্টক MRP");
+    expect(opening.textContent).toContain(money(5000));
+    const remaining = Array.from(document.querySelectorAll(".kpi-card")).find((c) => (c.textContent || "").includes("বর্তমান অবশিষ্ট স্টক"))!;
+    expect(remaining.textContent).toContain(money(5300)); // 5000 + 400 − 100
+    expect(document.querySelectorAll(".kpi-card").length).toBe(6);
+    await act(async () => { root.unmount(); });
+    localStorage.removeItem("dsp_opening_stock");
+  });
+
   it("guest cannot add expenses (locked form)", async () => {
     await dbManager.clearAllData();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
@@ -181,22 +236,25 @@ describe("Daily Expense UI (real component)", () => {
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
     sessionStorage.setItem("dsp_session_role", "manager");
     const root = await mount();
-    const drawer = () => q('[data-testid="kpi-drawer-cash"]')!.textContent || "";
-    expect(cash()).toContain(money(80000));
-    expect(drawer()).toContain(money(80000)); // no opening cash yet → same as cash
+    const drawer = () => q('[data-testid="kpi-hand-cash"]')!.textContent || "";
+    // no opening cash yet: every recorded movement counts → 100000 − 20000 − 5000 (the old cash-out)
+    expect(cash()).toContain(money(75000));
+    expect(q('[data-testid="kpi-cash-box"]')!.textContent).toContain("দেওয়া হয়নি");
 
     await click(byText("button.tab-btn", "দৈনিক খরচ")!);
-    // opening cash 10000 (the cash that was already in the drawer in the morning)
-    await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "10000");
-    await submit(q('[data-testid="opening-form"]')!);
-    expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(10000));
-    expect(cash()).toContain(money(90000)); // opening cash is part of today's cash
-    expect(drawer()).toContain(money(90000));
-    // changing it replaces (never adds twice)
+    // the tab section is called "শুরুর ক্যাশ" and has 2 options: 1 শুরুর ক্যাশ, 2 হ্যান্ড ক্যাশ
+    expect(q('[data-testid="cash-box-tab"]')!.textContent).toContain("শুরুর ক্যাশ");
+    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain("হ্যান্ড ক্যাশ");
+    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(75000));
+    // opening cash 2000 (the cash that was in the drawer when the shop started using the app)
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "2000");
     await submit(q('[data-testid="opening-form"]')!);
-    expect(cash()).toContain(money(82000));
-    expect(drawer()).toContain(money(82000));
+    expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(2000));
+    expect(cash()).toContain(money(82000)); // 2000 + 100000 − 20000 (the cash-out from before the opening is not counted)
+    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(82000));
+    // set once: the form is gone, a manager cannot change it and only an admin gets the delete button
+    expect(q('[data-testid="opening-form"]')).toBeNull();
+    expect(q('[data-testid="opening-delete"]')).toBeNull();
     expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(1);
 
     // owner takes 10000 by bKash → drawer −10000, expense total and "today's cash" unchanged
@@ -207,8 +265,7 @@ describe("Daily Expense UI (real component)", () => {
     await setValue(inputs[1], "10000");
     await submit(form);
     expect(q('[data-testid="expense-today-total"]')!.textContent).toContain(money(20000)); // unchanged
-    expect(cash()).toContain(money(82000)); // unchanged by cash taken out (2000 opening + 100000 − 20000)
-    expect(drawer()).toContain(money(72000)); // 82000 − 10000
+    expect(drawer()).toContain(money(72000)); // 82000 − 10000 (cash taken out is NOT an expense, but hand cash goes down)
     const totals = q('[data-testid="cash-move-totals"]')!.textContent || "";
     expect(totals).toContain(money(10000)); // out today
     expect(totals).toContain(money(15000)); // still outside, all days: 5000 old + 10000
@@ -265,15 +322,15 @@ describe("Daily Expense UI (real component)", () => {
     expect(q('[data-testid="kpi-today-due"]')!.textContent).not.toContain("জন");
     expect(q('[data-testid="kpi-today-expense"]')!.textContent).not.toContain("এন্ট্রি");
     // the card only shows the amount; it is set in the খরচ tab
-    expect(q('[data-testid="kpi-opening-cash"] input')).toBeNull();
-    expect(q('[data-testid="kpi-today-cash"]')!.textContent).not.toContain("বিক্রি − খরচ");
-    expect(q('[data-testid="kpi-today-cash"]')!.textContent).not.toContain("নগদ বিক্রি");
+    expect(q('[data-testid="kpi-cash-box"] input')).toBeNull();
+    expect(q('[data-testid="kpi-hand-cash"]')!.textContent).not.toContain("বিক্রি − খরচ");
+    expect(q('[data-testid="kpi-hand-cash"]')!.textContent).not.toContain("নগদ বিক্রি");
     await click(byText("button.tab-btn", "দৈনিক খরচ")!);
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "3000");
     await submit(q('[data-testid="opening-form"]')!);
-    expect(q('[data-testid="kpi-opening-cash"]')!.textContent).toContain(money(3000));
-    expect(q('[data-testid="kpi-today-cash"]')!.textContent).toContain(money(2950)); // opening 3000 + cash sales 0 (baki) − expense 50
-    expect(q('[data-testid="kpi-drawer-cash"]')!.textContent).toContain(money(2950));
+    expect(q('[data-testid="kpi-cash-box"]')!.textContent).toContain(money(3000));
+    expect(q('[data-testid="kpi-hand-cash"]')!.textContent).toContain(money(2950)); // opening 3000 + cash sales 0 (baki) − expense 50
+    expect(q('[data-testid="kpi-hand-cash"]')!.textContent).toContain(money(2950));
     await act(async () => { root.unmount(); });
   });
 });

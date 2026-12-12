@@ -519,12 +519,12 @@ class DatabaseManager {
     return this.addCashEntry("RETURN", loan.name || loan.detail, amt, operator, repaymentId(outId, crypto.randomUUID()));
   }
 
-  // Sets today's opening cash (replaces one already entered today, on any device).
+  // Sets the opening cash (শুরুর ক্যাশ). There is only ever one; setting it again replaces it.
   async setOpeningCash(amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
     const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
     if (!Number.isFinite(amt) || amt <= 0) return null;
-    const today = this.getTodayDateString();
-    const old = (await this.getExpenseEntries()).filter((x) => x.id.startsWith(KIND_PREFIX.OPENING) && x.date === today);
+    // one persistent opening cash (it is not per-day any more): replace any earlier one
+    const old = (await this.getExpenseEntries()).filter((x) => x.id.startsWith(KIND_PREFIX.OPENING));
     for (const o of old) await this.deleteExpense(o.id);
     return this.addCashEntry("OPENING", "শুরুর ক্যাশ", amt, operator);
   }

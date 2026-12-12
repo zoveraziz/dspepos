@@ -9,7 +9,7 @@ import { syncExpenses, _resetExpenseEnsureCacheForTests, isExpenseMutation } fro
 import { clearAllData } from "@/lib/sheets/sync";
 import { TABS } from "@/lib/sheets/schema";
 import { dbManager } from "@/lib/db/db-client";
-import { computeTodayCash, computeDrawerCash, cleanExpenseText, entryKind } from "@/lib/expense";
+import { computeHandCash, handCashFromData, cleanExpenseText, entryKind } from "@/lib/expense";
 
 const SHEET = "fake-sheet-id";
 const exp = (id: string, description: string, amount: number) => ({
@@ -20,22 +20,57 @@ const exp = (id: string, description: string, amount: number) => ({
 });
 const rows = () => fake._sheets.get(TABS.EXPENSE)!.rows;
 
-describe("computeTodayCash", () => {
-  it("without baki: sales − expense", () => {
-    expect(computeTodayCash({ salesTotal: 10000, expenseTotal: 1300 })).toBe(8700);
+describe("computeHandCash (running balance)", () => {
+  it("opening + sales − expense − out + returned", () => {
+    expect(computeHandCash({ openingCash: 2000, sales: 100000, expenses: 20000, out: 10000, returned: 0 })).toBe(72000);
+    expect(computeHandCash({ openingCash: 2000, sales: 100000, expenses: 20000, out: 10000, returned: 4000 })).toBe(76000);
   });
-  it("with baki: cash sales + collected − expense (credit sales are not cash)", () => {
-    expect(computeTodayCash({ salesTotal: 10000, dueSalesToday: 2000, collectedToday: 500, expenseTotal: 300 })).toBe(8200);
+  it("baki: credit sales are not cash, collections are", () => {
+    expect(computeHandCash({ openingCash: 500, sales: 10000, creditSales: 2000, collected: 500, expenses: 300, out: 0, returned: 0 })).toBe(8700);
   });
-  it("a baki given and fully paid the same day nets to the full sale", () => {
-    expect(computeTodayCash({ salesTotal: 2000, dueSalesToday: 2000, collectedToday: 2000, expenseTotal: 0 })).toBe(2000);
+  it("can go negative and rounds to 2 decimals", () => {
+    expect(computeHandCash({ openingCash: 0, sales: 100, expenses: 150.256, out: 0, returned: 0 })).toBe(-50.26);
   });
-  it("opening cash is part of today's cash", () => {
-    expect(computeTodayCash({ openingCash: 2000, salesTotal: 100000, expenseTotal: 20000 })).toBe(82000);
-    expect(computeTodayCash({ openingCash: 500, salesTotal: 10000, dueSalesToday: 2000, collectedToday: 500, expenseTotal: 300 })).toBe(8700);
+});
+
+describe("handCashFromData: carries over day after day, starts at the opening cash's date", () => {
+  const e = (id: string, amount: number, date: string, at = "2026-12-10T01:00:00.000Z") => ({ id, amount, date, created_at: at });
+  it("nothing resets at the end of a day", () => {
+    const r = handCashFromData({
+      entries: [e("OPN-1", 1000, "2026-12-10"), e("EXP-1", 200, "2026-12-10"), e("EXP-2", 100, "2026-12-11")],
+      salesByDate: [{ date: "2026-12-10", total: 5000 }, { date: "2026-12-11", total: 3000 }, { date: "2026-12-12", total: 0 }],
+      dues: [], dueOn: false,
+    });
+    expect(r.handCash).toBe(8700); // 1000 + 8000 − 300 (yesterday's cash is still in hand today)
+    expect(r.openingCash).toBe(1000);
+    expect(r.sinceDate).toBe("2026-12-10");
   });
-  it("can go negative (expense > cash) and rounds to 2 decimals", () => {
-    expect(computeTodayCash({ salesTotal: 100, expenseTotal: 150.256 })).toBe(-50.26);
+  it("cash out reduces it (even from an earlier day); money coming back adds it again on any later day", () => {
+    const base = [e("OPN-1", 1000, "2026-12-10"), e("OUT-a", 400, "2026-12-10")];
+    const sales = [{ date: "2026-12-10", total: 0 }];
+    expect(handCashFromData({ entries: base, salesByDate: sales, dues: [], dueOn: false }).handCash).toBe(600);
+    expect(handCashFromData({ entries: [...base, e("RET-a.1", 150, "2026-12-12")], salesByDate: sales, dues: [], dueOn: false }).handCash).toBe(750);
+  });
+  it("sales before the opening cash date are not counted; no opening cash = everything counts", () => {
+    const sales = [{ date: "2026-12-09", total: 9999 }, { date: "2026-12-10", total: 100 }];
+    expect(handCashFromData({ entries: [e("OPN-1", 50, "2026-12-10")], salesByDate: sales, dues: [], dueOn: false }).handCash).toBe(150);
+    expect(handCashFromData({ entries: [], salesByDate: sales, dues: [], dueOn: false }).handCash).toBe(10099);
+  });
+  it("baki: credit sales from the start date are taken off, collections (any due) added", () => {
+    const r = handCashFromData({
+      entries: [e("OPN-1", 500, "2026-12-10")],
+      salesByDate: [{ date: "2026-12-10", total: 10000 }],
+      dues: [
+        { amount: 2000, date: "2026-12-10", payments: [] },
+        { amount: 700, date: "2026-12-01", payments: [{ amount: 300, at: "2026-12-11 09:00:00" }, { amount: 100, at: "2026-12-05 09:00:00" }] },
+      ],
+      dueOn: true,
+    });
+    expect(r.handCash).toBe(8800); // 500 + (10000 − 2000) + 300 (the 100 paid before the opening date is not counted)
+  });
+  it("the newest opening entry wins", () => {
+    const r = handCashFromData({ entries: [e("OPN-1", 100, "2026-12-10", "2026-12-10T01:00:00Z"), e("OPN-2", 900, "2026-12-10", "2026-12-10T02:00:00Z")], salesByDate: [], dues: [], dueOn: false });
+    expect(r.openingCash).toBe(900);
   });
 });
 
@@ -170,11 +205,7 @@ describe("খরচ_খাতা server sync", () => {
   });
 });
 
-describe("drawer cash", () => {
-  it("cash (incl. opening) − out today + returned today (earlier-day outflows are not subtracted again)", () => {
-    expect(computeDrawerCash({ todayCash: 80000, outToday: 10000, returnedToday: 0 })).toBe(70000);
-    expect(computeDrawerCash({ todayCash: 85000, outToday: 10000, returnedToday: 4000 })).toBe(79000);
-  });
+describe("entry kinds", () => {
   it("kinds come from the id prefix", () => {
     expect(entryKind("EXP-1")).toBe("EXPENSE");
     expect(entryKind("OUT-1")).toBe("OUT");
