@@ -202,9 +202,9 @@ describe("Daily Expense UI (real component)", () => {
     // owner takes 10000 by bKash → drawer −10000, expense total and "today's cash" unchanged
     const form = q('[data-testid="cash-move-form"]')!;
     const inputs = form.querySelectorAll<HTMLInputElement>("input");
+    expect(inputs.length).toBe(2); // নাম + টাকা (no description box)
     await setValue(inputs[0], "মালিক");
-    await setValue(inputs[1], "বিকাশে নিলেন");
-    await setValue(inputs[2], "10000");
+    await setValue(inputs[1], "10000");
     await submit(form);
     expect(q('[data-testid="expense-today-total"]')!.textContent).toContain(money(20000)); // unchanged
     expect(cash()).toContain(money(82000)); // unchanged by cash taken out (2000 opening + 100000 − 20000)

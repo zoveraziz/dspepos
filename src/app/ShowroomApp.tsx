@@ -115,7 +115,6 @@ export default function ShowroomApp() {
   const expenseAmountInputRef = useRef<HTMLInputElement>(null);
   const isSavingExpenseRef = useRef(false);
   // cash that leaves / returns to the drawer, and the day's opening cash
-  const outDescInputRef = useRef<HTMLInputElement>(null);
   const outAmountInputRef = useRef<HTMLInputElement>(null);
   const [repayLoanId, setRepayLoanId] = useState<string | null>(null);
   const repayAmountInputRef = useRef<HTMLInputElement>(null);
@@ -1195,10 +1194,9 @@ export default function ShowroomApp() {
       return;
     }
     if (!featureFlags.addon_expense) return;
-    if (!outNameInputRef.current || !outDescInputRef.current || !outAmountInputRef.current) return;
+    if (!outNameInputRef.current || !outAmountInputRef.current) return;
     if (isSavingCashRef.current) return;
     const who = cleanExpenseText(outNameInputRef.current.value);
-    const desc = cleanExpenseText(outDescInputRef.current.value);
     const val = parseFloat(outAmountInputRef.current.value);
     if (!who) {
       showToast(uiLang === "en" ? "Please write who took the money." : "কে নিয়েছেন তার নাম লিখুন।", "error");
@@ -1212,13 +1210,12 @@ export default function ShowroomApp() {
     }
     isSavingCashRef.current = true;
     try {
-      const rec = await dbManager.addLoanOut(who, desc, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      const rec = await dbManager.addLoanOut(who, "", val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
       if (!rec) {
         showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
         return;
       }
       outNameInputRef.current.value = "";
-      outDescInputRef.current.value = "";
       outAmountInputRef.current.value = "";
       await refreshAllData();
       showToast(uiLang === "en" ? `Recorded: ${val} taken by ${who}.` : `লেখা হয়েছে: ${who} ${val} টাকা নিয়েছেন।`, "success");
@@ -3027,18 +3024,6 @@ export default function ShowroomApp() {
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
                     placeholder={uiLang === "en" ? "e.g. Owner" : "যেমন: মালিক"}
-                    className="form-input"
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="form-group">
-                  <label>{uiLang === "en" ? "Details" : "বিবরণ"}</label>
-                  <input
-                    ref={outDescInputRef}
-                    maxLength={80}
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder={uiLang === "en" ? "e.g. bKash" : "যেমন: বিকাশে নিলেন"}
                     className="form-input"
                     autoComplete="off"
                   />
