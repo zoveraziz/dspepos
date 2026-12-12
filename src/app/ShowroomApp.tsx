@@ -3329,41 +3329,57 @@ export default function ShowroomApp() {
                 <span className="text-lg font-bold text-teal-400">{formatCurrency(handCash, digitMode)}</span>
               </div>
 
-              {/* শুরুর পাওনা: who owes the shop how much at the start (e.g. মাসুদ সাহেব 50,000) */}
-              <div className="mt-5">
-                <div className="text-slate-300 text-sm mb-2">2. {uiLang === "en" ? "Receivable cash — who owes the shop how much" : "পাওনা ক্যাশ — কার কাছে কত টাকা পাওনা"}</div>
-                <form onSubmit={handleRecvSubmit} data-testid="recv-form" className="flex flex-wrap gap-2 items-end mb-3">
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label>{uiLang === "en" ? "Name" : "নাম"}</label>
-                    <input
-                      ref={recvNameInputRef}
-                      maxLength={40}
-                      disabled={userRole === "guest"}
-                      readOnly={userRole === "guest"}
-                      placeholder={uiLang === "en" ? "e.g. Masud Saheb" : "যেমন: মাসুদ সাহেব"}
-                      className="form-input"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
-                    <input
-                      ref={recvAmountInputRef}
-                      type="number"
-                      step="any"
-                      min="1"
-                      disabled={userRole === "guest"}
-                      readOnly={userRole === "guest"}
-                      className="form-input"
-                      style={{ width: "9rem" }}
-                    />
-                  </div>
-                  <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
-                    {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "+ Save" : "+ সেভ করুন"}
-                  </button>
-                </form>
-                <div className="table-wrapper">
-                  <table className="data-table" data-testid="recv-table">
+              <p className="text-slate-400 text-xs mt-3">
+                {uiLang === "en"
+                  ? "Nothing here ever resets (not at the end of the day, not on a fresh start). Once saved, a manager cannot delete an entry; only an admin can (with the PIN)."
+                  : "এখানকার কিছুই কখনো রিসেট হয় না (দিনের শেষে বা নতুন করে শুরু করলেও না)। সেভ করার পর ম্যানেজার কিছু মুছতে পারবেন না; শুধু অ্যাডমিন (পিন দিয়ে) মুছতে পারবেন।"}
+              </p>
+            </div>
+
+            {/* 2. পাওনা ক্যাশ — same layout as ক্যাশ সামারী: name / amount form, then a table */}
+            <div className="table-card p-6 border-2 border-amber-500/40">
+              <h2 className="table-title mb-3">💰 {uiLang === "en" ? "2. Receivable Cash" : "২. পাওনা ক্যাশ"}</h2>
+              <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1">
+                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Total receivable" : "মোট পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableTotal, digitMode)}</b></span>
+                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive" : "এখনো পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableRemaining, digitMode)}</b></span>
+              </div>
+              <form onSubmit={handleRecvSubmit} data-testid="recv-form" className="space-y-4">
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Name" : "নাম"}</label>
+                  <input
+                    ref={recvNameInputRef}
+                    maxLength={40}
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder={uiLang === "en" ? "e.g. Masud Saheb" : "যেমন: মাসুদ সাহেব"}
+                    className="form-input"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</label>
+                  <input
+                    ref={recvAmountInputRef}
+                    type="number"
+                    step="any"
+                    min="1"
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    className="form-input text-lg font-bold text-amber-400"
+                  />
+                </div>
+                <button type="submit" disabled={userRole === "guest"} className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
+                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "+ Save" : "+ সেভ করুন"}
+                </button>
+              </form>
+            </div>
+
+            <div className="table-card">
+              <div className="table-header">
+                <h3 className="table-title">{uiLang === "en" ? "Receivable Cash — who owes how much" : "পাওনা ক্যাশ তালিকা — কার কাছে কত পাওনা"}</h3>
+              </div>
+              <div className="table-wrapper">
+                <table className="data-table" data-testid="recv-table">
                     <thead>
                       <tr>
                         <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
@@ -3444,17 +3460,7 @@ export default function ShowroomApp() {
                       )}
                     </tbody>
                   </table>
-                </div>
-                <div className="text-slate-400 text-xs mt-2">
-                  {uiLang === "en" ? "Still to receive" : "এখনো পাওনা"}: <b className="text-amber-300">{formatCurrency(receivableRemaining, digitMode)}</b>
-                </div>
               </div>
-
-              <p className="text-slate-400 text-xs mt-3">
-                {uiLang === "en"
-                  ? "Nothing here ever resets (not at the end of the day, not on a fresh start). Once saved, a manager cannot delete an entry; only an admin can (with the PIN)."
-                  : "এখানকার কিছুই কখনো রিসেট হয় না (দিনের শেষে বা নতুন করে শুরু করলেও না)। সেভ করার পর ম্যানেজার কিছু মুছতে পারবেন না; শুধু অ্যাডমিন (পিন দিয়ে) মুছতে পারবেন।"}
-              </p>
             </div>
           </div>
         )}
