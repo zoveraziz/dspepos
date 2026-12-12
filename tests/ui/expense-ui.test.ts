@@ -421,3 +421,25 @@ describe("A4 print report: খরচ column", () => {
     expect(foot.textContent).toContain("২৭০"); // total
   });
 });
+
+describe("দৈনিক খরচ page order", () => {
+  it("1. দৈনিক খরচ  2. ক্যাশ সামারী  3. শুরুর ক্যাশ; the ক্যাশ সামারী intro line is gone", async () => {
+    await dbManager.clearAllData();
+    await dbManager.clearDueEntries();
+    sessionStorage.setItem("dsp_session_role", "manager");
+    const root = await mount();
+    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    const a = q('[data-testid="expense-form"]')!;
+    const b = q('[data-testid="cash-move-form"]')!;
+    const c = q('[data-testid="cash-box-tab"]')!;
+    const before = (x: Element, y: Element) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(before(a, b)).toBe(true);
+    expect(before(b, c)).toBe(true);
+    const titles = Array.from(document.querySelectorAll("h2.table-title")).map((h) => (h.textContent || "").trim());
+    expect(titles.findIndex((t) => t.includes("দৈনিক খরচ"))).toBeLessThan(titles.findIndex((t) => t.includes("ক্যাশ সামারী")));
+    expect(titles.findIndex((t) => t.includes("ক্যাশ সামারী"))).toBeLessThan(titles.findIndex((t) => t.includes("শুরুর ক্যাশ")));
+    expect(document.body.textContent).not.toContain("যে টাকা ড্রয়ার থেকে বেরিয়েছে কিন্তু খরচ নয়");
+    expect(q('[data-testid="cash-move-totals"]')).not.toBeNull(); // the totals strip under the title stays
+    await act(async () => { root.unmount(); });
+  });
+});

@@ -2927,69 +2927,7 @@ export default function ShowroomApp() {
         {/* DAILY EXPENSE (দৈনিক খরচ) — only for shops with the add-on */}
         {activeTab === "expense" && featureFlags.addon_expense && (
           <div className="space-y-6 w-full">
-            {/* শুরুর ক্যাশ: option 1 = opening cash (set once), option 2 = হ্যান্ড ক্যাশ (running balance) */}
-            <div className="table-card p-4 border-2 border-amber-500/40" data-testid="cash-box-tab">
-              <h2 className="table-title mb-3">🏦 {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</h2>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div data-testid="opening-cash-tab">
-                  <div className="text-slate-400 text-sm">1. {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xl font-bold text-amber-400">
-                      {openingId ? formatCurrency(openingAmount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
-                    </span>
-                    {openingId && userRole === "admin" && (
-                      <button
-                        type="button"
-                        data-testid="opening-delete"
-                        onClick={() => {
-                          setDeletePinInput("");
-                          setDeletePinError("");
-                          setPendingDeleteAction({
-                            type: "expense",
-                            recordId: openingId,
-                            summary:
-                              uiLang === "en"
-                                ? `Delete the opening cash (${formatCurrency(openingAmount, digitModeRef.current)}). Hand Cash will start over from the next opening cash.`
-                                : `শুরুর ক্যাশ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন। নতুন শুরুর ক্যাশ দিলে হ্যান্ড ক্যাশের হিসাব সেখান থেকে নতুন করে শুরু হবে।`,
-                          });
-                        }}
-                        className="btn-table-danger"
-                        title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
-                      >
-                        🗑️
-                      </button>
-                    )}
-                  </div>
-                  {!openingId && (
-                    <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center mt-2">
-                      <input
-                        ref={openingInputRef}
-                        type="number"
-                        step="any"
-                        min="1"
-                        disabled={userRole === "guest"}
-                        placeholder={uiLang === "en" ? "Opening cash" : "শুরুর ক্যাশ"}
-                        className="form-input"
-                        style={{ width: "9rem" }}
-                      />
-                      <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
-                        {uiLang === "en" ? "Set" : "সেট করুন"}
-                      </button>
-                    </form>
-                  )}
-                </div>
-                <div data-testid="hand-cash-tab">
-                  <div className="text-slate-400 text-sm">2. {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}</div>
-                  <div className="text-xl font-bold text-teal-400">{formatCurrency(handCash, digitMode)}</div>
-                </div>
-              </div>
-              <p className="text-slate-400 text-xs mt-3">
-                {uiLang === "en"
-                  ? "Both numbers carry on day after day — nothing resets at the end of the day."
-                  : "দিনের শেষে কিছুই রিসেট হয় না — দুটো হিসাবই পরের দিনেও চলতে থাকে।"}
-              </p>
-            </div>
-
+            {/* page order: 1. দৈনিক খরচ  2. ক্যাশ সামারী  3. শুরুর ক্যাশ */}
             <div className="table-card p-6 border-2 border-orange-500/40">
               <h2 className="table-title mb-1">💸 {uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</h2>
               <div className="mb-4" data-testid="expense-today-total">
@@ -3102,12 +3040,7 @@ export default function ShowroomApp() {
 
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
-              <h2 className="table-title mb-1">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
-              <p className="text-slate-400 text-sm mb-3">
-                {uiLang === "en"
-                  ? "Money that left the drawer but is not an expense (e.g. the owner took it by bKash). It never changes \"Today's Expense\"."
-                  : "যে টাকা ড্রয়ার থেকে বেরিয়েছে কিন্তু খরচ নয় (যেমন মালিক বিকাশে নিলেন)। এটা \"আজকের মোট খরচ\"-এ যোগ হয় না।"}
-              </p>
+              <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
               <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1" data-testid="cash-move-totals">
                 <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Out today" : "আজ বের হয়েছে"}: </span><b className="text-teal-300">{formatCurrency(outToday, digitMode)}</b></span>
                 <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Received back today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
@@ -3265,6 +3198,69 @@ export default function ShowroomApp() {
                   </tbody>
                 </table>
               </div>
+            </div>
+
+            {/* শুরুর ক্যাশ: option 1 = opening cash (set once), option 2 = হ্যান্ড ক্যাশ (running balance) */}
+            <div className="table-card p-4 border-2 border-amber-500/40" data-testid="cash-box-tab">
+              <h2 className="table-title mb-3">🏦 {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</h2>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div data-testid="opening-cash-tab">
+                  <div className="text-slate-400 text-sm">1. {uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl font-bold text-amber-400">
+                      {openingId ? formatCurrency(openingAmount, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
+                    </span>
+                    {openingId && userRole === "admin" && (
+                      <button
+                        type="button"
+                        data-testid="opening-delete"
+                        onClick={() => {
+                          setDeletePinInput("");
+                          setDeletePinError("");
+                          setPendingDeleteAction({
+                            type: "expense",
+                            recordId: openingId,
+                            summary:
+                              uiLang === "en"
+                                ? `Delete the opening cash (${formatCurrency(openingAmount, digitModeRef.current)}). Hand Cash will start over from the next opening cash.`
+                                : `শুরুর ক্যাশ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন। নতুন শুরুর ক্যাশ দিলে হ্যান্ড ক্যাশের হিসাব সেখান থেকে নতুন করে শুরু হবে।`,
+                          });
+                        }}
+                        className="btn-table-danger"
+                        title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                      >
+                        🗑️
+                      </button>
+                    )}
+                  </div>
+                  {!openingId && (
+                    <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center mt-2">
+                      <input
+                        ref={openingInputRef}
+                        type="number"
+                        step="any"
+                        min="1"
+                        disabled={userRole === "guest"}
+                        placeholder={uiLang === "en" ? "Opening cash" : "শুরুর ক্যাশ"}
+                        className="form-input"
+                        style={{ width: "9rem" }}
+                      />
+                      <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
+                        {uiLang === "en" ? "Set" : "সেট করুন"}
+                      </button>
+                    </form>
+                  )}
+                </div>
+                <div data-testid="hand-cash-tab">
+                  <div className="text-slate-400 text-sm">2. {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}</div>
+                  <div className="text-xl font-bold text-teal-400">{formatCurrency(handCash, digitMode)}</div>
+                </div>
+              </div>
+              <p className="text-slate-400 text-xs mt-3">
+                {uiLang === "en"
+                  ? "Both numbers carry on day after day — nothing resets at the end of the day."
+                  : "দিনের শেষে কিছুই রিসেট হয় না — দুটো হিসাবই পরের দিনেও চলতে থাকে।"}
+              </p>
             </div>
           </div>
         )}
