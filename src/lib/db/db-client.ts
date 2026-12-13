@@ -590,7 +590,10 @@ class DatabaseManager {
 
   // Google Sheet is the source of truth (same rule as dues): match its snapshot, except ids
   // with a not-yet-synced local change.
-  async reconcileExpenseSnapshot(serverRows: ExpenseRecord[], protectedIds: Set<string>): Promise<void> {
+  async reconcileExpenseSnapshot(
+    serverRows: ExpenseRecord[],
+    protectedIds: Set<string>
+  ): Promise<{ removed: string[]; changed: string[] }> {
     return this.serialize(async () => {
       const local = new Map(
         (await this.query<any>(`SELECT * FROM expense_entries`)).map((r) => {
@@ -600,19 +603,27 @@ class DatabaseManager {
       );
       const statements: DbTransactionStatement[] = [];
       const serverIds = new Set<string>();
+      const removed: string[] = [];
+      const changed: string[] = [];
       for (const se of serverRows) {
         serverIds.add(se.id);
         if (protectedIds.has(se.id)) continue;
         const cur = local.get(se.id);
         if (cur && JSON.stringify(this.expenseParams(cur)) === JSON.stringify(this.expenseParams(se))) continue;
         statements.push({ sql: this.expenseUpsertSql, params: this.expenseParams(se) });
+        // (created_at / updated_at differ on every first round trip; only real differences are worth reporting)
+        if (cur && (cur.amount !== se.amount || cur.date !== se.date || cur.description !== se.description)) {
+          changed.push(`${se.id.slice(0, 8)}: ${cur.amount}/${cur.date} -> ${se.amount}/${se.date}`);
+        }
       }
       for (const id of local.keys()) {
         if (!serverIds.has(id) && !protectedIds.has(id)) {
           statements.push({ sql: `DELETE FROM expense_entries WHERE id = ?`, params: [id] });
+          removed.push(`${id.slice(0, 8)}:${local.get(id)!.amount}`);
         }
       }
       if (statements.length > 0) await this.executeTransaction(statements);
+      return { removed, changed };
     });
   }
 

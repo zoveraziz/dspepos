@@ -657,6 +657,32 @@ export default function ShowroomApp() {
       setSyncInfo({ mode: syncEngine.getBackendMode(), pending });
     } catch {}
   };
+  // "সমস্যা ধরার রিপোর্ট": a plain-text snapshot of the sync state to paste to whoever is helping (no PINs, only the
+  // last 6 characters of the Sheet link).
+  const [diagText, setDiagText] = useState("");
+  const buildDiagnostics = async () => {
+    const pending = await dbManager.getPendingMutations(1000);
+    const byKind: Record<string, number> = {};
+    for (const m of pending) {
+      const k = String(m.record_id || "").split("-")[0] || "?";
+      byKind[k] = (byKind[k] || 0) + 1;
+    }
+    const url = syncEngine.getEndpointUrl();
+    const entries = await dbManager.getExpenseEntries();
+    const today = dbManager.getTodayDateString();
+    const lines = [
+      `time: ${new Date().toISOString()} (Dhaka today ${today})`,
+      `mode: ${syncEngine.getBackendMode()}  link-end: ${url ? "…" + url.slice(-6) : "(none)"}`,
+      `online: ${typeof navigator !== "undefined" ? navigator.onLine : "?"}`,
+      `waiting to be sent: ${pending.length} ${JSON.stringify(byKind)}`,
+      `screen: আজকের ক্যাশ=${todayNet} আজকের হ্যান্ড ক্যাশ=${todayHandCash} খরচ=${todayExpenseTotal} বের=${outToday} ফেরত=${returnedToday} বিক্রি(আজ)=${dailySales.filter((x) => x.date === today).reduce((a, x) => a + x.total, 0)}`,
+      `entries on this phone (${entries.length}):`,
+      ...entries.slice(0, 40).map((e) => `  ${e.id.slice(0, 8)} ${e.date} ${e.time} ${e.amount} "${e.description.slice(0, 20)}"`),
+      `sync diary:`,
+      ...syncEngine.getDebugLog().map((l) => "  " + l),
+    ];
+    setDiagText(lines.join("\n"));
+  };
   const refreshSeqRef = useRef(0);
   const refreshAllData = async () => {
     const seq = ++refreshSeqRef.current;
@@ -3566,6 +3592,39 @@ export default function ShowroomApp() {
         {/* TAB 4: GOOGLE SHEETS SYNC SETTINGS */}
         {activeTab === "sync" && (
           <div className="sync-page-container">
+            {/* Problem report: one tap, then copy and send */}
+            <div className="sync-card" data-testid="diag-card">
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="button" className="btn-table-action cursor-pointer" data-testid="diag-btn" onClick={buildDiagnostics}>
+                  🔎 {uiLang === "en" ? "Problem report" : "সমস্যা ধরার রিপোর্ট"}
+                </button>
+                {diagText && (
+                  <button
+                    type="button"
+                    className="btn-table-action cursor-pointer"
+                    onClick={() => {
+                      try {
+                        navigator.clipboard?.writeText(diagText);
+                        showToast(uiLang === "en" ? "Copied" : "কপি হয়েছে", "success");
+                      } catch {}
+                    }}
+                  >
+                    📋 {uiLang === "en" ? "Copy" : "কপি করুন"}
+                  </button>
+                )}
+              </div>
+              {diagText && (
+                <textarea
+                  readOnly
+                  data-testid="diag-text"
+                  value={diagText}
+                  rows={14}
+                  className="form-input mt-3"
+                  style={{ fontFamily: "monospace", fontSize: "0.72rem", width: "100%" }}
+                />
+              )}
+            </div>
+
             {/* CARD 1: Google Sheets 2-Way Live Sync Config */}
             <div className="sync-card sync-card-emerald">
               <div className="sync-card-header">

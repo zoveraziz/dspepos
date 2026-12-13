@@ -709,3 +709,33 @@ describe("Sheet status line on the খরচ / ক্যাশ সামার�
     syncEngine.setEndpointUrl("");
   });
 });
+
+describe("সমস্যা ধরার রিপোর্ট", () => {
+  it("one tap shows the sync state (mode, link end, waiting count, today's numbers, entries, diary) and never the PINs or the full Sheet link", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.addSale(1500);
+    await dbManager.addExpense("চা", 100);
+    await dbManager.addLoanOut("মালিক", "", 100);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "admin");
+    const { syncEngine } = await import("@/lib/sync/sync-engine");
+    syncEngine.setEndpointUrl("q".repeat(30) + "ABCDEF");
+    const root = await mount();
+    await click(byText("button.tab-btn", "সিঙ্ক")!);
+    await click(q('[data-testid="diag-btn"]')!);
+    const txt = q<HTMLTextAreaElement>('[data-testid="diag-text"]')!.value;
+    expect(txt).toContain("mode: sheets");
+    expect(txt).toContain("…ABCDEF");
+    expect(txt).not.toContain("q".repeat(30));
+    expect(txt).toContain("waiting to be sent: 3"); // sale + expense + cash-out
+    expect(txt).toContain("আজকের ক্যাশ=1400");
+    expect(txt).toContain("আজকের হ্যান্ড ক্যাশ=1300");
+    expect(txt).toContain("sync diary:");
+    expect(txt).not.toContain("7788");
+    expect(txt).not.toContain("1122");
+    await act(async () => { root.unmount(); });
+    syncEngine.setEndpointUrl("");
+    sessionStorage.setItem("dsp_session_role", "manager");
+  });
+});

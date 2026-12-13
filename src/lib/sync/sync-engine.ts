@@ -224,6 +224,18 @@ class SyncEngine {
     }
   }
 
+  // A short in-memory diary of what the sync did (shown in "সমস্যা ধরার রিপোর্ট"): what was sent, what came
+  // back, and every local row a Sheet snapshot removed or changed.
+  private debugLog: string[] = [];
+  private note(msg: string) {
+    const t = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Dhaka" });
+    this.debugLog.push(`${t} ${msg}`);
+    if (this.debugLog.length > 80) this.debugLog.shift();
+  }
+  getDebugLog(): string[] {
+    return [...this.debugLog];
+  }
+
   async triggerSync(): Promise<boolean> {
     if (this.isClearing) return false;
     if (this.isRunning) {
@@ -325,7 +337,9 @@ class SyncEngine {
         }),
       };
 
+      this.note(`sync: sending ${pendingMutations.length} change(s)${wantDue ? " +dues pull" : ""}${wantExpense ? " +cash/expense pull" : ""}`);
       const data = await this.callBackend(requestPayload);
+      if (!data || !data.success) this.note(`sync FAILED: ${data?.error || "no/invalid answer from the server"}`);
 
       if (data && data.success) {
         // If a CLEAR_ALL_DATA happened while this sync was in flight, discard stale results!
@@ -384,7 +398,12 @@ class SyncEngine {
           const protectedExpenseIds = new Set(
             remainingPending.map((r) => String(r.record_id || "")).filter((id) => isExpenseId(id))
           );
-          await dbManager.reconcileExpenseSnapshot(data.expenseEntries as ExpenseRecord[], protectedExpenseIds);
+          const rc = await dbManager.reconcileExpenseSnapshot(data.expenseEntries as ExpenseRecord[], protectedExpenseIds);
+          this.note(
+            `pull: sheet has ${(data.expenseEntries as unknown[]).length} cash/expense row(s); kept-pending ${protectedExpenseIds.size}` +
+              (rc.removed.length ? `; REMOVED from phone: ${rc.removed.join(", ")}` : "") +
+              (rc.changed.length ? `; CHANGED: ${rc.changed.join(", ")}` : "")
+          );
           this.lastExpensePullAt = Date.now();
           if (typeof window !== "undefined") {
             window.dispatchEvent(new CustomEvent("dsp-expenses-updated"));
