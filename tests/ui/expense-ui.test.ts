@@ -251,13 +251,15 @@ describe("Daily Expense UI (real component)", () => {
     // the tab section is called "শুরুর ক্যাশ" and has 2 options: 1 শুরুর ক্যাশ, 2 হ্যান্ড ক্যাশ
     expect(q('[data-testid="cash-box-tab"]')!.textContent).toContain("শুরুর ক্যাশ");
     expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain("হ্যান্ড ক্যাশ");
-    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(75000));
+    expect(handCashText()).toContain(money(75000)); // the running hand cash (homepage card): sales − expense − cash out, from the beginning
     // opening cash 2000 (the cash that was in the drawer when the shop started using the app)
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "2000");
     await submit(q('[data-testid="opening-form"]')!);
     expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(2000));
     expect(cash()).toContain(money(82000)); // 2000 + 100000 − 20000 (the cash-out from before the opening is not counted)
-    expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(82000));
+    expect(handCashText()).toContain(money(82000));
+    // this page's box 4: হ্যান্ড ক্যাশ = নগদ ক্যাশ + পরিশোধিত পাওনা (nothing paid yet) = 2000
+    expect(q('[data-testid="opening-hand-cash-value"]')!.textContent).toContain(money(2000));
     // set once: the form is gone, a manager cannot change it and only an admin gets the delete button
     expect(q('[data-testid="opening-form"]')).toBeNull();
     expect(q('[data-testid="opening-delete"]')).toBeNull();
@@ -605,5 +607,33 @@ describe("নগদ ক্যাশ box: 🗑️ beside the amount", () => {
     expect(Array.from(card.children).map((c) => c.className.split(" ")[0])).toEqual(["kpi-label", "flex"]);
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
+  });
+});
+
+describe("দোকান শুরুর ক্যাশ: হ্যান্ড ক্যাশ = নগদ ক্যাশ + পরিশোধিত পাওনা", () => {
+  it("500000 নগদ + 50000 পাওনা থেকে পরিশোধ = 550000; sales / expenses do not change it; a fresh start keeps it", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.setOpeningCash(500000);
+    const masud = await dbManager.addReceivable("মাসুদ সাহেব", 100000);
+    await dbManager.addReceivablePayment(masud!.id, 50000);
+    await dbManager.addSale(7000); // today's trading does not belong in this formula
+    await dbManager.addExpense("ভাড়া", 300);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    let root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="opening-hand-cash-value"]')!.textContent).toContain(money(550000));
+    const calc = q('[data-testid="opening-hand-cash-calc"]')!.textContent || "";
+    expect(calc).toContain(money(500000));
+    expect(calc).toContain(money(50000));
+    expect(q('[data-testid="opening-total"]')!.textContent).toContain(money(600000)); // 500000 + 100000 পাওনা (total, unchanged by payments)
+    await act(async () => { root.unmount(); });
+
+    await dbManager.clearAllData(); // "নতুন করে শুরু": sales and expenses go, this stays
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="opening-hand-cash-value"]')!.textContent).toContain(money(550000));
+    await act(async () => { root.unmount(); });
   });
 });

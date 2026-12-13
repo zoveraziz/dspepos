@@ -1948,6 +1948,9 @@ export default function ShowroomApp() {
     dues: dueOn ? dueEntries : [],
     dueOn: !!dueOn,
   });
+  // দোকান শুরুর ক্যাশ box 4: হ্যান্ড ক্যাশ = নগদ ক্যাশ + পাওনা থেকে এ পর্যন্ত যত টাকা পরিশোধ হয়েছে (never reset)
+  const receivablePaid = Math.round((receivables.reduce((sum, r) => sum + r.paid, 0) + Number.EPSILON) * 100) / 100;
+  const openingHandCash = Math.round((openingAmount + receivablePaid + Number.EPSILON) * 100) / 100;
   // "আজকের ক্যাশ" (unchanged): today only — opening cash (if it was set today) + today's sales − baki given
   // + baki collected today − today's expenses
   const todayCash = computeHandCash({
@@ -3365,7 +3368,10 @@ export default function ShowroomApp() {
 
                 <div className="kpi-card kpi-card-teal" data-testid="hand-cash-tab">
                   <div className="kpi-label">4. {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}</div>
-                  <div className="kpi-value kpi-value-teal">{formatCurrency(handCash, digitMode)}</div>
+                  <div className="kpi-value kpi-value-teal" data-testid="opening-hand-cash-value">{formatCurrency(openingHandCash, digitMode)}</div>
+                  <div className="kpi-sub kpi-sub-teal" data-testid="opening-hand-cash-calc">
+                    {uiLang === "en" ? "Cash" : "নগদ"} {formatCurrency(openingAmount, digitMode)} + {uiLang === "en" ? "receivable paid" : "পরিশোধিত পাওনা"} {formatCurrency(receivablePaid, digitMode)}
+                  </div>
                 </div>
               </div>
 
