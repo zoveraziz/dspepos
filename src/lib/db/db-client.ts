@@ -572,6 +572,9 @@ class DatabaseManager {
       for (const x of await this.getExpenseEntries()) if (retLoanId(x.id) === id) ids.push(x.id);
     } else if (id.startsWith(KIND_PREFIX.RECV)) {
       for (const x of await this.getExpenseEntries()) if (recvIdOfPayment(x.id) === id) ids.push(x.id);
+    } else if (id.startsWith(KIND_PREFIX.OPENING)) {
+      // there is only ONE opening cash: also drop any older copy (otherwise it would "come back" as the opening)
+      for (const x of await this.getExpenseEntries()) if (x.id.startsWith(KIND_PREFIX.OPENING) && x.id !== id) ids.push(x.id);
     }
     return this.serialize(async () => {
       const statements: DbTransactionStatement[] = [];

@@ -72,10 +72,40 @@ class SyncEngine {
   }
 
   setEndpointUrl(url: string) {
-    this.endpointUrl = url.trim();
+    const next = url.trim();
+    this.switchEndpoint(next);
     if (typeof window !== "undefined") {
       localStorage.setItem("madhuban_gas_url", this.endpointUrl);
     }
+  }
+
+  // Pointing the app at a DIFFERENT Sheet: the "changes since …" checkpoint and the pull timers
+  // belonged to the old Sheet, so they start over (the new Sheet is read in full).
+  private switchEndpoint(next: string) {
+    if (next !== this.endpointUrl && this.endpointUrl) {
+      this.lastSyncTime = "";
+      this.lastDuePullAt = 0;
+      this.lastExpensePullAt = 0;
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem("madhuban_last_sync_time");
+        } catch {}
+      }
+      this.note(`sheet link changed (…${this.endpointUrl.slice(-6)} -> …${next.slice(-6)}): starting from a fresh checkpoint`);
+    }
+    this.endpointUrl = next;
+  }
+
+  // Two windows / tabs of the app share ONE local database. If the Sheet link was changed in one of
+  // them, the other (still holding the old link in memory) kept syncing with the OLD Sheet and kept
+  // "correcting" the shared database back to the old Sheet's rows — the numbers flipped every sync.
+  // So every sync first adopts the link that is saved on this device.
+  private adoptStoredEndpoint() {
+    if (typeof window === "undefined") return;
+    try {
+      const stored = (localStorage.getItem("madhuban_gas_url") || "").trim();
+      if (stored !== this.endpointUrl) this.switchEndpoint(stored);
+    } catch {}
   }
 
   getEndpointUrl(): string {
@@ -237,6 +267,24 @@ class SyncEngine {
   }
 
   async triggerSync(): Promise<boolean> {
+    if (this.isClearing) return false;
+    this.adoptStoredEndpoint();
+    // Only ONE window/tab of the app may sync at a time (browser Web Locks). Two at once raced each other:
+    // duplicate rows in the Sheet, and one window's older snapshot overwriting what the other just saved.
+    const locks = typeof navigator !== "undefined" ? (navigator as unknown as { locks?: { request: (...a: unknown[]) => Promise<boolean> } }).locks : undefined;
+    if (locks && typeof locks.request === "function") {
+      return locks.request("dsp-epos-sync", { ifAvailable: true }, async (lock: unknown) => {
+        if (!lock) {
+          this.note("sync skipped: another window/tab of the app is syncing right now");
+          return false;
+        }
+        return this.runSync();
+      });
+    }
+    return this.runSync();
+  }
+
+  private async runSync(): Promise<boolean> {
     if (this.isClearing) return false;
     if (this.isRunning) {
       this.pendingResync = true;

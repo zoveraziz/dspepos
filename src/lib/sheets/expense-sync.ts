@@ -60,8 +60,66 @@ const kindLabelOf = (id: string) => KIND_LABEL[entryKind(id) || "EXPENSE"];
 const ensured = new Map<string, number>();
 const ENSURE_TTL_MS = 10 * 60 * 1000;
 
+const migratedLegacy = new Map<string, number>();
+
 export function _resetExpenseEnsureCacheForTests() {
   ensured.clear();
+  migratedLegacy.clear();
+}
+
+// Before the ক্যাশ_সামারী tab existed, opening cash / cash taken out / back / পাওনা rows were written into
+// খরচ_খাতা. Move any such row over (append to ক্যাশ_সামারী, then remove from খরচ_খাতা) so the Sheet's
+// "ড্রয়ারের বাইরে" etc. totals count them. Idempotent; checked at most every 10 minutes per Sheet.
+async function migrateLegacyCashRows(sheetId: string): Promise<void> {
+  const last = migratedLegacy.get(sheetId);
+  if (last && Date.now() - last < ENSURE_TTL_MS) return;
+  const sheets = await getSheetsClient();
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
+  const expTab = (meta.data.sheets || []).find((x) => x.properties?.title === EXPENSE_SPEC.title);
+  if (!expTab) {
+    migratedLegacy.set(sheetId, Date.now());
+    return;
+  }
+  const res = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: EXPENSE_SPEC.range });
+  const raw = res.data.values || [];
+  const legacy: { rowNumber: number; row: unknown[]; id: string }[] = [];
+  raw.forEach((r, idx) => {
+    const id = String(r?.[C.ID - 1] ?? "").trim();
+    if (id && isCashSummaryId(id)) legacy.push({ rowNumber: idx + 2, row: r, id });
+  });
+  if (legacy.length === 0) {
+    migratedLegacy.set(sheetId, Date.now());
+    return;
+  }
+  await ensureTab(sheetId, CASH_SPEC);
+  const inCash = new Set((await readRows(sheetId, CASH_SPEC)).map((x) => x.record.id));
+  const appends = legacy
+    .filter((l) => !inCash.has(l.id))
+    .map((l) => {
+      const v = [...l.row];
+      while (v.length < 8) v.push("");
+      v[C.KIND - 1] = kindLabelOf(l.id);
+      return v.slice(0, 8);
+    });
+  if (appends.length > 0) {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: sheetId,
+      range: CASH_SPEC.range,
+      valueInputOption: "RAW",
+      requestBody: { values: appends },
+    });
+  }
+  const requests: sheets_v4.Schema$Request[] = legacy
+    .map((l) => l.rowNumber)
+    .sort((a, b) => b - a) // bottom-up, so earlier row numbers stay valid
+    .map((row) => ({
+      deleteRange: {
+        range: { sheetId: expTab.properties!.sheetId as number, startRowIndex: row - 1, endRowIndex: row, startColumnIndex: 0, endColumnIndex: 8 },
+        shiftDimension: "ROWS",
+      },
+    }));
+  await sheets.spreadsheets.batchUpdate({ spreadsheetId: sheetId, requestBody: { requests } });
+  migratedLegacy.set(sheetId, Date.now());
 }
 
 // Totals sit in J.. with the label in row 1 and the amount (formula) right UNDER it (row 2), using
@@ -198,6 +256,8 @@ export async function syncExpenses(
   wantSnapshot: boolean
 ): Promise<ExpenseServerRecord[] | null> {
   if (mutations.length === 0 && !wantSnapshot) return null;
+
+  await migrateLegacyCashRows(sheetId);
 
   const idOf = (m: ExpenseMutationInput) => String(m.record_id || (m.payload as { id?: unknown }).id || "").trim();
   const groups = new Map<TabSpec, ExpenseMutationInput[]>([

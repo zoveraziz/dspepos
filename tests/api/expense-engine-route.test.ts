@@ -219,3 +219,51 @@ describe("দৈনিক_ক্রয়_বিক্রয়_স্টক: �
     expect(rows.find((r) => r[0] === dbManager.getTodayDateString())![6]).toBe(0);
   });
 });
+
+describe("two windows of the app on one device", () => {
+  it("a window that still holds the OLD Sheet link adopts the new one before syncing, and starts from a fresh checkpoint", async () => {
+    const OTHER = "f".repeat(44);
+    const seen: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      seen.push(JSON.parse(String(init.body)).sheetId);
+      return real(url, init);
+    }) as unknown as typeof fetch;
+    await dbManager.addExpense("চা", 100);
+    expect(await syncEngine.triggerSync()).toBe(true);
+    expect(seen.at(-1)).toBe(SHEET_ID);
+    expect(localStorage.getItem("madhuban_last_sync_time")).toBeTruthy();
+
+    // the OTHER window changes the Sheet link (it only writes localStorage; this window's memory is stale)
+    localStorage.setItem("madhuban_gas_url", OTHER);
+    expect(await syncEngine.triggerSync()).toBe(true);
+    expect(seen.at(-1)).toBe(OTHER); // this window followed
+    expect(syncEngine.getEndpointUrl()).toBe(OTHER);
+    expect(syncEngine.getDebugLog().some((l) => l.includes("sheet link changed"))).toBe(true);
+    globalThis.fetch = real;
+  });
+
+  it("only one window syncs at a time (Web Locks): the second one skips instead of racing", async () => {
+    let held = false;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: async (_name: string, _opts: unknown, cb: (l: unknown) => Promise<boolean>) => {
+          if (held) return cb(null); // another window already holds the lock
+          held = true;
+          try { return await cb({}); } finally { held = false; }
+        },
+      },
+    });
+    try {
+      // the first call holds the lock while it runs; a second call made meanwhile must skip
+      const first = syncEngine.triggerSync();
+      const second = await syncEngine.triggerSync();
+      expect(second).toBe(false);
+      await first;
+      expect(syncEngine.getDebugLog().some((l) => l.includes("another window/tab"))).toBe(true);
+    } finally {
+      delete (navigator as any).locks;
+    }
+  });
+});

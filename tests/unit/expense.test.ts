@@ -334,3 +334,52 @@ describe("ক্যাশ সামারী helpers", () => {
     expect(legacyReturns.map((x) => x.id)).toEqual(["RET-old-1"]);
   });
 });
+
+describe("old cash rows in খরচ_খাতা move to ক্যাশ_সামারী (so the Sheet's totals count them)", () => {
+  beforeEach(async () => {
+    fake._sheets.clear();
+    _resetEnsureCacheForTests();
+    _resetExpenseEnsureCacheForTests();
+    await ensureSheets(SHEET);
+  });
+  it("a cash-out / opening cash written into খরচ_খাতা by an older version is moved; expenses stay; idempotent; nothing lost", async () => {
+    // an older version wrote everything into খরচ_খাতা
+    await syncExpenses(SHEET, [exp("EXP-1", "চা", 100)], false);
+    const t = fake._sheets.get(TABS.EXPENSE)!;
+    t.rows.push(["2026-12-13", "03:37:28", "monai", 100, "অ্যাডমিন", "2026-12-12T21:37:29.824Z", "OUT-old", "ড্রয়ারের বাইরে"]);
+    t.rows.push(["2026-12-13", "04:44:50", "শুরুর ক্যাশ", 500000, "অ্যাডমিন", "2026-12-12T22:44:50.849Z", "OPN-old", "শুরুর ক্যাশ"]);
+    _resetExpenseEnsureCacheForTests();
+
+    const snap = await syncExpenses(SHEET, [], true);
+    expect(snap!.map((x) => x.id).sort()).toEqual(["EXP-1", "OPN-old", "OUT-old"]); // the app still sees all three
+    const expRows = fake._sheets.get(TABS.EXPENSE)!.rows.slice(1).filter((r) => r[6]);
+    expect(expRows.map((r) => r[6])).toEqual(["EXP-1"]);
+    const cash = fake._sheets.get(TABS.CASH)!.rows;
+    expect(cash.slice(1).filter((r) => r[6]).map((r) => [r[6], r[3], r[7]]).sort()).toEqual([
+      ["OPN-old", 500000, "শুরুর ক্যাশ"],
+      ["OUT-old", 100, "ড্রয়ারের বাইরে"],
+    ]);
+    // the totals in ক্যাশ_সামারী now cover them (formulas sit under their labels)
+    expect(cash[0].slice(9, 13)).toEqual(["ড্রয়ারের বাইরে", "ড্রয়ারে ফেরত", "শুরুর পাওনা", "পাওনা আদায়"]);
+    expect(cash[1][9]).toBe('=SUMIF(H:H,"ড্রয়ারের বাইরে",D:D)');
+
+    // running it again changes nothing (no duplicates)
+    _resetExpenseEnsureCacheForTests();
+    const snap2 = await syncExpenses(SHEET, [], true);
+    expect(snap2!.map((x) => x.id).sort()).toEqual(["EXP-1", "OPN-old", "OUT-old"]);
+    expect(fake._sheets.get(TABS.CASH)!.rows.slice(1).filter((r) => r[6]).length).toBe(2);
+  });
+});
+
+describe("deleting the opening cash removes every copy of it", () => {
+  it("an old duplicate does not 'come back' as the opening cash", async () => {
+    await dbManager.init();
+    await dbManager.clearEverything();
+    const a = await dbManager.addCashEntry("OPENING", "শুরুর ক্যাশ", 500000);
+    const b = await dbManager.addCashEntry("OPENING", "শুরুর ক্যাশ", 500000); // a duplicate, e.g. from a second window
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(2);
+    await dbManager.deleteExpense(b!.id);
+    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(0);
+    void a;
+  });
+});
