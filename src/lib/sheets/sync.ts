@@ -102,6 +102,7 @@ export async function batchSync(
 
   const rowUpdates: { range: string; values: unknown[][] }[] = [];
   const newRows: unknown[][] = [];
+  const newRowIndex = new Map<string, number>(); // id → position in newRows (rows not in the Sheet yet)
   const touchedDates = new Set<string>();
 
   for (const m of mutations) {
@@ -113,7 +114,12 @@ export async function batchSync(
       if (existing) {
         existing.record.is_deleted = 1;
         existing.record.updated_at = now;
-        rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(existing.record)] });
+        if (existing.rowNumber >= 1) {
+          rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(existing.record)] });
+        } else if (newRowIndex.has(recId)) {
+          // added earlier in this same batch: it has no row yet, so change the row about to be appended
+          newRows[newRowIndex.get(recId)!] = recordToRowValues(existing.record);
+        }
         touchedDates.add(existing.record.date);
       }
       continue;
@@ -146,9 +152,14 @@ export async function batchSync(
 
     const existing = byId.get(recId);
     if (existing) {
-      rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(record)] });
+      if (existing.rowNumber >= 1) {
+        rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(record)] });
+      } else if (newRowIndex.has(recId)) {
+        newRows[newRowIndex.get(recId)!] = recordToRowValues(record); // same batch: update the pending row, never "row -1"
+      }
       existing.record = record;
     } else {
+      newRowIndex.set(recId, newRows.length);
       newRows.push(recordToRowValues(record));
       // Placeholder row number; resolved to a real one after the append call below,
       // only needed if a later resequencing pass must address it directly (it won't,

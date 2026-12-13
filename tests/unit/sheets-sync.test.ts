@@ -299,3 +299,27 @@ describe("Feature flags round-trip through the Settings tab", () => {
     expect(flags.addon_due_ledger).toBe(false);
   });
 });
+
+describe("one sync batch that adds a record and then changes it (never 'row -1')", () => {
+  it("a sale added and deleted in the same batch is written once, flagged deleted; no range error", async () => {
+    const { batchSync } = await import("@/lib/sheets/sync");
+    await ensureSheets(SHEET_ID);
+    const t0 = "2026-12-13";
+    const res = await batchSync(
+      SHEET_ID,
+      [
+        { mutation_id: "m1", record_id: "SALE-1", action: "INSERT", payload: { type: "SALE", amount: 500, date: t0, time: "10:00:00", notes: "x" } },
+        { mutation_id: "m2", record_id: "SALE-1", action: "UPDATE", payload: { type: "SALE", amount: 700, date: t0, time: "10:00:00", notes: "x" } },
+        { mutation_id: "m3", record_id: "SALE-2", action: "INSERT", payload: { type: "SALE", amount: 300, date: t0, time: "10:05:00", notes: "y" } },
+        { mutation_id: "m4", record_id: "SALE-2", action: "DELETE", payload: {} },
+      ],
+      ""
+    );
+    const rows = fake._sheets.get(TABS.LOG)!.rows.slice(1).filter((r) => r[0]);
+    const byId = Object.fromEntries(rows.map((r) => [r[0], r]));
+    expect(rows.length).toBe(2);
+    expect(byId["SALE-1"][4]).toBe(700); // the later change won, still ONE row
+    expect(byId["SALE-2"][9]).toBe(1); // flagged deleted
+    expect(res.serverChanges.length).toBeGreaterThan(0);
+  });
+});

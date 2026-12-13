@@ -185,6 +185,7 @@ export async function syncDues(
     const byId = new Map(rows.map((r) => [r.record.id, r]));
     const updates: { range: string; values: unknown[][] }[] = [];
     const appends: unknown[][] = [];
+    const appendIndex = new Map<string, number>(); // id → position in `appends` (rows not in the Sheet yet)
     const deletions = new Set<number>();
 
     for (const m of mutations) {
@@ -193,7 +194,8 @@ export async function syncDues(
       const existing = byId.get(id);
 
       if (m.action === "DELETE") {
-        if (existing) deletions.add(existing.rowNumber);
+        if (existing && existing.rowNumber >= 1) deletions.add(existing.rowNumber);
+        else if (appendIndex.has(id)) appends[appendIndex.get(id)!] = [];
         byId.delete(id);
         continue;
       }
@@ -211,7 +213,14 @@ export async function syncDues(
         const rec = existing.record;
         rec.payments = mergePayments(rec.amount, rec.payments, incomingPayments);
         rec.updated_at = now;
-        updates.push({ range: rowRange(existing.rowNumber), values: [toRowValues(rec)] });
+        const pendingAt = appendIndex.get(id);
+        if (existing.rowNumber < 1 && pendingAt !== undefined) {
+          // inserted earlier in this same batch (e.g. a baki and its first payment pushed together):
+          // it has no row yet, so update the row that is about to be appended — never a "row -1"
+          appends[pendingAt] = toRowValues(rec);
+        } else if (existing.rowNumber >= 1) {
+          updates.push({ range: rowRange(existing.rowNumber), values: [toRowValues(rec)] });
+        }
       } else if (m.action === "INSERT") {
         // (an UPDATE for a row that no longer exists means an admin deleted it: never resurrect)
         const amount = parseAmount(p.amount);
@@ -229,6 +238,7 @@ export async function syncDues(
           created_at: now,
           updated_at: now,
         };
+        appendIndex.set(id, appends.length);
         appends.push(toRowValues(rec));
         byId.set(id, { rowNumber: -1, record: rec });
       }
@@ -250,13 +260,14 @@ export async function syncDues(
         }));
       await sheets.spreadsheets.batchUpdate({ spreadsheetId: sheetId, requestBody: { requests } });
     }
-    if (appends.length > 0) {
+    const toAppend = appends.filter((r) => r.length > 0);
+    if (toAppend.length > 0) {
       await sheets.spreadsheets.values.append({
         spreadsheetId: sheetId,
         range: RANGE,
         valueInputOption: "RAW",
         insertDataOption: "INSERT_ROWS",
-        requestBody: { values: appends },
+        requestBody: { values: toAppend },
       });
     }
   }

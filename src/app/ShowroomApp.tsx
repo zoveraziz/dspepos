@@ -643,21 +643,18 @@ export default function ShowroomApp() {
   }, [activeTab, featureFlags]);
 
   // Refresh All Tables & KPI Badges (Direct DOM - 0ms React overhead)
+  // Several refreshes can be in flight at once (a sync finishing, the user saving something, ...).
+  // Each one reads EVERYTHING first and only then applies it in one go, and a refresh that was
+  // overtaken by a newer one throws its (older) result away — so the numbers on screen (cash boxes
+  // use sales + expenses + dues together) never mix two different moments and never jump back.
+  const refreshSeqRef = useRef(0);
   const refreshAllData = async () => {
+    const seq = ++refreshSeqRef.current;
     try {
-      // 1. Load Today's Sales
+      // ---- read everything ----
       const sales = await dbManager.getTodaySales();
-      todaySalesCacheRef.current = sales;
-      renderTodaySales(sales);
-
-      // 2. Load Today's Purchases
       const purchases = await dbManager.getTodayPurchases();
-      todayPurchasesCacheRef.current = purchases;
-      renderTodayPurchases(purchases);
-
-      // 2b. Due Ledger entries (cheap; only shown when the add-on is switched on)
-      setDueEntries(await dbManager.getDueEntries());
-      // 2c. Daily Expense entries + today's sales total (for "আজকের ক্যাশ")
+      const dues = await dbManager.getDueEntries();
       let expenseRows = await dbManager.getExpenseEntries();
       // শুরুর স্টক MRP comes from the Sheet-synced entries (same on every phone). A value that was saved the
       // old way (only on this phone) is moved into the Sheet once, then the old copy is removed.
@@ -678,17 +675,30 @@ export default function ShowroomApp() {
             expenseRows = await dbManager.getExpenseEntries();
             stockRow = expenseRows.filter((x) => entryKind(x.id) === "STOCK")[0];
             syncEngine.triggerSync();
+            // newer refreshes that started while we were moving the value saw "no stock yet": run one more
+            setTimeout(() => refreshAllData(), 0);
           } finally {
             stockMigratingRef.current = false;
           }
         }
       }
       const stockValue = stockRow ? stockRow.amount : 0;
+      const summaries = await dbManager.getDailySummaries(stockValue);
+
+      // a newer refresh has started meanwhile: its result is fresher, drop this one
+      if (seq !== refreshSeqRef.current) return;
+
+      // ---- apply everything together ----
       openingStockRef.current = stockValue;
       setOpeningStock(stockValue);
+      setDueEntries(dues);
       setExpenseEntries(expenseRows);
 
-      // 3. Compute Today's Totals
+      todaySalesCacheRef.current = sales;
+      renderTodaySales(sales);
+      todayPurchasesCacheRef.current = purchases;
+      renderTodayPurchases(purchases);
+
       const todaySalesTotal = sales.reduce((acc, curr) => acc + curr.amount, 0);
       const todayPurchaseTotal = purchases.reduce((acc, curr) => acc + curr.amount, 0);
 
@@ -700,9 +710,7 @@ export default function ShowroomApp() {
       if (liveTodayPurchaseRef.current) liveTodayPurchaseRef.current.textContent = formatCurrency(todayPurchaseTotal, curDigits);
       if (liveCustomerCountRef.current) liveCustomerCountRef.current.textContent = formatCustomerCount(sales.length, curDigits, curLang);
 
-      // 4. Load Combined Monthly Sheet Table (with Month's Opening Stock) & update live Remaining Stock KPI
-      const summaries = await dbManager.getDailySummaries(openingStockRef.current);
-      const currentRemainingStock = summaries.length > 0 ? summaries[0].remaining_stock : openingStockRef.current;
+      const currentRemainingStock = summaries.length > 0 ? summaries[0].remaining_stock : stockValue;
       setDailySales(summaries.map((r) => ({ date: r.date, total: r.total_sale })));
       // each day's খরচ for the ledger's last column (a day with only expenses gets its own row; stock carries over)
       const expenseByDay = new Map<string, number>();
@@ -712,7 +720,7 @@ export default function ShowroomApp() {
       for (const [d] of expenseByDay) {
         if (!summaries.some((r) => r.date === d)) {
           const earlier = summaries.filter((r) => r.date < d).sort((a, b) => b.date.localeCompare(a.date))[0];
-          const carry = earlier ? earlier.remaining_stock : openingStockRef.current;
+          const carry = earlier ? earlier.remaining_stock : stockValue;
           summaries.push({ date: d, opening_stock: carry, total_purchase: 0, total_stock: carry, total_sale: 0, remaining_stock: carry, sales_count: 0 });
         }
       }
