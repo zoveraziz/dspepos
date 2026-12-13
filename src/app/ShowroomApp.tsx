@@ -1966,10 +1966,8 @@ export default function ShowroomApp() {
   });
   // ক্যাশ সামারী page, 2 boxes for TODAY only:
   //   1. আজকের ক্যাশ = আজকের বিক্রি − আজকের খরচ   (baki: only the cash part of the sales + baki collected today)
-  //   2. আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − আজ বের হয়েছে (+ আজ ফেরত / পাওনা আদায় হয়ে থাকলে)
-  const recvPaidToday = expenseEntries
-    .filter((x) => entryKind(x.id) === "RECV_PAY" && x.date === expenseToday)
-    .reduce((sum, x) => sum + x.amount, 0);
+  //   2. আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − আজ বের হয়েছে (+ বের হওয়া টাকা আজ ফেরত এলে শুধু সেটুকু)
+  //   (a পাওনা payment is NOT "ফেরত": it belongs to দোকান শুরুর ক্যাশ, never to these two boxes)
   const todayNet = computeHandCash({
     openingCash: 0,
     sales: dailySales.filter((x) => x.date === expenseToday).reduce((sum, x) => sum + x.total, 0),
@@ -1981,9 +1979,8 @@ export default function ShowroomApp() {
     out: 0,
     returned: 0,
   });
-  const todayHandCash = computeHandCash({ openingCash: 0, sales: todayNet, expenses: 0, out: outToday, returned: returnedToday + recvPaidToday });
+  const todayHandCash = computeHandCash({ openingCash: 0, sales: todayNet, expenses: 0, out: outToday, returned: returnedToday });
   const todaySalesPart = Math.round((todayNet + todayExpenseTotal + Number.EPSILON) * 100) / 100; // today's sales (cash part) for the breakdown line
-  const todayBackIn = Math.round((returnedToday + recvPaidToday + Number.EPSILON) * 100) / 100;
   // basic cards: sales, purchase, expense; the extra ones (cash box, opening stock, remaining stock, today's cash, baki) only when shown
   const showExtraCards = showHomeExtraCards();
   const kpiCount = showExtraCards ? 7 + (dueOn ? 1 : 0) : 3;
@@ -3138,7 +3135,7 @@ export default function ShowroomApp() {
                   <div className="kpi-value kpi-value-amber" data-testid="today-hand-cash-value">{formatCurrency(todayHandCash, digitMode)}</div>
                   <div className="kpi-sub kpi-sub-teal" data-testid="today-hand-cash-calc">
                     {uiLang === "en" ? "Today's cash" : "আজকের ক্যাশ"} {formatCurrency(todayNet, digitMode)} − {uiLang === "en" ? "taken out" : "আজ বের হয়েছে"} {formatCurrency(outToday, digitMode)}
-                    {todayBackIn > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(todayBackIn, digitMode)}</>}
+                    {returnedToday > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(returnedToday, digitMode)}</>}
                   </div>
                 </div>
               </div>

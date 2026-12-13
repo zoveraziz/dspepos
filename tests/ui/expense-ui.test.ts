@@ -637,3 +637,31 @@ describe("দোকান শুরুর ক্যাশ: হ্যান্ড
     await act(async () => { root.unmount(); });
   });
 });
+
+describe("ক্যাশ সামারী boxes ignore পাওনা payments (they are not ফেরত)", () => {
+  it("Masud pays 50000 today, nothing taken out → আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ and no 'ফেরত' anywhere", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.addSale(1500);
+    await dbManager.setOpeningCash(500000);
+    const masud = await dbManager.addReceivable("মাসুদ সাহেব", 100000);
+    await dbManager.addReceivablePayment(masud!.id, 50000);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    const root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(1500));
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(1500)); // not 51500
+    expect(q('[data-testid="today-hand-cash-calc"]')!.textContent).not.toContain("ফেরত");
+    expect(q('[data-testid="cash-move-totals"]')!.textContent).toContain(money(0)); // আজ ফেরত এসেছে stays 0
+    // a REAL return of cash that was taken out is still added back
+    const out = await dbManager.addLoanOut("মালিক", "", 400);
+    await dbManager.addRepayment(out!.id, 150);
+    await act(async () => { root.unmount(); });
+    const root2 = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(1250)); // 1500 − 400 + 150
+    expect(q('[data-testid="today-hand-cash-calc"]')!.textContent).toContain("ফেরত");
+    await act(async () => { root2.unmount(); });
+  });
+});
