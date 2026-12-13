@@ -3717,3 +3717,43 @@ span.mobile-only {
 [data-theme="light"] .kpi-value-orange { color: #c2410c; }
 [data-theme="light"] .kpi-value-teal { color: #0f766e; }
 [data-theme="light"] .kpi-value-rose { color: #be123c; }
+
+/* Closing Cash / Opening Cash Box 3 on Cash Summary Page */
+.closing-cash-date {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 0.25rem;
+}
+
+.closing-cash-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-top: 0.45rem;
+}
+
+.closing-cash-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.closing-cash-key {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.closing-cash-val {
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.closing-cash-val-teal { color: #2dd4bf; }
+.closing-cash-val-amber { color: #fbbf24; }
+
+[data-theme="light"] .closing-cash-val-teal { color: #0d9488; }
+[data-theme="light"] .closing-cash-val-amber { color: #b45309; }

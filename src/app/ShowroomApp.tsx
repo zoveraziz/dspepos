@@ -27,7 +27,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanExpenseText, handCashFromData, computeHandCash, entryKind, buildLoans, buildReceivables } from "@/lib/expense";
+import { cleanExpenseText, handCashFromData, computeHandCash, entryKind, buildLoans, buildReceivables, previousDateString, dayCashSummary } from "@/lib/expense";
 import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
@@ -42,6 +42,8 @@ export default function ShowroomApp() {
   // until someone dismissed the native dialog.
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
+  const lastDateRef = useRef<string>(dbManager.getTodayDateString());
+  const [, setDayRolloverTick] = useState<number>(0);
   const showToast = (message: string, kind: ToastItem["kind"] = "info") => {
     const id = ++toastIdRef.current;
     setToasts((prev) => [...prev, { id, message, kind }]);
@@ -613,6 +615,14 @@ export default function ShowroomApp() {
       } catch {}
     };
     const buildTimer = setInterval(checkBuild, 60000);
+    const dayTimer = setInterval(() => {
+      const currentDate = dbManager.getTodayDateString();
+      if (currentDate !== lastDateRef.current) {
+        lastDateRef.current = currentDate;
+        setDayRolloverTick((n) => n + 1);
+        refreshAllData();
+      }
+    }, 30000);
     const onBackToFront = () => {
       if (document.visibilityState === "visible") checkBuild();
     };
@@ -625,6 +635,7 @@ export default function ShowroomApp() {
 
     return () => {
       clearInterval(buildTimer);
+      clearInterval(dayTimer);
       document.removeEventListener("visibilitychange", onBackToFront);
       window.removeEventListener("madhuban-sync-event", handleSyncEvent);
     };
@@ -2036,23 +2047,28 @@ export default function ShowroomApp() {
     out: 0,
     returned: 0,
   });
-  // ক্যাশ সামারী page, 2 boxes for TODAY only:
+  // ক্যাশ সামারী page, 2 boxes for TODAY only + Box 3 strictly for PREVIOUS day's closing (= today's opening):
   //   1. আজকের ক্যাশ = আজকের বিক্রি − আজকের খরচ   (baki: only the cash part of the sales + baki collected today)
   //   2. আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − আজ বের হয়েছে (+ বের হওয়া টাকা আজ ফেরত এলে শুধু সেটুকু)
-  //   (a পাওনা payment is NOT "ফেরত": it belongs to দোকান শুরুর ক্যাশ, never to these two boxes)
-  const todayNet = computeHandCash({
-    openingCash: 0,
-    sales: dailySales.filter((x) => x.date === expenseToday).reduce((sum, x) => sum + x.total, 0),
-    creditSales: dueOn ? dueEntries.filter((d) => d.date === expenseToday).reduce((sum, d) => sum + d.amount, 0) : 0,
-    collected: dueOn
-      ? dueEntries.reduce((sum, d) => sum + d.payments.filter((p) => p.at.startsWith(expenseToday)).reduce((x, p) => x + p.amount, 0), 0)
-      : 0,
-    expenses: todayExpenseTotal,
-    out: 0,
-    returned: 0,
+  //   3. ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ = গতদিনের তারিখ ও ওই দিনের ক্লোজিং ক্যাশ + হ্যান্ড ক্যাশ (অন্য দিনের কোনো হিসাব যুক্ত হবে না)
+  const todaySummary = dayCashSummary({
+    date: expenseToday,
+    entries: expenseEntries,
+    salesByDate: dailySales,
+    dues: dueOn ? dueEntries : [],
+    dueOn: !!dueOn,
   });
-  const todayHandCash = computeHandCash({ openingCash: 0, sales: todayNet, expenses: 0, out: outToday, returned: returnedToday });
-  const todaySalesPart = Math.round((todayNet + todayExpenseTotal + Number.EPSILON) * 100) / 100; // today's sales (cash part) for the breakdown line
+  const todayNet = todaySummary.cash;
+  const todayHandCash = todaySummary.handCash;
+  const todaySalesPart = todaySummary.salesPart;
+  const prevDate = previousDateString(expenseToday);
+  const prevDaySummary = dayCashSummary({
+    date: prevDate,
+    entries: expenseEntries,
+    salesByDate: dailySales,
+    dues: dueOn ? dueEntries : [],
+    dueOn: !!dueOn,
+  });
   const syncBanner = (
     <div data-testid="sync-banner">
       {syncInfo.mode === "gas" && (
@@ -3228,8 +3244,8 @@ export default function ShowroomApp() {
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
-              {/* today's two boxes, like the homepage */}
-              <div className="kpi-grid mb-4" data-testid="today-cash-boxes" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
+              {/* today's two boxes + yesterday's closing / today's opening box */}
+              <div className="kpi-grid kpi-grid-3 mb-4" data-testid="today-cash-boxes">
                 <div className="kpi-card kpi-card-teal" data-testid="today-cash-box">
                   <div className="kpi-label">1. {uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
                   <div className="kpi-value kpi-value-teal" data-testid="today-cash-value">{formatCurrency(todayNet, digitMode)}</div>
@@ -3243,6 +3259,28 @@ export default function ShowroomApp() {
                   <div className="kpi-sub kpi-sub-teal" data-testid="today-hand-cash-calc">
                     {uiLang === "en" ? "Today's cash" : "আজকের ক্যাশ"} {formatCurrency(todayNet, digitMode)} − {uiLang === "en" ? "taken out" : "আজ বের হয়েছে"} {formatCurrency(outToday, digitMode)}
                     {returnedToday > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(returnedToday, digitMode)}</>}
+                  </div>
+                </div>
+                <div className="kpi-card kpi-card-purple" data-testid="closing-opening-cash-box">
+                  <div className="kpi-label">
+                    3. {uiLang === "en" ? "Closing Cash / Opening Cash" : "ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ"}
+                  </div>
+                  <div className="closing-cash-date" data-testid="closing-opening-date">
+                    📅 {uiLang === "en" ? "Previous day closing" : "গতদিনের ক্লোজিং"} ({formatLedgerDate(prevDate, digitMode)})
+                  </div>
+                  <div className="closing-cash-details">
+                    <div className="closing-cash-row">
+                      <span className="closing-cash-key">{uiLang === "en" ? "Cash" : "ক্যাশ"}:</span>
+                      <span className="closing-cash-val closing-cash-val-teal" data-testid="closing-cash-value">
+                        {formatCurrency(prevDaySummary.cash, digitMode)}
+                      </span>
+                    </div>
+                    <div className="closing-cash-row">
+                      <span className="closing-cash-key">{uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}:</span>
+                      <span className="closing-cash-val closing-cash-val-amber" data-testid="closing-hand-cash-value">
+                        {formatCurrency(prevDaySummary.handCash, digitMode)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>

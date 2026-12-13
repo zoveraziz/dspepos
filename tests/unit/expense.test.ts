@@ -383,3 +383,57 @@ describe("deleting the opening cash removes every copy of it", () => {
     void a;
   });
 });
+
+import { previousDateString, dayCashSummary } from "@/lib/expense";
+describe("previousDateString and dayCashSummary (ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ)", () => {
+  it("previousDateString steps back one calendar day across month, leap-year, and year boundaries", () => {
+    expect(previousDateString("2026-12-13")).toBe("2026-12-12");
+    expect(previousDateString("2026-03-01")).toBe("2026-02-28");
+    expect(previousDateString("2024-03-01")).toBe("2024-02-29");
+    expect(previousDateString("2026-01-01")).toBe("2025-12-31");
+    expect(previousDateString("")).toBe("");
+  });
+
+  it("dayCashSummary computes strictly for the requested date and ignores other days, OPENING, and RECV_PAY", () => {
+    const res = dayCashSummary({
+      date: "2026-12-12",
+      entries: [
+        { id: "EXP-1", amount: 100, date: "2026-12-12", created_at: "2026-12-12T10:00:00Z" },
+        { id: "OUT-1", amount: 200, date: "2026-12-12", created_at: "2026-12-12T11:00:00Z" },
+        { id: "RET-1", amount: 50, date: "2026-12-12", created_at: "2026-12-12T12:00:00Z" },
+        { id: "OPN-1", amount: 50000, date: "2026-12-12", created_at: "2026-12-12T08:00:00Z" },
+        { id: "RCP-1", amount: 9000, date: "2026-12-12", created_at: "2026-12-12T09:00:00Z" },
+        { id: "EXP-prev", amount: 400, date: "2026-12-11", created_at: "2026-12-11T10:00:00Z" },
+        { id: "EXP-today", amount: 300, date: "2026-12-13", created_at: "2026-12-13T10:00:00Z" },
+      ],
+      salesByDate: [
+        { date: "2026-12-11", total: 9999 },
+        { date: "2026-12-12", total: 1500 },
+        { date: "2026-12-13", total: 888 },
+      ],
+      dues: [
+        { amount: 200, date: "2026-12-12", payments: [{ amount: 50, at: "2026-12-12 14:00:00" }, { amount: 100, at: "2026-12-13 10:00:00" }] },
+      ],
+      dueOn: true,
+    });
+    // dueOn: cash = 1500 - 200 + 50 - 100 = 1250; handCash = 1250 - 200 + 50 = 1100
+    expect(res.cash).toBe(1250);
+    expect(res.handCash).toBe(1100);
+    expect(res.date).toBe("2026-12-12");
+
+    // dueOn = false: ignores dues completely -> cash = 1500 - 100 = 1400; handCash = 1400 - 200 + 50 = 1250
+    const resNoDue = dayCashSummary({
+      date: "2026-12-12",
+      entries: [
+        { id: "EXP-1", amount: 100, date: "2026-12-12", created_at: "2026-12-12T10:00:00Z" },
+        { id: "OUT-1", amount: 200, date: "2026-12-12", created_at: "2026-12-12T11:00:00Z" },
+        { id: "RET-1", amount: 50, date: "2026-12-12", created_at: "2026-12-12T12:00:00Z" },
+      ],
+      salesByDate: [{ date: "2026-12-12", total: 1500 }],
+      dues: [{ amount: 200, date: "2026-12-12", payments: [] }],
+      dueOn: false,
+    });
+    expect(resNoDue.cash).toBe(1400);
+    expect(resNoDue.handCash).toBe(1250);
+  });
+});

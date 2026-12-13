@@ -211,3 +211,44 @@ export function buildReceivables(rows: CashRowLike[]): LoanRow[] {
   return buildLinked(rows, "RECV", "RECV_PAY", recvIdOfPayment, (d) => ({ name: String(d ?? "").trim(), detail: "" })).loans;
 }
 
+/** Calendar day before `todayIso` ("YYYY-MM-DD") computed strictly in UTC so Asia/Dhaka midnight never drifts. */
+export function previousDateString(todayIso: string): string {
+  const m = String(todayIso || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const prev = new Date(Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10) - 1));
+  return prev.toISOString().slice(0, 10);
+}
+
+/** Strict single-day Cash & Hand Cash breakdown (used for today's boxes and previous day's closing/opening box). */
+export function dayCashSummary(opts: {
+  date: string;
+  entries: HandCashEntry[];
+  salesByDate: { date: string; total: number }[];
+  dues: HandCashDue[];
+  dueOn: boolean;
+}): {
+  date: string;
+  cash: number;
+  handCash: number;
+  salesPart: number;
+  expenses: number;
+  out: number;
+  returned: number;
+} {
+  const d = opts.date;
+  const sales = d ? opts.salesByDate.filter((x) => x.date === d).reduce((s, x) => s + x.total, 0) : 0;
+  const creditSales = d && opts.dueOn ? opts.dues.filter((x) => x.date === d).reduce((s, x) => s + x.amount, 0) : 0;
+  const collected = d && opts.dueOn
+    ? opts.dues.reduce((s, x) => s + x.payments.filter((p) => String(p.at).startsWith(d)).reduce((a, p) => a + p.amount, 0), 0)
+    : 0;
+  const sumKind = (kind: CashEntryKind) =>
+    d ? opts.entries.filter((x) => entryKind(x.id) === kind && x.date === d).reduce((s, x) => s + x.amount, 0) : 0;
+  const expenses = sumKind("EXPENSE");
+  const out = sumKind("OUT");
+  const returned = sumKind("RETURN");
+  const cash = computeHandCash({ openingCash: 0, sales, creditSales, collected, expenses, out: 0, returned: 0 });
+  const handCash = computeHandCash({ openingCash: 0, sales: cash, expenses: 0, out, returned });
+  const salesPart = Math.round((cash + expenses + Number.EPSILON) * 100) / 100;
+  return { date: d, cash, handCash, salesPart, expenses, out, returned };
+}
+

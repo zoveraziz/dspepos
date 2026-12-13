@@ -778,3 +778,64 @@ describe("স্টক ও সামারি হিসাব tab: unified 5-box
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 });
+
+describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ", () => {
+  it("shows strictly the previous day's closing Cash & Hand Cash with yesterday's date alongside today's two boxes", async () => {
+    const { previousDateString } = await import("@/lib/expense");
+    const { formatLedgerDate } = await import("@/lib/i18n");
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+
+    const today = dbManager.getTodayDateString();
+    const yesterday = previousDateString(today);
+    const twoDaysAgo = previousDateString(yesterday);
+
+    // Seed yesterday (1500 sale - 100 expense = 1400 cash; - 200 out + 50 return = 1250 hand cash)
+    // and two days ago (9999 sale — must NOT be included in Box 3)
+    await (dbManager as any).executeTransaction([
+      {
+        sql: "INSERT INTO transactions (id, date, time, type, amount, serial_no, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params: ["DSP-YEST-S1", yesterday, "12:00:00", "SALE", 1500, 1, "কাস্টমার #1", yesterday + "T12:00:00.000Z", yesterday + "T12:00:00.000Z"],
+      },
+      {
+        sql: "INSERT INTO transactions (id, date, time, type, amount, serial_no, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params: ["DSP-OLDER-S1", twoDaysAgo, "12:00:00", "SALE", 9999, 1, "কাস্টমার #1", twoDaysAgo + "T12:00:00.000Z", twoDaysAgo + "T12:00:00.000Z"],
+      },
+      {
+        sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: ["EXP-yest-1", "চা", 100, yesterday, "13:00:00", "ম্যানেজার", yesterday + "T13:00:00.000Z", yesterday + "T13:00:00.000Z"],
+      },
+      {
+        sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: ["OUT-yest-1", "মালিক", 200, yesterday, "14:00:00", "ম্যানেজার", yesterday + "T14:00:00.000Z", yesterday + "T14:00:00.000Z"],
+      },
+      {
+        sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: ["RET-yest-1.1", "মালিক", 50, yesterday, "15:00:00", "ম্যানেজার", yesterday + "T15:00:00.000Z", yesterday + "T15:00:00.000Z"],
+      },
+    ]);
+
+    // Seed today (500 sale - 50 expense = 450 cash & 450 hand cash)
+    await dbManager.addSale(500);
+    await dbManager.addExpense("নাস্তা", 50);
+
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    const root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+
+    const grid = q('[data-testid="today-cash-boxes"]')!;
+    expect(grid.querySelectorAll(".kpi-card").length).toBe(3);
+
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(450));
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(450));
+
+    const box3 = q('[data-testid="closing-opening-cash-box"]')!;
+    expect(box3.textContent).toContain("ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ");
+    expect(q('[data-testid="closing-opening-date"]')!.textContent).toContain(formatLedgerDate(yesterday, "en"));
+    expect(q('[data-testid="closing-cash-value"]')!.textContent).toContain(money(1400));
+    expect(q('[data-testid="closing-hand-cash-value"]')!.textContent).toContain(money(1250));
+
+    await act(async () => { root.unmount(); });
+  });
+});
