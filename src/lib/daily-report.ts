@@ -79,13 +79,18 @@ export function buildDailyReport(i: DailyReportInput): string {
     const stillOutside =
       sum(i.expenses.filter((x) => entryKind(x.id) === "OUT")) - sum(i.expenses.filter((x) => entryKind(x.id) === "RETURN"));
 
-    // হ্যান্ড ক্যাশ: running balance (not reset at day end), same rule as the app
-    const { handCash, totalOpening, receivableTotal, receivableRemaining } = handCashFromData({
+    // দোকান শুরুর হ্যান্ড ক্যাশ = নগদ ক্যাশ + পাওনা থেকে পরিশোধ হওয়া টাকা (never reset); আজকের ক্যাশ /
+    // আজকের হ্যান্ড ক্যাশ are today only — the same rules as the ক্যাশ সামারী page
+    const { openingCash, totalOpening, receivableTotal, receivableRemaining, receivablePaid } = handCashFromData({
       entries: i.expenses,
       salesByDate: i.salesByDate ?? [{ date: i.today, total: totalSale }],
       dues: i.dueOn ? i.dues : [],
       dueOn: i.dueOn,
     });
+
+    const shopHandCash = Math.round((openingCash + receivablePaid + Number.EPSILON) * 100) / 100;
+    const todayCash = Math.round((totalSale - dueSalesToday + collectedToday - totalExpense + Number.EPSILON) * 100) / 100;
+    const todayHandCash = Math.round((todayCash - outToday + returned + Number.EPSILON) * 100) / 100;
 
     // cash-out rows read "নাম ‖ বিবরণ" → show "নাম — বিবরণ"
     const label = (x: ExpenseLike) => {
@@ -104,6 +109,8 @@ export function buildDailyReport(i: DailyReportInput): string {
       bar,
       `🏦 *${L("দোকান শুরুর ক্যাশ", "Shop Opening Cash")}:* ${m(totalOpening)}`,
       ...(receivableTotal > 0 ? [`   ${L("এখনো পাওনা (শুরুর)", "Opening receivables still due")}: ${m(receivableRemaining)}`] : []),
+      `🗄️ *${L("দোকান শুরুর হ্যান্ড ক্যাশ", "Shop Opening Hand Cash")}:* ${m(shopHandCash)}`,
+      `   ${L("নগদ", "Cash")} ${m(openingCash)} + ${L("পরিশোধিত পাওনা", "receivable paid")} ${m(receivablePaid)}`,
       `🧾 *${L("আজকের মোট খরচ", "Total Expenses")}:* ${m(totalExpense)}`,
       ...listBlock(`${L("খরচের বিবরণ", "Expense details")}:`, expenseList),
       bar,
@@ -112,7 +119,8 @@ export function buildDailyReport(i: DailyReportInput): string {
       `📥 *${L("আজ ফেরত এসেছে", "Received back today")}:* ${m(returned)}`,
       ...listBlock(`${L("বিবরণ", "Details")}:`, retList),
       `⏳ ${L("এখনো পাওনা (সব দিনের)", "Still to receive (all days)")}: ${m(stillOutside)}`,
-      `🗄️ *${L("হ্যান্ড ক্যাশ", "Hand Cash")}:* ${m(handCash)}`
+      `💵 *${L("আজকের ক্যাশ", "Today's Cash")}:* ${m(todayCash)}`,
+      `🗄️ *${L("আজকের হ্যান্ড ক্যাশ", "Today's Hand Cash")}:* ${m(todayHandCash)}`
     );
   }
 

@@ -59,7 +59,8 @@ describe("homepage cards", () => {
     const root = await mount();
     expect(cards().length).toBe(8); // + baki card (baki ON)
     expect(document.querySelector('[data-testid="kpi-today-cash"] .kpi-value')!.textContent).toContain(money(850)); // 1000 − 150
-    expect(document.querySelector('[data-testid="kpi-hand-cash"]')!.textContent).toContain(money(850));
+    expect(document.querySelector('[data-testid="kpi-drawer-cash"]')!.textContent).toContain(money(850)); // আজকের হ্যান্ড ক্যাশ = 850 − 0 taken out
+    expect(document.querySelector('[data-testid="kpi-hand-cash"]')!.textContent).toContain(money(0)); // দোকান শুরুর হ্যান্ড ক্যাশ: no opening cash yet
     await act(async () => { root.unmount(); });
     localStorage.removeItem("dsp_show_home_extra_cards");
   });

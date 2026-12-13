@@ -37,7 +37,9 @@ describe("buildDailyReport", () => {
     expect(r).toContain("• চা-নাস্তা: ৳5,000");
     expect(r).toContain("আজ বের হয়েছে:* ৳10,000");
     expect(r).toContain("• মালিক — বিকাশে নিলেন: ৳10,000");
-    expect(r).toContain("হ্যান্ড ক্যাশ:* ৳72,000");
+    expect(r).toContain("দোকান শুরুর হ্যান্ড ক্যাশ:* ৳2,000"); // নগদ 2000 + paid পাওনা 0
+    expect(r).toContain("আজকের ক্যাশ:* ৳80,000"); // 100000 − 20000
+    expect(r).toContain("আজকের হ্যান্ড ক্যাশ:* ৳70,000"); // 80000 − 10000
     expect(r).toContain("এখনো পাওনা (সব দিনের): ৳15,000"); // 10000 today + 5000 yesterday
     expect(r).not.toContain("আগের দিনের"); // old-day details stay out of today's lines
     expect(r).toContain("আজকের মাল ক্রয়:* ৳7,000"); // purchase never touches cash
@@ -56,7 +58,7 @@ describe("buildDailyReport", () => {
     expect(r).toContain("বাকি বিক্রি: ৳2,000");
     expect(r).toContain("আজ বাকি আদায়: ৳500");
     expect(r).toContain("এখনো মোট বাকি (সব দিনের): ৳2,500"); // 2000 + (1000-500)
-    expect(r).toContain("হ্যান্ড ক্যাশ:* ৳8,700"); // 500 + 8000 + 500 − 300
+    expect(r).toContain("আজকের হ্যান্ড ক্যাশ:* ৳8,200"); // 8000 cash sales + 500 collected − 300
   });
 
   it("hand cash carries over: yesterday's sales / expenses / cash-out still count today", () => {
@@ -70,9 +72,29 @@ describe("buildDailyReport", () => {
         ex("RET-1.1", "মালিক", 400, T),
       ],
     });
-    expect(r).toContain("হ্যান্ড ক্যাশ:* ৳8,400"); // 2000 + 8000 − 500 − 1500 + 400
+    expect(r).toContain("আজকের হ্যান্ড ক্যাশ:* ৳1,400"); // today only: sale 1000 + 400 that came back (earlier days are not in it)
+    expect(r).toContain("দোকান শুরুর হ্যান্ড ক্যাশ:* ৳2,000");
     expect(r).toContain("আজ ফেরত এসেছে:* ৳400");
     expect(r).toContain("শুরুর স্টক MRP:* ৳5,000");
+  });
+
+  it("the owner's example: নগদ 500000 + পাওনা থেকে পরিশোধ 50000 = 550000 (never 551300); today 1300", () => {
+    const r = buildDailyReport({
+      ...base, expenseOn: true, sales: [{ amount: 1500 }],
+      salesByDate: [{ date: T, total: 1500 }],
+      expenses: [
+        ex("OPN-1", "x", 500000, "2026-12-10"),
+        ex("RCV-m", "মাসুদ সাহেব", 100000, "2026-12-10"),
+        ex("RCP-m.1", "মাসুদ সাহেব", 50000, T),
+        ex("EXP-1", "চা", 100),
+        ex("OUT-1", "মালিক", 100),
+      ],
+    });
+    expect(r).toContain("দোকান শুরুর হ্যান্ড ক্যাশ:* ৳5,50,000");
+    expect(r).toContain("আজকের ক্যাশ:* ৳1,400"); // 1500 − 100
+    expect(r).toContain("আজকের হ্যান্ড ক্যাশ:* ৳1,300"); // 1400 − 100
+    expect(r).not.toContain("5,51,300");
+    expect(r).not.toContain("আজ ফেরত এসেছে:* ৳50,000"); // a পাওনা payment is not "ফেরত"
   });
 
   it("baki ON only: baki lines, but no cash / drawer lines", () => {

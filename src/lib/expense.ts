@@ -86,6 +86,7 @@ export function handCashFromData(i: {
   sinceDate: string;
   receivableTotal: number; // Σ শুরুর পাওনা as first written (e.g. Masud Saheb 50,000)
   receivableRemaining: number; // what is still not paid back
+  receivablePaid: number; // what has been paid back so far
   totalOpening: number; // শুরুর ক্যাশ (মোট) = নগদ + পাওনা
 } {
   const opening = i.entries
@@ -117,6 +118,7 @@ export function handCashFromData(i: {
     sinceDate: since,
     receivableTotal,
     receivableRemaining: round2(recv.reduce((a, r) => a + r.remaining, 0)),
+    receivablePaid: round2(recv.reduce((a, r) => a + r.paid, 0)),
     totalOpening: round2(openingCash + receivableTotal),
   };
 }

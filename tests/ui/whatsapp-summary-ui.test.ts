@@ -69,7 +69,9 @@ describe("WhatsApp daily summary button (real component)", () => {
     expect(msg).toContain("• দোকান ভাড়া");
     expect(msg).toContain("শুরুর ক্যাশ");
     expect(msg).toContain("• মালিক — বিকাশে নিলেন");
-    expect(msg).toContain("হ্যান্ড ক্যাশ:* ৳1,000"); // 500 + 1000 − 300 − 200
+    expect(msg).toContain("দোকান শুরুর হ্যান্ড ক্যাশ:* ৳500"); // নগদ 500, no পাওনা paid
+    expect(msg).toContain("আজকের ক্যাশ:* ৳700"); // 1000 − 300
+    expect(msg).toContain("আজকের হ্যান্ড ক্যাশ:* ৳500"); // 700 − 200
     expect(msg).toContain("নগদ বিক্রি");
     await act(async () => { root.unmount(); });
   });

@@ -2316,7 +2316,7 @@ export default function ShowroomApp() {
                 {openingId || receivableTotal > 0 ? formatCurrency(totalOpening, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
               </div>
               <div className="kpi-sub kpi-sub-teal" data-testid="kpi-hand-cash">
-                {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(handCash, digitMode)}
+                {uiLang === "en" ? "Opening Hand Cash" : "দোকান শুরুর হ্যান্ড ক্যাশ"}: {formatCurrency(openingHandCash, digitMode)}
               </div>
             </div>
 
@@ -2356,9 +2356,9 @@ export default function ShowroomApp() {
 
               <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
                 <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
-                <div className="kpi-value kpi-value-teal">{formatCurrency(todayCash, digitMode)}</div>
+                <div className="kpi-value kpi-value-teal">{formatCurrency(todayNet, digitMode)}</div>
                 <div className="kpi-sub kpi-sub-teal" data-testid="kpi-drawer-cash">
-                  {uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}: {formatCurrency(handCash, digitMode)}
+                  {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}: {formatCurrency(todayHandCash, digitMode)}
                 </div>
               </div>
             </>
