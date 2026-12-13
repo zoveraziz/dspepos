@@ -1,6 +1,7 @@
 "use client";
 
 import { buildDailyReport } from "@/lib/daily-report";
+import { shouldReloadForBuild } from "@/lib/auto-update";
 import { useEffect, useRef, useState } from "react";
 import { dbManager } from "@/lib/db/db-client";
 import { syncEngine } from "@/lib/sync/sync-engine";
@@ -593,12 +594,38 @@ export default function ShowroomApp() {
 
     window.addEventListener("madhuban-sync-event", handleSyncEvent);
 
+    // A window left open for hours keeps running old code (and old settings in memory). Once a minute, and when it
+    // comes back to the front, ask which build is live: if it is a newer one, reload — unless the user is typing.
+    const checkBuild = async () => {
+      const mine = process.env.NEXT_PUBLIC_BUILD_ID || "";
+      if (!mine) return;
+      try {
+        const res = await fetch(`/api/version?t=${Date.now()}`, { cache: "no-store" });
+        const latest = String((await res.json())?.build || "");
+        const ae = document.activeElement as HTMLElement | null;
+        const typing = !!ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable);
+        const modalOpen = !!document.querySelector(".modal-backdrop");
+        const done = sessionStorage.getItem("dsp_reloaded_for_build") || "";
+        if (shouldReloadForBuild({ mine, latest, typing, modalOpen, alreadyReloadedFor: done })) {
+          sessionStorage.setItem("dsp_reloaded_for_build", latest);
+          window.location.reload();
+        }
+      } catch {}
+    };
+    const buildTimer = setInterval(checkBuild, 60000);
+    const onBackToFront = () => {
+      if (document.visibilityState === "visible") checkBuild();
+    };
+    document.addEventListener("visibilitychange", onBackToFront);
+
     // Auto-focus the sale amount input on load only if logged in
     if (userRoleRef.current !== "guest") {
       saleAmountInputRef.current?.focus();
     }
 
     return () => {
+      clearInterval(buildTimer);
+      document.removeEventListener("visibilitychange", onBackToFront);
       window.removeEventListener("madhuban-sync-event", handleSyncEvent);
     };
   }, []);

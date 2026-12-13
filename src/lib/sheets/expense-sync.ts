@@ -220,11 +220,9 @@ interface ExpenseRow {
   record: ExpenseServerRecord;
 }
 
-async function readRows(sheetId: string, spec: TabSpec): Promise<ExpenseRow[]> {
-  const sheets = await getSheetsClient();
-  const res = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: spec.range });
+function parseRows(values: unknown[][] | null | undefined): ExpenseRow[] {
   const out: ExpenseRow[] = [];
-  (res.data.values || []).forEach((r, idx) => {
+  (values || []).forEach((r, idx) => {
     const id = String(r[C.ID - 1] || "").trim();
     if (!id) return;
     const amount = parseAmount(r[C.AMOUNT - 1]);
@@ -244,6 +242,20 @@ async function readRows(sheetId: string, spec: TabSpec): Promise<ExpenseRow[]> {
     });
   });
   return out;
+}
+
+async function readRows(sheetId: string, spec: TabSpec): Promise<ExpenseRow[]> {
+  const sheets = await getSheetsClient();
+  const res = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: spec.range });
+  return parseRows(res.data.values);
+}
+
+// Both tabs in ONE request (a pull used to cost one read per tab)
+async function readRowsBoth(sheetId: string): Promise<{ expense: ExpenseRow[]; cash: ExpenseRow[] }> {
+  const sheets = await getSheetsClient();
+  const res = await sheets.spreadsheets.values.batchGet({ spreadsheetId: sheetId, ranges: [EXPENSE_SPEC.range, CASH_SPEC.range] });
+  const [e, c] = res.data.valueRanges || [];
+  return { expense: parseRows(e?.values), cash: parseRows(c?.values) };
 }
 
 const toRowValues = (e: ExpenseServerRecord): unknown[] => [
@@ -278,7 +290,10 @@ export async function syncExpenses(
       if (sheetNumericId === null) sheetNumericId = await ensureTab(sheetId, spec);
       await applyMutations(sheetId, spec, sheetNumericId, muts, idOf);
     }
-    if (wantSnapshot) snapshot.push(...(await readRows(sheetId, spec)).map((r) => r.record));
+  }
+  if (wantSnapshot) {
+    const both = await readRowsBoth(sheetId);
+    snapshot.push(...both.expense.map((r) => r.record), ...both.cash.map((r) => r.record));
   }
   return wantSnapshot ? snapshot : null;
 }

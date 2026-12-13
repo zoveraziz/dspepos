@@ -267,3 +267,38 @@ describe("two windows of the app on one device", () => {
     }
   });
 });
+
+describe("Google Sheets read quota", () => {
+  it("a quiet sync cycle uses few reads, a pull cycle only a few more; background polling is throttled across windows", async () => {
+    await dbManager.addExpense("চা", 100);
+    expect(await syncEngine.triggerSync()).toBe(true); // warm-up: creates tabs, pushes the entry
+    let reads = 0;
+    const v = fake.client.spreadsheets.values as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const origGet = v.get, origBatch = v.batchGet;
+    v.get = async (...a) => { reads++; return origGet(...a); };
+    v.batchGet = async (...a) => { reads++; return origBatch(...a); };
+    try {
+      // quiet cycle: nothing pending, no pull
+      reads = 0;
+      expect(await syncEngine.triggerSync()).toBe(true);
+      const quiet = reads;
+      // pull cycle (cash / expense snapshot too)
+      (syncEngine as any).lastExpensePullAt = 0;
+      reads = 0;
+      expect(await syncEngine.triggerSync()).toBe(true);
+      const pull = reads;
+      expect(quiet).toBeLessThanOrEqual(3);
+      expect(pull).toBeLessThanOrEqual(5);
+
+      // polling: another window synced a moment ago → this window's background poll is skipped (no reads at all)
+      localStorage.setItem("dsp_last_sync_ts", String(Date.now()));
+      reads = 0;
+      expect(await syncEngine.triggerSync({ poll: true })).toBe(false);
+      expect(reads).toBe(0);
+      // an explicit sync (after saving something) is never throttled
+      expect(await syncEngine.triggerSync()).toBe(true);
+    } finally {
+      v.get = origGet; v.batchGet = origBatch;
+    }
+  });
+});

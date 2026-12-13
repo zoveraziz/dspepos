@@ -48,13 +48,13 @@ class SyncEngine {
 
       window.addEventListener("focus", () => {
         if (navigator.onLine && !this.isRunning && this.endpointUrl) {
-          this.triggerSync();
+          this.triggerSync({ poll: true });
         }
       });
 
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible" && navigator.onLine && !this.isRunning && this.endpointUrl) {
-          this.triggerSync();
+          this.triggerSync({ poll: true });
         }
       });
 
@@ -65,7 +65,7 @@ class SyncEngine {
       // feeling responsive. Focus/visibility/online events still sync immediately.
       setInterval(() => {
         if (navigator.onLine && !this.isRunning && this.endpointUrl) {
-          this.triggerSync();
+          this.triggerSync({ poll: true });
         }
       }, 15000);
     }
@@ -266,9 +266,18 @@ class SyncEngine {
     return [...this.debugLog];
   }
 
-  async triggerSync(): Promise<boolean> {
+  async triggerSync(opts: { poll?: boolean } = {}): Promise<boolean> {
     if (this.isClearing) return false;
     this.adoptStoredEndpoint();
+    // Background polling is shared between all windows of the app on this device: if any window synced in the
+    // last 12 seconds, skip (two windows polling doubled the Google Sheets read quota use — "Quota exceeded").
+    // Explicit syncs (after saving something) are never throttled.
+    if (opts.poll && typeof window !== "undefined") {
+      try {
+        const lastAt = Number(localStorage.getItem("dsp_last_sync_ts") || 0);
+        if (lastAt && Date.now() - lastAt < 12000) return false;
+      } catch {}
+    }
     // Only ONE window/tab of the app may sync at a time (browser Web Locks). Two at once raced each other:
     // duplicate rows in the Sheet, and one window's older snapshot overwriting what the other just saved.
     const locks = typeof navigator !== "undefined" ? (navigator as unknown as { locks?: { request: (...a: unknown[]) => Promise<boolean> } }).locks : undefined;
@@ -286,6 +295,11 @@ class SyncEngine {
 
   private async runSync(): Promise<boolean> {
     if (this.isClearing) return false;
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("dsp_last_sync_ts", String(Date.now()));
+      } catch {}
+    }
     if (this.isRunning) {
       this.pendingResync = true;
       return false;

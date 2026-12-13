@@ -97,7 +97,9 @@ export async function batchSync(
   const sheets = await getSheetsClient();
   const now = new Date().toISOString();
 
-  const existingRows = await readAllLogRows(sheetId);
+  // (a pull with nothing to write needs no up-front read: the one read at the end is enough — every
+  // Sheets read counts against one shared per-minute quota)
+  const existingRows = mutations.length > 0 ? await readAllLogRows(sheetId) : [];
   const byId = new Map(existingRows.map((r) => [r.record.id, r]));
 
   const rowUpdates: { range: string; values: unknown[][] }[] = [];
