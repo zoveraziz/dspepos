@@ -337,7 +337,12 @@ class SyncEngine {
         }),
       };
 
-      this.note(`sync: sending ${pendingMutations.length} change(s)${wantDue ? " +dues pull" : ""}${wantExpense ? " +cash/expense pull" : ""}`);
+      this.note(
+        `sync: sending ${pendingMutations.length} change(s)${wantDue ? " +dues pull" : ""}${wantExpense ? " +cash/expense pull" : ""}` +
+          (pendingMutations.length
+            ? " [" + pendingMutations.slice(0, 8).map((m) => `${m.action[0]}:${String(m.record_id || "").slice(0, 8)}`).join(" ") + "]"
+            : "")
+      );
       const data = await this.callBackend(requestPayload);
       if (!data || !data.success) this.note(`sync FAILED: ${data?.error || "no/invalid answer from the server"}`);
 
@@ -399,8 +404,10 @@ class SyncEngine {
             remainingPending.map((r) => String(r.record_id || "")).filter((id) => isExpenseId(id))
           );
           const rc = await dbManager.reconcileExpenseSnapshot(data.expenseEntries as ExpenseRecord[], protectedExpenseIds);
+          const srv = data.expenseEntries as ExpenseRecord[];
+          const distinct = new Set(srv.map((x) => x.id)).size;
           this.note(
-            `pull: sheet has ${(data.expenseEntries as unknown[]).length} cash/expense row(s); kept-pending ${protectedExpenseIds.size}` +
+            `pull: sheet has ${srv.length} row(s) (${distinct} different id) [${srv.slice(0, 10).map((x) => `${x.id.slice(0, 8)}:${x.amount}:${x.date.slice(5)}`).join(" ")}]; kept-pending ${protectedExpenseIds.size}` +
               (rc.removed.length ? `; REMOVED from phone: ${rc.removed.join(", ")}` : "") +
               (rc.changed.length ? `; CHANGED: ${rc.changed.join(", ")}` : "")
           );
