@@ -27,8 +27,8 @@ async function mount() {
   return root;
 }
 async function openLogin() {
-  // The admin-only monthly tab opens the login modal for a guest.
-  const tab = Array.from(document.querySelectorAll("button.tab-btn")).find((b) => (b.textContent || "").includes("মাসের হিসাব")) as HTMLElement;
+  // The admin-only stock & summary tab opens the login modal for a guest.
+  const tab = Array.from(document.querySelectorAll("button.tab-btn")).find((b) => (b.textContent || "").includes("স্টক ও সামারি")) as HTMLElement;
   await click(tab);
 }
 

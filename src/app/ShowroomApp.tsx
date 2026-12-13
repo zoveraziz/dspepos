@@ -2820,48 +2820,40 @@ export default function ShowroomApp() {
           </div>
         )}
 
-        {/* TAB 2: MONTHLY COMBINED STOCK & SALES SHEET */}
+        {/* TAB 2: STOCK & SUMMARY LEDGER */}
         {activeTab === "monthly" && (
           <div className="space-y-6 w-full">
-            {/* Month's Opening Stock Input Bar (মাসের শুরুর স্টক) */}
-            <div className="opening-stock-card">
-              <div className="opening-stock-left">
-                <div className="opening-stock-title">
-                  <span>🏁</span>
-                  <span>{uiLang === "en" ? "Month's Opening Stock (Starting Inventory)" : "মাসের শুরুর স্টক (Opening Stock)"}</span>
-                </div>
-                <div className="opening-stock-formula">
-                  {uiLang === "en"
-                    ? "Total Stock = Opening Stock + Purchases  |  Remaining Stock = Total Stock − Sales"
-                    : "সর্বমোট স্টক = মাসের শুরুর স্টক + মাল ক্রয়  |  অবশিষ্ট স্টক = সর্বমোট স্টক − বিক্রি"}
-                </div>
-              </div>
-              <form onSubmit={handleSaveOpeningStock} className="opening-stock-form">
-                <div className="opening-stock-input-wrap">
-                  <span style={{ color: "#a78bfa", fontWeight: 800, marginRight: "0.35rem" }}>৳</span>
-                  <input
-                    ref={openingStockInputRef}
-                    type="number"
-                    step="any"
-                    min="0"
-                    defaultValue={openingStock > 0 ? openingStock : ""}
-                    key={`opening-${openingStock}`}
-                    placeholder="0"
-                    className="opening-stock-input"
-                  />
-                </div>
-                <button type="submit" className="btn-opening-save cursor-pointer">
-                  💾 {uiLang === "en" ? "Save Opening Stock" : "শুরুর স্টক সেভ"}
-                </button>
+            <div className="monthly-kpi-grid" data-testid="monthly-kpi-grid">
+              {/* Box 1: মাস শুরুর স্টক (inline editable by admin) */}
+              <div className="monthly-kpi-card monthly-kpi-card-indigo" data-testid="monthly-opening-stock-card">
+                <div className="monthly-kpi-title">🏁 {t.openingStockTitle}</div>
+                <form onSubmit={handleSaveOpeningStock} className="opening-stock-inline-form">
+                  <div className="opening-stock-inline-wrap">
+                    <span className="opening-stock-currency">৳</span>
+                    <input
+                      ref={openingStockInputRef}
+                      type="number"
+                      step="any"
+                      min="0"
+                      defaultValue={openingStock > 0 ? openingStock : ""}
+                      key={`opening-${openingStock}`}
+                      placeholder="0"
+                      className="opening-stock-input"
+                      aria-label={t.openingStockTitle}
+                    />
+                  </div>
+                  <button type="submit" className="btn-opening-inline-save cursor-pointer">
+                    {uiLang === "en" ? "Save" : "সেভ"}
+                  </button>
+                </form>
                 {openingStockSaved && (
-                  <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#34d399" }}>
+                  <div className="opening-stock-saved-msg">
                     ✓ {uiLang === "en" ? "Saved!" : "সেভ হয়েছে!"}
-                  </span>
+                  </div>
                 )}
-              </form>
-            </div>
+              </div>
 
-            <div className="monthly-kpi-grid">
+              {/* Box 2: মাসের সর্বমোট মাল ক্রয় */}
               <div className="monthly-kpi-card monthly-kpi-card-blue">
                 <div className="monthly-kpi-title">📦 {t.monthlyPurchaseTitle}</div>
                 <div ref={monthlyTotalPurchaseRef} className="monthly-kpi-val text-blue-400">
@@ -2869,6 +2861,7 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
+              {/* Box 3: সর্বমোট স্টক (শুরু + ক্রয়) */}
               <div className="monthly-kpi-card monthly-kpi-card-purple">
                 <div className="monthly-kpi-title">📈 {t.monthlyTotalStockTitle}</div>
                 <div ref={monthlyTotalStockRef} className="monthly-kpi-val text-purple-400">
@@ -2876,6 +2869,7 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
+              {/* Box 4: মাসের মোট মাল বিক্রি */}
               <div className="monthly-kpi-card monthly-kpi-card-emerald">
                 <div className="monthly-kpi-title">💰 {t.monthlySaleTitle}</div>
                 <div ref={monthlyTotalSaleRef} className="monthly-kpi-val text-emerald-400">
@@ -2883,6 +2877,7 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
+              {/* Box 5: অবশিষ্ট স্টক (মোট − বিক্রি) */}
               <div className="monthly-kpi-card monthly-kpi-card-amber">
                 <div className="monthly-kpi-title">📊 {t.monthlyStockTitle}</div>
                 <div ref={monthlyRemainingStockRef} className="monthly-kpi-val text-amber-400">

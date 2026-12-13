@@ -363,7 +363,7 @@ describe("শুরুর স্টক MRP from the Sheet-synced entries (UI)", 
     expect(localStorage.getItem("dsp_opening_stock")).toBeNull(); // old copy removed
     expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-")).map((x) => x.amount)).toEqual([4000]);
 
-    await click(byText("button.tab-btn", "মাসের হিসাব")!);
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
     const input = document.querySelector<HTMLInputElement>(".opening-stock-input")!;
     await setValue(input, "6500");
     await submit(input.closest("form")!);
@@ -392,7 +392,7 @@ describe("দৈনিক ক্রয়, বিক্রি ও অবশি�
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
     sessionStorage.setItem("dsp_session_role", "admin");
     const root = await mount();
-    await click(byText("button.tab-btn", "মাসের হিসাব")!);
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
     const heads = Array.from(document.querySelectorAll("table.data-table thead th")).map((h) => (h.textContent || "").trim());
     expect(heads[heads.length - 1]).toBe("খরচ (টাকা ৳)");
     const rows = Array.from(document.querySelectorAll<HTMLElement>("table.data-table tbody tr")).filter((r) => r.querySelector(".ledger-cell-date"));
@@ -736,6 +736,45 @@ describe("সমস্যা ধরার রিপোর্ট", () => {
     expect(txt).not.toContain("1122");
     await act(async () => { root.unmount(); });
     syncEngine.setEndpointUrl("");
+    sessionStorage.setItem("dsp_session_role", "manager");
+  });
+});
+
+describe("স্টক ও সামারি হিসাব tab: unified 5-box KPI grid", () => {
+  it("shows renamed tab, removes separate opening-stock bar, and renders 5 ordered boxes with inline opening stock input", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.addPurchase(5000, "test purchase");
+    await dbManager.addSale(2000);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "admin");
+    const root = await mount();
+
+    const stockTab = byText("button.tab-btn", "স্টক ও সামারি হিসাব");
+    expect(stockTab).not.toBeNull();
+    await click(stockTab!);
+
+    expect(document.querySelector(".opening-stock-card")).toBeNull();
+    const grid = q('[data-testid="monthly-kpi-grid"]')!;
+    const cards = Array.from(grid.querySelectorAll(".monthly-kpi-card"));
+    expect(cards.length).toBe(5);
+    expect(cards[0].textContent).toContain("মাস শুরুর স্টক");
+    expect(cards[0].querySelector(".opening-stock-input")).not.toBeNull();
+    expect(cards[1].textContent).toContain("মাসের সর্বমোট মাল ক্রয়");
+    expect(cards[2].textContent).toContain("সর্বমোট স্টক");
+    expect(cards[3].textContent).toContain("মাসের মোট মাল বিক্রি");
+    expect(cards[4].textContent).toContain("অবশিষ্ট স্টক");
+
+    const input = cards[0].querySelector<HTMLInputElement>(".opening-stock-input")!;
+    await setValue(input, "10000");
+    await submit(input.closest("form")!);
+
+    expect(cards[1].textContent).toContain(money(5000));
+    expect(cards[2].textContent).toContain(money(15000));
+    expect(cards[3].textContent).toContain(money(2000));
+    expect(cards[4].textContent).toContain(money(13000));
+
+    await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 });

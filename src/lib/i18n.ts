@@ -86,11 +86,11 @@ export const translations = {
 
     // Tabs
     tabCounter: "সেলস কাউন্টার",
-    tabMonthly: "মাসের হিসাব ও স্টক",
+    tabMonthly: "স্টক ও সামারি হিসাব",
     tabPurchase: "মাল ক্রয় এন্ট্রি",
     tabSync: "গুগল শিট সিঙ্ক",
     tabCounterShort: "কাউন্টার",
-    tabMonthlyShort: "মাসিক হিসাব",
+    tabMonthlyShort: "স্টক ও সামারি",
     tabPurchaseShort: "মাল ক্রয়",
     tabSyncShort: "শিট সিঙ্ক",
 
@@ -117,10 +117,10 @@ export const translations = {
     emptySalesDesc: "ওপরের বক্সে বিক্রির টাকা লিখে কিবোর্ডের Enter চাপুন বা 'বিক্রি যোগ করুন' চাপুন।",
 
     // Tab 2: Monthly Sheet
-    openingStockTitle: "মাসের শুরুর স্টক",
+    openingStockTitle: "মাস শুরুর স্টক",
     monthlyTotalStockTitle: "সর্বমোট স্টক (শুরু + ক্রয়)",
     monthlyPurchaseTitle: "মাসের সর্বমোট মাল ক্রয়",
-    monthlySaleTitle: "মাসের সর্বমোট মাল বিক্রি",
+    monthlySaleTitle: "মাসের মোট মাল বিক্রি",
     monthlyStockTitle: "অবশিষ্ট স্টক (মোট − বিক্রি)",
     ledgerTitle: "দৈনিক ক্রয়, বিক্রি ও অবশিষ্ট স্টক শিট",
     ledgerSubtitle: "মাসের শুরুর স্টক + মাল ক্রয় = মোট স্টক, এবং মোট স্টক থেকে বিক্রি বাদ গিয়ে অবশিষ্ট স্টক",
@@ -222,11 +222,11 @@ export const translations = {
 
     // Tabs
     tabCounter: "Sales Counter",
-    tabMonthly: "Monthly Stock Ledger",
+    tabMonthly: "Stock & Summary",
     tabPurchase: "Purchase Entry",
     tabSync: "Google Sheet Sync",
     tabCounterShort: "Counter",
-    tabMonthlyShort: "Monthly",
+    tabMonthlyShort: "Stock",
     tabPurchaseShort: "Purchase",
     tabSyncShort: "Sync",
 

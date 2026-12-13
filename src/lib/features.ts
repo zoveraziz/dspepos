@@ -62,8 +62,8 @@ export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
   {
     key: "monthly_tab",
     icon: "📊",
-    labelBn: "মাসের হিসাব ও স্টক মেনু",
-    labelEn: "Monthly Ledger & Stock Menu",
+    labelBn: "স্টক ও সামারি হিসাব মেনু",
+    labelEn: "Stock & Summary Menu",
     descBn: "মাসিক খতিয়ান ও স্টক রিপোর্ট ট্যাব চালু/বন্ধ করুন",
     descEn: "Show or hide the Monthly Ledger & Stock tab",
     category: "core",
