@@ -29,7 +29,7 @@ describe("homepage cards", () => {
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 
-  it("default: exactly the 3 basic cards, with the new পণ্য ক্রয় name; numbers are right", async () => {
+  it("default: the 4 basic cards (বিক্রি / পণ্য ক্রয় / মোট খরচ / আজকের ক্যাশ), with the new পণ্য ক্রয় name; numbers are right", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addSale(1000);
@@ -39,8 +39,7 @@ describe("homepage cards", () => {
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: true }));
     const root = await mount();
     const c = cards();
-    expect(c.length).toBe(3);
-    expect(document.querySelector(".kpi-grid")!.className).toContain("kpi-grid-3");
+    expect(c.length).toBe(4);
     expect(c[0].textContent).toContain("আজকের বিক্রি");
     expect(c[0].textContent).toContain(money(1000));
     expect(c[1].textContent).toContain("আজকের পণ্য ক্রয়");
@@ -48,7 +47,10 @@ describe("homepage cards", () => {
     expect(c[1].textContent).toContain(money(400));
     expect(c[2].textContent).toContain("আজকের মোট খরচ");
     expect(c[2].textContent).toContain(money(150));
-    for (const hidden of ["kpi-cash-box", "kpi-opening-stock", "kpi-today-cash", "kpi-today-due", "kpi-hand-cash"]) {
+    expect(c[3].textContent).toContain("আজকের ক্যাশ");
+    expect(c[3].textContent).toContain(money(850)); // 1000 − 150
+    expect(c[3].textContent).toContain("আজকের হ্যান্ড ক্যাশ");
+    for (const hidden of ["kpi-cash-box", "kpi-opening-stock", "kpi-today-due", "kpi-hand-cash"]) {
       expect(document.querySelector(`[data-testid="${hidden}"]`)).toBeNull();
     }
     await act(async () => { root.unmount(); });

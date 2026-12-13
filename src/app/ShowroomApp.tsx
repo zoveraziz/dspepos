@@ -2087,9 +2087,9 @@ export default function ShowroomApp() {
       )}
     </div>
   );
-  // basic cards: sales, purchase, expense; the extra ones (cash box, opening stock, remaining stock, today's cash, baki) only when shown
+  // basic cards: sales, purchase, expense, today's cash; the extra ones (cash box, opening stock, remaining stock, baki) only when shown
   const showExtraCards = showHomeExtraCards();
-  const kpiCount = showExtraCards ? 7 + (dueOn ? 1 : 0) : 3;
+  const kpiCount = showExtraCards ? 7 + (dueOn ? 1 : 0) : 4;
 
   return (
     <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
@@ -2412,6 +2412,17 @@ export default function ShowroomApp() {
             </div>
           )}
 
+          {/* আজকের ক্যাশ (+ আজকের হ্যান্ড ক্যাশ): always shown */}
+          {featureFlags.addon_expense && (
+            <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
+              <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
+              <div className="kpi-value kpi-value-teal">{formatCurrency(todayNet, digitMode)}</div>
+              <div className="kpi-sub kpi-sub-teal" data-testid="kpi-drawer-cash">
+                {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}: {formatCurrency(todayHandCash, digitMode)}
+              </div>
+            </div>
+          )}
+
           {/* the other homepage cards are hidden for now (their numbers are still calculated): SHOW_HOME_EXTRA_CARDS */}
           {showExtraCards && (
             <>
@@ -2460,13 +2471,6 @@ export default function ShowroomApp() {
               );
             })()}
 
-              <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
-                <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
-                <div className="kpi-value kpi-value-teal">{formatCurrency(todayNet, digitMode)}</div>
-                <div className="kpi-sub kpi-sub-teal" data-testid="kpi-drawer-cash">
-                  {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}: {formatCurrency(todayHandCash, digitMode)}
-                </div>
-              </div>
             </>
           )}
         </div>
