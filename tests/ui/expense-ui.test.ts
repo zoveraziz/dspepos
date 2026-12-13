@@ -839,3 +839,47 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
     await act(async () => { root.unmount(); });
   });
 });
+
+describe("স্টক ও সামারি হিসাব: Admin sets Opening Stock, Manager sees read-only amount", () => {
+  it("Admin sees input + save button and sets 25000; Manager opens tab without lock and sees only ৳25,000 with no input or save button", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.addPurchase(5000, "test purchase");
+    await dbManager.addSale(2000);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+
+    // 1. Admin logs in, opens স্টক ও সামারি হিসাব, sets 25000
+    sessionStorage.setItem("dsp_session_role", "admin");
+    let root = await mount();
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+
+    const adminCard = q('[data-testid="monthly-opening-stock-card"]')!;
+    const input = adminCard.querySelector<HTMLInputElement>(".opening-stock-input")!;
+    expect(input).not.toBeNull();
+    expect(adminCard.querySelector('button[type="submit"]')).not.toBeNull();
+    await setValue(input, "25000");
+    await submit(input.closest("form")!);
+    await act(async () => { root.unmount(); });
+
+    // 2. Manager logs in, opens স্টক ও সামারি হিসাব, sees read-only ৳25,000 only (no form/input/save button)
+    sessionStorage.setItem("dsp_session_role", "manager");
+    root = await mount();
+    const stockTab = byText("button.tab-btn", "স্টক ও সামারি")!;
+    expect(stockTab.querySelector(".tab-lock-icon")).toBeNull();
+    const syncTab = byText("button.tab-btn", "সিঙ্ক")!;
+    expect(syncTab.querySelector(".tab-lock-icon")).not.toBeNull(); // Sync tab stays locked for Manager
+
+    await click(stockTab);
+    const managerCard = q('[data-testid="monthly-opening-stock-card"]')!;
+    expect(managerCard.querySelector("form")).toBeNull();
+    expect(managerCard.querySelector("input")).toBeNull();
+    expect(managerCard.querySelector("button")).toBeNull();
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain(money(25000));
+
+    const cards = Array.from(q('[data-testid="monthly-kpi-grid"]')!.querySelectorAll(".monthly-kpi-card"));
+    expect(cards[2].textContent).toContain(money(30000)); // সর্বমোট স্টক = 25000 + 5000
+    expect(cards[4].textContent).toContain(money(28000)); // অবশিষ্ট স্টক = 30000 - 2000
+
+    await act(async () => { root.unmount(); });
+  });
+});

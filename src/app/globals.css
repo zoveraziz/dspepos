@@ -428,6 +428,14 @@ span.mobile-only {
   border-left: 4px solid #6366f1;
 }
 
+.monthly-kpi-val-indigo {
+  color: #818cf8;
+}
+
+[data-theme="light"] .monthly-kpi-val-indigo {
+  color: #4f46e5;
+}
+
 .monthly-kpi-card-blue {
   border-left: 4px solid #3b82f6;
 }

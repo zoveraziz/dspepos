@@ -498,6 +498,10 @@ export default function ShowroomApp() {
       setActiveTab(tab);
       return;
     }
+    if (tab === "monthly" && (userRole === "admin" || userRole === "manager")) {
+      setActiveTab(tab);
+      return;
+    }
     if (userRole === "admin") {
       setActiveTab(tab);
     } else {
@@ -1019,12 +1023,13 @@ export default function ShowroomApp() {
     if (monthlyGrandTotalExpenseRef.current) monthlyGrandTotalExpenseRef.current.textContent = formatCurrency(totalFilteredExpense, curDigits, { decimals: 2 });
   };
 
-  // Save Month's Opening Stock (মাসের শুরুর স্টক)
+  // Save Month's Opening Stock (মাসের শুরুর স্টক — Admin only)
   const handleSaveOpeningStock = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (userRoleRef.current !== "admin") return;
     const raw = openingStockInputRef.current?.value ?? "0";
     const parsed = Math.max(0, parseFloat(toEnglishDigits(raw)) || 0);
-    await dbManager.setOpeningStock(parsed, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+    await dbManager.setOpeningStock(parsed, "অ্যাডমিন");
     await refreshAllData();
     syncEngine.triggerSync();
     setOpeningStockSaved(true);
@@ -2553,12 +2558,12 @@ export default function ShowroomApp() {
               type="button"
               onClick={() => handleTabClick("monthly")}
               className={`tab-btn ${activeTab === "monthly" ? "tab-btn-active" : ""}`}
-              title={userRole !== "admin" ? "লক করা (অ্যাডমিন পাসওয়ার্ড প্রয়োজন)" : ""}
+              title={userRole === "guest" ? "লক করা (অ্যাডমিন বা ম্যানেজার পাসওয়ার্ড প্রয়োজন)" : ""}
             >
               <span className="tab-icon">📊</span>
               <span className="desktop-only">{t.tabMonthly}</span>
               <span className="mobile-only">{t.tabMonthlyShort}</span>
-              {userRole !== "admin" && <span className="tab-lock-icon">🔒</span>}
+              {userRole === "guest" && <span className="tab-lock-icon">🔒</span>}
             </button>
           )}
           <button
@@ -2840,31 +2845,39 @@ export default function ShowroomApp() {
         {activeTab === "monthly" && (
           <div className="space-y-6 w-full">
             <div className="monthly-kpi-grid" data-testid="monthly-kpi-grid">
-              {/* Box 1: মাস শুরুর স্টক (inline editable by admin) */}
+              {/* Box 1: মাস শুরুর স্টক (Admin sets & saves; Manager sees read-only amount only) */}
               <div className="monthly-kpi-card monthly-kpi-card-indigo" data-testid="monthly-opening-stock-card">
                 <div className="monthly-kpi-title">🏁 {t.openingStockTitle}</div>
-                <form onSubmit={handleSaveOpeningStock} className="opening-stock-inline-form">
-                  <div className="opening-stock-inline-wrap">
-                    <span className="opening-stock-currency">৳</span>
-                    <input
-                      ref={openingStockInputRef}
-                      type="number"
-                      step="any"
-                      min="0"
-                      defaultValue={openingStock > 0 ? openingStock : ""}
-                      key={`opening-${openingStock}`}
-                      placeholder="0"
-                      className="opening-stock-input"
-                      aria-label={t.openingStockTitle}
-                    />
-                  </div>
-                  <button type="submit" className="btn-opening-inline-save cursor-pointer">
-                    {uiLang === "en" ? "Save" : "সেভ"}
-                  </button>
-                </form>
-                {openingStockSaved && (
-                  <div className="opening-stock-saved-msg">
-                    ✓ {uiLang === "en" ? "Saved!" : "সেভ হয়েছে!"}
+                {userRole === "admin" ? (
+                  <>
+                    <form onSubmit={handleSaveOpeningStock} className="opening-stock-inline-form">
+                      <div className="opening-stock-inline-wrap">
+                        <span className="opening-stock-currency">৳</span>
+                        <input
+                          ref={openingStockInputRef}
+                          type="number"
+                          step="any"
+                          min="0"
+                          defaultValue={openingStock > 0 ? openingStock : ""}
+                          key={`opening-${openingStock}`}
+                          placeholder="0"
+                          className="opening-stock-input"
+                          aria-label={t.openingStockTitle}
+                        />
+                      </div>
+                      <button type="submit" className="btn-opening-inline-save cursor-pointer">
+                        {uiLang === "en" ? "Save" : "সেভ"}
+                      </button>
+                    </form>
+                    {openingStockSaved && (
+                      <div className="opening-stock-saved-msg">
+                        ✓ {uiLang === "en" ? "Saved!" : "সেভ হয়েছে!"}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="monthly-kpi-val monthly-kpi-val-indigo" data-testid="monthly-opening-stock-value">
+                    {formatCurrency(openingStock, digitMode)}
                   </div>
                 )}
               </div>
