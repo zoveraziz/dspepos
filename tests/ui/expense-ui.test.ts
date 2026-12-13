@@ -582,3 +582,28 @@ describe("ক্যাশ সামারী boxes: the owner's example", () => 
     await act(async () => { root.unmount(); });
   });
 });
+
+describe("নগদ ক্যাশ box: 🗑️ beside the amount", () => {
+  it("for an admin the delete icon sits in the same row, right after the amount (not below it)", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.setOpeningCash(500000);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "admin");
+    const root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    const row = q('[data-testid="opening-cash-row"]')!;
+    const value = row.querySelector('[data-testid="opening-cash-view"]')!;
+    const del = row.querySelector('[data-testid="opening-delete"]')!;
+    expect(value.nextElementSibling).toBe(del); // same row, icon right after the amount
+    expect(row.className).toContain("flex");
+    expect(row.className).not.toContain("flex-col");
+    expect(row.className).not.toContain("flex-wrap");
+    expect(row.getAttribute("style")).toContain("nowrap");
+    // nothing else is stacked below the amount in this box
+    const card = row.closest(".kpi-card")!;
+    expect(Array.from(card.children).map((c) => c.className.split(" ")[0])).toEqual(["kpi-label", "flex"]);
+    await act(async () => { root.unmount(); });
+    sessionStorage.setItem("dsp_session_role", "manager");
+  });
+});

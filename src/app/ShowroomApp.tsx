@@ -3306,8 +3306,9 @@ export default function ShowroomApp() {
                 <div className="kpi-card kpi-card-amber" data-testid="opening-cash-input">
                   <div className="kpi-label">1. {uiLang === "en" ? "Cash in hand" : "নগদ ক্যাশ"}</div>
                   {openingId ? (
-                    <div className="flex items-center gap-2">
-                      <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">{formatCurrency(openingAmount, digitMode)}</div>
+                    // amount and 🗑️ always on ONE line (the icon to the right of the amount, never below it)
+                    <div className="flex items-center justify-between gap-2 flex-nowrap" data-testid="opening-cash-row" style={{ flexWrap: "nowrap" }}>
+                      <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view" style={{ whiteSpace: "nowrap", minWidth: 0, fontSize: "clamp(1.05rem, 4.6vw, 1.5rem)" }}>{formatCurrency(openingAmount, digitMode)}</div>
                       {userRole === "admin" && (
                         <button
                             type="button"
