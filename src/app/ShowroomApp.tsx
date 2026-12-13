@@ -579,6 +579,8 @@ export default function ShowroomApp() {
       }
       if (state === "synced") {
         refreshAllData();
+      } else if (state === "error" || state === "offline") {
+        refreshSyncInfo(); // the pending count must show up even when the sync itself keeps failing
       }
       // A failed background sync used to be visible only as a small header pill most
       // cashiers never look at -- surface it as a toast too, since a silently-failing
@@ -647,6 +649,14 @@ export default function ShowroomApp() {
   // Each one reads EVERYTHING first and only then applies it in one go, and a refresh that was
   // overtaken by a newer one throws its (older) result away — so the numbers on screen (cash boxes
   // use sales + expenses + dues together) never mix two different moments and never jump back.
+  // Is everything that was written actually reaching the Google Sheet? (shown on the খরচ / ক্যাশ সামারী pages)
+  const [syncInfo, setSyncInfo] = useState<{ mode: "gas" | "sheets" | "none"; pending: number }>({ mode: "none", pending: 0 });
+  const refreshSyncInfo = async () => {
+    try {
+      const pending = (await dbManager.getPendingMutations(1000)).length;
+      setSyncInfo({ mode: syncEngine.getBackendMode(), pending });
+    } catch {}
+  };
   const refreshSeqRef = useRef(0);
   const refreshAllData = async () => {
     const seq = ++refreshSeqRef.current;
@@ -687,6 +697,7 @@ export default function ShowroomApp() {
 
       // a newer refresh has started meanwhile: its result is fresher, drop this one
       if (seq !== refreshSeqRef.current) return;
+      refreshSyncInfo();
 
       // ---- apply everything together ----
       openingStockRef.current = stockValue;
@@ -1989,6 +2000,40 @@ export default function ShowroomApp() {
   });
   const todayHandCash = computeHandCash({ openingCash: 0, sales: todayNet, expenses: 0, out: outToday, returned: returnedToday });
   const todaySalesPart = Math.round((todayNet + todayExpenseTotal + Number.EPSILON) * 100) / 100; // today's sales (cash part) for the breakdown line
+  const syncBanner = (
+    <div data-testid="sync-banner">
+      {syncInfo.mode === "gas" && (
+        <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem" }} data-testid="sync-banner-gas">
+          <div className="login-lock-text">
+            <span>⚠️</span>
+            <span>
+              {uiLang === "en"
+                ? "This shop uses an Apps Script link: expenses, Cash Summary and opening cash are NOT sent to the Google Sheet. Put the Sheet ID in the Sync tab."
+                : "এই দোকান অ্যাপস স্ক্রিপ্ট (GAS) লিংকে আছে: খরচ, ক্যাশ সামারী ও শুরুর ক্যাশ গুগল শিটে যাবে না। সিঙ্ক ট্যাবে শিটের আইডি (Sheet ID) বসান।"}
+            </span>
+          </div>
+        </div>
+      )}
+      {syncInfo.mode === "none" && (
+        <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem" }} data-testid="sync-banner-none">
+          <div className="login-lock-text">
+            <span>⚙️</span>
+            <span>{uiLang === "en" ? "No Google Sheet is connected: nothing here is sent to a Sheet." : "কোনো গুগল শিট সংযুক্ত নেই: এখানকার কিছুই শিটে যাচ্ছে না।"}</span>
+          </div>
+        </div>
+      )}
+      {syncInfo.mode === "sheets" && syncInfo.pending > 0 && (
+        <div className="text-amber-300 text-sm" data-testid="sync-banner-pending">
+          ⏳ {uiLang === "en" ? `${syncInfo.pending} entries have not reached the Google Sheet yet (they go when the sync succeeds)` : `${syncInfo.pending} টি এন্ট্রি এখনো গুগল শিটে যায়নি (সিঙ্ক হলে চলে যাবে)`}
+        </div>
+      )}
+      {syncInfo.mode === "sheets" && syncInfo.pending === 0 && (
+        <div className="text-emerald-300 text-sm" data-testid="sync-banner-ok">
+          ✓ {uiLang === "en" ? "Everything has reached the Google Sheet" : "সব এন্ট্রি গুগল শিটে পৌঁছে গেছে"}
+        </div>
+      )}
+    </div>
+  );
   // basic cards: sales, purchase, expense; the extra ones (cash box, opening stock, remaining stock, today's cash, baki) only when shown
   const showExtraCards = showHomeExtraCards();
   const kpiCount = showExtraCards ? 7 + (dueOn ? 1 : 0) : 3;
@@ -3010,6 +3055,7 @@ export default function ShowroomApp() {
         {/* DAILY EXPENSE (দৈনিক খরচ) — only for shops with the add-on */}
         {activeTab === "expense" && featureFlags.addon_expense && (
           <div className="space-y-6 w-full">
+            {syncBanner}
             {/* দৈনিক খরচ: today's expenses (cash samari / opening cash live on their own page: ক্যাশ সামারী) */}
             <div className="table-card p-6 border-2 border-orange-500/40">
               <h2 className="table-title mb-1">💸 {uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</h2>
@@ -3126,6 +3172,7 @@ export default function ShowroomApp() {
         {/* ক্যাশ সামারী (own page): cash taken out + শুরুর ক্যাশ with পাওনা — permanent, never reset */}
         {activeTab === "cash" && featureFlags.addon_expense && (
           <div className="space-y-6 w-full">
+            {syncBanner}
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>

@@ -666,3 +666,46 @@ describe("ক্যাশ সামারী boxes ignore পাওনা paymen
     await act(async () => { root2.unmount(); });
   });
 });
+
+describe("Sheet status line on the খরচ / ক্যাশ সামারী pages", () => {
+  it("tells the owner when entries are not reaching the Google Sheet (Apps Script link / not connected / waiting) and when all is sent", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.addExpense("চা", 100);
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
+    sessionStorage.setItem("dsp_session_role", "manager");
+    const { syncEngine } = await import("@/lib/sync/sync-engine");
+    const banner = (id: string) => q(`[data-testid="${id}"]`);
+    const open = async (tab: string) => {
+      const root = await mount();
+      await click(byText("button.tab-btn", tab)!);
+      return root;
+    };
+
+    // Apps Script link: expenses / cash samari never go to the Sheet
+    syncEngine.setEndpointUrl("https://script.google.com/macros/s/AKfycbxxxxxxxxxxxxxxxxxxxxxxxxxx/exec");
+    let root = await open("ক্যাশ সামারী");
+    expect(banner("sync-banner-gas")).not.toBeNull();
+    expect(banner("sync-banner-gas")!.textContent).toContain("Sheet ID");
+    await act(async () => { root.unmount(); });
+
+    // nothing connected
+    syncEngine.setEndpointUrl("");
+    root = await open("দৈনিক খরচ");
+    expect(banner("sync-banner-none")).not.toBeNull();
+    await act(async () => { root.unmount(); });
+
+    // Sheet ID, but the entry has not been sent yet (sync failing / offline) → says how many wait
+    syncEngine.setEndpointUrl("z".repeat(44));
+    root = await open("ক্যাশ সামারী");
+    expect(banner("sync-banner-pending")!.textContent).toContain("1");
+    await act(async () => { root.unmount(); });
+
+    // everything sent
+    await dbManager.markMutationsSynced((await dbManager.getPendingMutations(100)).map((m) => m.mutation_id));
+    root = await open("ক্যাশ সামারী");
+    expect(banner("sync-banner-ok")).not.toBeNull();
+    await act(async () => { root.unmount(); });
+    syncEngine.setEndpointUrl("");
+  });
+});

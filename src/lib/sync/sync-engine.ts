@@ -82,6 +82,11 @@ class SyncEngine {
     return this.endpointUrl;
   }
 
+  /** which backend the saved link points to: "sheets" (a Sheet ID), "gas" (an Apps Script link) or "none" */
+  getBackendMode(): "gas" | "sheets" | "none" {
+    return this.backendMode();
+  }
+
   hasEndpoint(): boolean {
     return Boolean(this.endpointUrl && this.endpointUrl.trim().length > 0);
   }
