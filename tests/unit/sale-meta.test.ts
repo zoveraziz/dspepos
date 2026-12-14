@@ -7,12 +7,14 @@ import {
   buildSaleNote,
   buildPurchaseNote,
   parsePurchaseMeta,
+  summarizeOpeningStockItems,
   buildProductCatalog,
   lookupAutoCost,
+  lookupAutoSalePrice,
   saleProfit,
   canEditSaleMeta,
 } from "@/lib/sale-meta";
-import type { TransactionRecord } from "@/lib/db/types";
+import type { ExpenseRecord, TransactionRecord } from "@/lib/db/types";
 import { normalizeFeatureFlags } from "@/lib/features";
 
 describe("sale-meta helpers", () => {
@@ -103,19 +105,23 @@ describe("sale-meta helpers", () => {
       quantity: 3,
     });
 
-    const pNote = buildPurchaseNote("বোম্বে কোম্পানি", "বোম্বে চিপস", 10, 8);
-    expect(pNote).toBe("পণ্য: বোম্বে চিপস | পিস: 10 | দর: 8 | কোম্পানি: বোম্বে কোম্পানি");
-    expect(parsePurchaseMeta(pNote, 80)).toEqual({
+    const pNote = buildPurchaseNote("বোম্বে কোম্পানি", "বোম্বে চিপস", 48, 10, 15, 720);
+    expect(pNote).toBe("পণ্য: বোম্বে চিপস | পিস: 48 | দর: 10 | বিক্রয়দর: 15 | মোটবিক্রয়: 720 | কোম্পানি: বোম্বে কোম্পানি");
+    expect(parsePurchaseMeta(pNote, 480)).toEqual({
       supplier: "বোম্বে কোম্পানি",
       productName: "বোম্বে চিপস",
-      qty: 10,
-      unitCost: 8,
+      qty: 48,
+      unitCost: 10,
+      unitSalePrice: 15,
+      totalSalePrice: 720,
     });
     expect(parsePurchaseMeta("পণ্য: কেক | পিস: 5", 100)).toEqual({
       supplier: "",
       productName: "কেক",
       qty: 5,
       unitCost: 20,
+      unitSalePrice: null,
+      totalSalePrice: null,
     });
   });
 
@@ -168,5 +174,90 @@ describe("sale-meta helpers", () => {
     expect(catalog[0].stockQty).toBe(20);
     expect(catalog[0].avgUnitCost).toBe(14);
     expect(lookupAutoCost(catalog, "বোম্বে চিপস", 2)).toBe(28);
+  });
+
+  it("tracks unitSalePrice & auto-calculates Counter selling price for multiple pieces", () => {
+    const p: TransactionRecord = {
+      id: "P48",
+      date: "2026-12-14",
+      time: "10:00:00",
+      type: "PURCHASE",
+      amount: 480,
+      serial_no: 0,
+      notes: buildPurchaseNote("বোম্বে", "বোম্বে চিপস", 48, 10, 15, 720),
+      created_at: "2026-12-14T10:00:00.000Z",
+      updated_at: "2026-12-14T10:00:00.000Z",
+    };
+    const catalog = buildProductCatalog([p]);
+    expect(catalog[0].avgUnitCost).toBe(10);
+    expect(catalog[0].lastUnitSalePrice).toBe(15);
+    expect(lookupAutoSalePrice(catalog, "বোম্বে চিপস", 1)).toBe(15);
+    expect(lookupAutoSalePrice(catalog, "বোম্বে চিপস", 3)).toBe(45);
+  });
+
+  it("summarizes itemized opening stock and combines with later purchases using Moving Weighted Average", () => {
+    const osChips: ExpenseRecord = {
+      id: "STI-1",
+      description: buildPurchaseNote("প্রাণ", "বোম্বে চিপস", 20, 10, 15, 300),
+      amount: 200,
+      date: "2026-12-01",
+      time: "09:00:00",
+      operator: "অ্যাডমিন",
+      created_at: "2026-12-01T09:00:00.000Z",
+      updated_at: "2026-12-01T09:00:00.000Z",
+    };
+    const osCake: ExpenseRecord = {
+      id: "STI-2",
+      description: buildPurchaseNote("অলিম্পিক", "কেক", 10, 12, 20, 200),
+      amount: 120,
+      date: "2026-12-01",
+      time: "09:05:00",
+      operator: "অ্যাডমিন",
+      created_at: "2026-12-01T09:05:00.000Z",
+      updated_at: "2026-12-01T09:05:00.000Z",
+    };
+
+    const summary = summarizeOpeningStockItems([osChips, osCake]);
+    expect(summary.totalQty).toBe(30);
+    expect(summary.totalCost).toBe(320);
+    expect(summary.totalMrp).toBe(500);
+
+    // 1) Opening stock alone auto-fills cost & selling price
+    let catalog = buildProductCatalog([], [osChips, osCake]);
+    expect(lookupAutoCost(catalog, "বোম্বে চিপস", 1)).toBe(10);
+    expect(lookupAutoSalePrice(catalog, "বোম্বে চিপস", 1)).toBe(15);
+
+    // 2) Opening stock (20 @ 200 = 10/pc) + later purchase (10 @ 130 = 13/pc) => 330/30 = 11.00/pc
+    const pLater: TransactionRecord = {
+      id: "P10",
+      date: "2026-12-05",
+      time: "10:00:00",
+      type: "PURCHASE",
+      amount: 130,
+      serial_no: 0,
+      notes: buildPurchaseNote("প্রাণ", "বোম্বে চিপস", 10, 13, 15, 150),
+      created_at: "2026-12-05T10:00:00.000Z",
+      updated_at: "2026-12-05T10:00:00.000Z",
+    };
+    catalog = buildProductCatalog([pLater], [osChips]);
+    expect(catalog[0].stockQty).toBe(30);
+    expect(catalog[0].avgUnitCost).toBe(11);
+    expect(lookupAutoCost(catalog, "বোম্বে চিপস", 3)).toBe(33);
+
+    // 3) Opening (20 @ 200) -> sale (5 pcs => 15 pcs / 150 left) -> purchase (10 @ 130) => 280/25 = 11.20/pc
+    const sEarly: TransactionRecord = {
+      id: "S1",
+      date: "2026-12-03",
+      time: "12:00:00",
+      type: "SALE",
+      amount: 75,
+      serial_no: 1,
+      notes: buildSaleNote(1, "বোম্বে চিপস", 50, 5),
+      created_at: "2026-12-03T12:00:00.000Z",
+      updated_at: "2026-12-03T12:00:00.000Z",
+    };
+    catalog = buildProductCatalog([sEarly, pLater], [osChips]);
+    expect(catalog[0].stockQty).toBe(25);
+    expect(catalog[0].avgUnitCost).toBe(11.2);
   });
 });

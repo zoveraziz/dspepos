@@ -5,7 +5,7 @@ import { sheets_v4 } from "googleapis";
 import { getSheetsClient } from "./auth";
 import { TABS, EXPENSE_COLUMNS as C, EXPENSE_HEADER_ROW, CASH_HEADER_ROW } from "./schema";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
-import { cleanExpenseText, entryKind, KIND_LABEL, isCashSummaryId, type CashEntryKind } from "../expense";
+import { cleanExpenseText, MAX_EXPENSE_DESC_LENGTH, MAX_STOCK_ITEM_DESC_LENGTH, entryKind, KIND_LABEL, isCashSummaryId, type CashEntryKind } from "../expense";
 
 export interface ExpenseServerRecord {
   id: string;
@@ -231,7 +231,7 @@ function parseRows(values: unknown[][] | null | undefined): ExpenseRow[] {
       rowNumber: idx + 2,
       record: {
         id,
-        description: cleanExpenseText(r[C.DESC - 1]),
+        description: cleanExpenseText(r[C.DESC - 1], entryKind(id) === "STOCK_ITEM" ? MAX_STOCK_ITEM_DESC_LENGTH : MAX_EXPENSE_DESC_LENGTH),
         amount,
         date: normalizeDate(r[C.DATE - 1], id),
         time: normalizeTime(r[C.TIME - 1]),
@@ -328,7 +328,7 @@ async function applyMutations(
     if (existing || m.action !== "INSERT" || deletedInBatch.has(id)) continue;
     const p = m.payload as Record<string, unknown>;
     const amount = parseAmount(p.amount);
-    const description = cleanExpenseText(p.description);
+    const description = cleanExpenseText(p.description, entryKind(id) === "STOCK_ITEM" ? MAX_STOCK_ITEM_DESC_LENGTH : MAX_EXPENSE_DESC_LENGTH);
     if (!(amount > 0) || !description) continue;
     const rec: ExpenseServerRecord = {
       id,

@@ -7,6 +7,7 @@ export interface FeatureFlags {
   counter_product_name: boolean;
   counter_cost_price: boolean;
   purchase_itemized: boolean;
+  opening_stock_itemized: boolean;
   [key: string]: boolean;
 }
 
@@ -25,6 +26,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   counter_product_name: false,
   counter_cost_price: false,
   purchase_itemized: false,
+  opening_stock_itemized: false,
 };
 
 /**
@@ -125,6 +127,16 @@ export const COUNTER_OPTION_DEFINITIONS: FeatureDefinition[] = [
     labelEn: "Itemized Purchase & Auto Cost",
     descBn: "বাই-ডিফল্ট OFF — ON করলে মাল ক্রয়ে পণ্য, পিস ও দর দিয়ে সেলে অটো গড় ক্রয়মূল্য বসবে",
     descEn: "Default OFF — turn ON for itemized purchase entry & auto weighted-average cost on counter",
+    category: "core",
+    defaultOn: false,
+  },
+  {
+    key: "opening_stock_itemized",
+    icon: "📋",
+    labelBn: "স্টক বিবরণ (মাস শুরুর স্টক তালিকা)",
+    labelEn: "Itemized Opening Stock (MRP & Cost)",
+    descBn: "বাই-ডিফল্ট OFF — ON করলে মাস শুরুর স্টকে এমআরপি ও ক্রয়মূল্য এবং পণ্যভিত্তিক স্টক বিবরণ দেখাবে",
+    descEn: "Default OFF — turn ON for MRP & Cost split and itemized opening stock list",
     category: "core",
     defaultOn: false,
   },

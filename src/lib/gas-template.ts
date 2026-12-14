@@ -214,7 +214,8 @@ function ensureSheets(ss) {
         ["মাল্টি-কাউন্টার (অ্যাড-অন ৩)", "OFF", "addon_multi_counter", "নতুন মডিউল (ডিফল্ট OFF) — বড় শোরুমে ON লিখুন"],
         ["সেল কাউন্টারে পণ্যের নাম", "OFF", "counter_product_name", "বাই-ডিফল্ট OFF — ON করলে পণ্যের নাম লেখা ও পরে যোগ করা যাবে"],
         ["সেল কাউন্টারে পণ্যের ক্রয়মূল্য", "OFF", "counter_cost_price", "বাই-ডিফল্ট OFF — ON করলে ক্রয়মূল্য লেখা যাবে; লাভ শুধু অ্যাডমিন দেখবে"],
-        ["পণ্যভিত্তিক মাল ক্রয় (অটো ক্রয়মূল্য)", "OFF", "purchase_itemized", "বাই-ডিফল্ট OFF — ON করলে মাল ক্রয়ে পণ্য, পিস ও দর দিয়ে সেলে অটো গড় ক্রয়মূল্য বসবে"]
+        ["পণ্যভিত্তিক মাল ক্রয় (অটো ক্রয়মূল্য)", "OFF", "purchase_itemized", "বাই-ডিফল্ট OFF — ON করলে মাল ক্রয়ে পণ্য, পিস ও দর দিয়ে সেলে অটো গড় ক্রয়মূল্য বসবে"],
+        ["স্টক বিবরণ (মাস শুরুর স্টক তালিকা)", "OFF", "opening_stock_itemized", "বাই-ডিফল্ট OFF — ON করলে মাস শুরুর স্টকে এমআরপি ও ক্রয়মূল্য এবং পণ্যভিত্তিক স্টক বিবরণ দেখাবে"]
       ];
       settingsSheet.getRange(7, 1, defaultFeatureRows.length, 4).setValues(defaultFeatureRows);
       settingsSheet.getRange(7, 1, defaultFeatureRows.length, 1).setFontWeight("bold").setFontSize(10).setBackground("#f1f5f9").setVerticalAlignment("middle");
@@ -272,7 +273,8 @@ function readFeatureFlags(settingsSheet) {
     addon_multi_counter: false,
     counter_product_name: false,
     counter_cost_price: false,
-    purchase_itemized: false
+    purchase_itemized: false,
+    opening_stock_itemized: false
   };
   try {
     if (settingsSheet) {

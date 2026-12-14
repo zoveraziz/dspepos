@@ -1,9 +1,9 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement, DueRecord, ExpenseRecord } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
-import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId, buildReceivables, recvIdOfPayment, recvPaymentId } from "../expense";
+import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, MAX_EXPENSE_DESC_LENGTH, MAX_STOCK_ITEM_DESC_LENGTH, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId, buildReceivables, recvIdOfPayment, recvPaymentId } from "../expense";
 import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
-import { buildSaleNote, parseSaleMeta, saleProfit, cleanProductName, parseCostPrice, parseQuantity } from "../sale-meta";
+import { buildSaleNote, parseSaleMeta, parsePurchaseMeta, saleProfit, cleanProductName, parseCostPrice, parseQuantity } from "../sale-meta";
 
 class DatabaseManager {
   private worker: Worker | null = null;
@@ -557,7 +557,7 @@ class DatabaseManager {
     idOverride?: string
   ): Promise<ExpenseRecord | null> {
     return this.serialize(async () => {
-      const desc = cleanExpenseText(description);
+      const desc = cleanExpenseText(description, kind === "STOCK_ITEM" ? MAX_STOCK_ITEM_DESC_LENGTH : MAX_EXPENSE_DESC_LENGTH);
       const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
       if (!desc || !Number.isFinite(amt) || amt <= 0) return null;
       const nowIso = this.nextTimestamp();
@@ -635,6 +635,10 @@ class DatabaseManager {
     for (const o of old) await this.deleteExpense(o.id);
     if (amt === 0) return null;
     return this.addCashEntry("STOCK", "শুরুর স্টক MRP", amt, operator);
+  }
+
+  async addOpeningStockItem(description: string, totalCost: number, operator: string = "অ্যাডমিন"): Promise<ExpenseRecord | null> {
+    return this.addCashEntry("STOCK_ITEM", description, totalCost, operator);
   }
 
   // All expenses, newest first.
@@ -1023,7 +1027,7 @@ class DatabaseManager {
 
   // Google Sheets Style Combined Daily/Monthly Table:
   // [তারিখ, শুরুর স্টক (৳), মাল ক্রয় (৳), মোট স্টক (৳), মাল বিক্রি (৳), অবশিষ্ট স্টক (৳)]
-  async getDailySummaries(openingStock: number = 0): Promise<DailySummaryRow[]> {
+  async getDailySummaries(openingStock: number = 0, openingStockCost: number = 0): Promise<DailySummaryRow[]> {
     const all = await this.query<TransactionRecord>(
       "SELECT * FROM transactions WHERE is_deleted = 0 ORDER BY date ASC, created_at ASC"
     );
@@ -1031,20 +1035,27 @@ class DatabaseManager {
     const activeRecords = all.filter((r) => !r.is_deleted);
 
     // Group by Date
-    const dateMap = new Map<string, { purchase: number; sale: number; count: number; profit: number; profitCount: number }>();
+    const dateMap = new Map<string, { purchase: number; purchaseMrp: number; sale: number; saleCost: number; count: number; profit: number; profitCount: number }>();
 
     activeRecords.forEach((r) => {
       const d = r.date;
       if (!dateMap.has(d)) {
-        dateMap.set(d, { purchase: 0, sale: 0, count: 0, profit: 0, profitCount: 0 });
+        dateMap.set(d, { purchase: 0, purchaseMrp: 0, sale: 0, saleCost: 0, count: 0, profit: 0, profitCount: 0 });
       }
       const item = dateMap.get(d)!;
       if (r.type === "PURCHASE") {
         item.purchase += r.amount;
+        const pm = parsePurchaseMeta(r.notes, r.amount);
+        const pMrp = pm.totalSalePrice !== null ? pm.totalSalePrice : (pm.qty && pm.unitSalePrice !== null ? pm.qty * pm.unitSalePrice : r.amount);
+        item.purchaseMrp += pMrp;
       } else if (r.type === "SALE") {
         item.sale += r.amount;
         item.count += 1;
-        const p = saleProfit(r.amount, parseSaleMeta(r.notes).costPrice);
+        const sm = parseSaleMeta(r.notes);
+        if (sm.costPrice !== null) {
+          item.saleCost += sm.costPrice;
+        }
+        const p = saleProfit(r.amount, sm.costPrice);
         if (p !== null) {
           item.profit += p;
           item.profitCount += 1;
@@ -1055,12 +1066,15 @@ class DatabaseManager {
     // Ensure today's date is always included in the ledger so "Today" filter and daily ledger always display today's row
     const todayStr = this.getTodayDateString();
     if (!dateMap.has(todayStr)) {
-      dateMap.set(todayStr, { purchase: 0, sale: 0, count: 0, profit: 0, profitCount: 0 });
+      dateMap.set(todayStr, { purchase: 0, purchaseMrp: 0, sale: 0, saleCost: 0, count: 0, profit: 0, profitCount: 0 });
     }
 
     // Sort Dates Ascending to calculate running cumulative stock starting from Month's Opening Stock
+    const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
     const sortedDates = Array.from(dateMap.keys()).sort();
     let cumulativeStock = Math.max(0, Number(openingStock) || 0);
+    let cumulativeMrp = Math.max(0, Number(openingStock) || 0);
+    let cumulativeCost = Math.max(0, Number(openingStockCost) || 0);
     const result: DailySummaryRow[] = [];
 
     sortedDates.forEach((date) => {
@@ -1069,6 +1083,16 @@ class DatabaseManager {
       const dayTotalStock = dayOpening + data.purchase;
       const dayRemaining = dayTotalStock - data.sale;
       cumulativeStock = dayRemaining;
+
+      const dayOpeningMrp = round2(cumulativeMrp);
+      const dayOpeningCost = round2(cumulativeCost);
+      const dayTotalStockMrp = round2(dayOpeningMrp + data.purchaseMrp);
+      const dayTotalStockCost = round2(dayOpeningCost + data.purchase);
+      const dayRemainingMrp = round2(dayTotalStockMrp - data.sale);
+      const dayRemainingCost = round2(dayTotalStockCost - data.saleCost);
+      cumulativeMrp = dayRemainingMrp;
+      cumulativeCost = dayRemainingCost;
+
       result.push({
         date,
         opening_stock: dayOpening,
@@ -1077,8 +1101,16 @@ class DatabaseManager {
         total_sale: data.sale,
         remaining_stock: dayRemaining,
         sales_count: data.count,
-        total_profit: Math.round((data.profit + Number.EPSILON) * 100) / 100,
+        total_profit: round2(data.profit),
         profit_entries_count: data.profitCount,
+        opening_stock_mrp: dayOpeningMrp,
+        opening_stock_cost: dayOpeningCost,
+        total_purchase_mrp: round2(data.purchaseMrp),
+        total_stock_mrp: dayTotalStockMrp,
+        total_stock_cost: dayTotalStockCost,
+        total_sale_cost: round2(data.saleCost),
+        remaining_stock_mrp: dayRemainingMrp,
+        remaining_stock_cost: dayRemainingCost,
       });
     });
 

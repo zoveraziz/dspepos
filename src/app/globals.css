@@ -3828,8 +3828,20 @@ span.mobile-only {
 
 @media (min-width: 640px) {
   .purchase-itemized-grid {
-    grid-template-columns: 1.5fr 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.form-input-readonly-auto {
+  border-style: dashed !important;
+  background-color: rgba(16, 185, 129, 0.08) !important;
+  cursor: default;
+}
+
+[data-theme="light"] .form-input-readonly-auto {
+  background-color: #ecfdf5 !important;
+  border-color: #6ee7b7 !important;
+  color: #065f46 !important;
 }
 
 [data-theme="light"] .pos-meta-input {
@@ -3913,4 +3925,195 @@ span.mobile-only {
   background: #dcfce7;
   color: #166534;
   border-color: #86efac;
+}
+
+.cash-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin: 2.4rem 0 1.25rem;
+}
+
+.cash-section-divider-line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(245, 158, 11, 0.45), transparent);
+}
+
+.cash-section-divider-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  padding: 0.32rem 0.9rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+[data-theme="light"] .cash-section-divider-label {
+  color: #b45309;
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+/* Opening Stock MRP/Cost Split & Modal */
+.opening-stock-split {
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  margin-top: 0.35rem;
+}
+
+.opening-stock-split-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.opening-stock-split-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.opening-stock-split-val-mrp {
+  font-weight: 800;
+  font-size: 1rem;
+  color: #818cf8;
+}
+
+.opening-stock-split-val-cost {
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: #fbbf24;
+}
+
+[data-theme="light"] .opening-stock-split-val-mrp {
+  color: #4f46e5;
+}
+
+[data-theme="light"] .opening-stock-split-val-cost {
+  color: #b45309;
+}
+
+.btn-opening-stock-details {
+  margin-top: 0.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.42rem 0.7rem;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #e0e7ff;
+  background: rgba(99, 102, 241, 0.22);
+  border: 1px solid rgba(129, 140, 248, 0.45);
+  transition: all 0.16s ease;
+}
+
+.btn-opening-stock-details:hover {
+  background: rgba(99, 102, 241, 0.35);
+}
+
+[data-theme="light"] .btn-opening-stock-details {
+  color: #3730a3;
+  background: #eef2ff;
+  border-color: #a5b4fc;
+}
+
+.opening-stock-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.3rem;
+  height: 1.3rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: rgba(99, 102, 241, 0.45);
+  color: #fff;
+}
+
+[data-theme="light"] .opening-stock-count-pill {
+  background: #4f46e5;
+  color: #fff;
+}
+
+.opening-stock-modal-card {
+  width: min(960px, 95vw) !important;
+  max-width: 95vw !important;
+  border-color: rgba(99, 102, 241, 0.55) !important;
+}
+
+.opening-stock-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+}
+
+.opening-stock-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.36rem 0.75rem;
+  border-radius: 9px;
+  font-size: 0.82rem;
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+}
+
+.opening-stock-summary-pill-cost {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #93c5fd;
+}
+
+.opening-stock-summary-pill-mrp {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+[data-theme="light"] .opening-stock-summary-pill {
+  background: #f1f5f9;
+  color: #1e293b;
+  border-color: #cbd5e1;
+}
+
+[data-theme="light"] .opening-stock-summary-pill-cost {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #93c5fd;
+}
+
+[data-theme="light"] .opening-stock-summary-pill-mrp {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #6ee7b7;
+}
+
+.opening-stock-form-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.7rem;
+  margin-top: 0.9rem;
+}
+
+@media (max-width: 768px) {
+  .opening-stock-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.form-input-readonly {
+  opacity: 0.82;
+  cursor: default;
 }

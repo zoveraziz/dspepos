@@ -165,29 +165,68 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     expect(q('[data-testid="toggle-purchase-itemized"]')!.getAttribute("data-feature-state")).toBe("ON");
     await act(async () => { root.unmount(); });
 
-    // 2. Manager opens মাল ক্রয় এন্ট্রি and enters 3 batches of বোম্বে চিপস: 10@10, 10@8, 10@13 (avg = 10.3333...)
+    // 2. Manager opens মাল ক্রয় এন্ট্রি:
+    //    First checks 48 pcs, total cost 480 => unit cost auto-fills "10", unit sale 15 => total sale auto-fills "720"
+    //    Then enters the 3 batches of বোম্বে চিপস: 10 pcs @ total 100 (10/pc), 10 @ 80 (8/pc), 10 @ 130 (13/pc) (avg = 10.3333...)
     sessionStorage.setItem("dsp_session_role", "manager");
     root = await mount();
     await click(byText("button.tab-btn", "মাল ক্রয়")!);
 
-    const batches: [string, string, string][] = [
-      ["10", "10", "100"],
-      ["10", "8", "80"],
-      ["10", "13", "130"],
+    // Verify wholesale 48-piece auto calculation on another item ("কেক")
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-product-name-input"]')!, "কেক");
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-qty-input"]')!, "48");
+    await setValue(document.querySelector<HTMLInputElement>('main input[type="number"][required]')!, "480");
+    const unitCostElCheck = q<HTMLInputElement>('[data-testid="purchase-unit-cost-input"]')!;
+    expect(unitCostElCheck.readOnly).toBe(true);
+    expect(unitCostElCheck.value).toBe("10");
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-unit-sale-input"]')!, "15");
+    const totalSaleElCheck = q<HTMLInputElement>('[data-testid="purchase-total-sale-input"]')!;
+    expect(totalSaleElCheck.readOnly).toBe(true);
+    expect(totalSaleElCheck.value).toBe("720");
+    await submit(document.querySelector<HTMLInputElement>('main input[type="number"][required]')!.closest("form")!);
+
+    // Verify organized 9-column purchase table renders date, product, qty, unit cost, total cost, unit sale, total sale & company
+    const purHeads = Array.from(document.querySelectorAll('[data-testid="purchases-table"] thead th')).map((h) => (h.textContent || "").trim());
+    expect(purHeads).toEqual([
+      "তারিখ ও সময়",
+      "পণ্যের নাম",
+      "পরিমাণ (পিস)",
+      "প্রতি পিস ক্রয় (৳)",
+      "মোট ক্রয় (৳)",
+      "প্রতি পিস বিক্রয় (৳)",
+      "মোট বিক্রয় (৳)",
+      "কোম্পানির নাম",
+      "অ্যাকশন",
+    ]);
+    const cakeRowText = byText('[data-testid="purchases-table"] tbody tr', "কেক")!.textContent || "";
+    expect(cakeRowText).toContain("48");
+    expect(cakeRowText).toContain("10");
+    expect(cakeRowText).toContain("480");
+    expect(cakeRowText).toContain("15");
+    expect(cakeRowText).toContain("720");
+
+    const batches: [string, string, string, string][] = [
+      ["10", "100", "10", "150"],
+      ["10", "80", "8", "150"],
+      ["10", "130", "13", "150"],
     ];
-    for (const [qty, unit, expectedTotal] of batches) {
+    for (const [qty, totalCost, expectedUnitCost, expectedTotalSale] of batches) {
       const prodEl = q<HTMLInputElement>('[data-testid="purchase-product-name-input"]')!;
       const qtyEl = q<HTMLInputElement>('[data-testid="purchase-qty-input"]')!;
-      const unitEl = q<HTMLInputElement>('[data-testid="purchase-unit-cost-input"]')!;
       const totalEl = document.querySelector<HTMLInputElement>('main input[type="number"][required]')!;
+      const unitCostEl = q<HTMLInputElement>('[data-testid="purchase-unit-cost-input"]')!;
+      const unitSaleEl = q<HTMLInputElement>('[data-testid="purchase-unit-sale-input"]')!;
+      const totalSaleEl = q<HTMLInputElement>('[data-testid="purchase-total-sale-input"]')!;
       await setValue(prodEl, "বোম্বে চিপস");
       await setValue(qtyEl, qty);
-      await setValue(unitEl, unit);
-      expect(totalEl.value).toBe(expectedTotal);
+      await setValue(totalEl, totalCost);
+      expect(unitCostEl.value).toBe(expectedUnitCost);
+      await setValue(unitSaleEl, "15");
+      expect(totalSaleEl.value).toBe(expectedTotalSale);
       await submit(totalEl.closest("form")!);
     }
 
-    // 3. Manager opens সেল কাউন্টার, types বোম্বে চিপস → cost auto-fills 10.33; sets qty 3 → cost auto-updates to 31
+    // 3. Manager opens সেল কাউন্টার, types বোম্বে চিপস → cost auto-fills 10.33 & sale auto-fills 15; sets qty 3 → cost auto-updates 31 & sale auto-updates 45
     await click(byText("button.tab-btn", "কাউন্টার")!);
     const saleProd = q<HTMLInputElement>('[data-testid="sale-product-name-input"]')!;
     const saleQty = q<HTMLInputElement>('[data-testid="sale-qty-input"]')!;
@@ -196,16 +235,26 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
 
     await setValue(saleProd, "বোম্বে চিপস");
     expect(saleCost.value).toBe("10.33");
+    expect(saleAmt.value).toBe("15");
     await setValue(saleQty, "3");
     expect(saleCost.value).toBe("31");
-    await setValue(saleAmt, "45");
+    expect(saleAmt.value).toBe("45");
     await submit(saleAmt.closest("form")!);
 
-    // Manager sees ZERO profit figures anywhere
+    // Manager sees ZERO profit figures anywhere + organized 7-column table (no লাভ column)
     expect(q('[data-testid="counter-admin-today-profit"]')).toBeNull();
     expect(q('[data-testid="sale-row-profit"]')).toBeNull();
-    expect(document.body.textContent).toContain("বোম্বে চিপস");
-    expect(document.body.textContent).toContain("×3");
+    const mgrSalesHeaders = Array.from(document.querySelectorAll('[data-testid="today-sales-table"] thead th')).map((th) => th.textContent?.trim());
+    expect(mgrSalesHeaders).toHaveLength(7);
+    expect(mgrSalesHeaders.join("|")).not.toContain("লাভ");
+    expect(mgrSalesHeaders[2]).toContain("পণ্যের নাম");
+    expect(mgrSalesHeaders[3]).toContain("পরিমাণ");
+    expect(mgrSalesHeaders[4]).toContain("মোট ক্রয়");
+    const chipsSaleRowText = q('[data-testid="today-sales-table"] tbody tr')!.textContent || "";
+    expect(chipsSaleRowText).toContain("বোম্বে চিপস");
+    expect(chipsSaleRowText).toContain("3 পিস");
+    expect(chipsSaleRowText).toContain("31");
+    expect(chipsSaleRowText).toContain("45");
 
     // 4. Rush sale (15 taka, blank fields), then Manager adds বোম্বে চিপস in ✏️ modal → auto-fills cost
     await setValue(q<HTMLInputElement>("input.pos-amount-input")!, "15");
@@ -218,13 +267,141 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     await submit(q('[data-testid="sale-meta-modal"] form')!);
     await act(async () => { root.unmount(); });
 
-    // 5. Admin logs in → sees exact Profit (45 - 31 = 14) + (15 - 10.33 = 4.67) = 18.67
+    // 5. Admin logs in → sees 8-column table with লাভ (৳) + exact Profit (45 - 31 = 14) + (15 - 10.33 = 4.67) = 18.67
     sessionStorage.setItem("dsp_session_role", "admin");
     root = await mount();
+    const adminSalesHeaders = Array.from(document.querySelectorAll('[data-testid="today-sales-table"] thead th')).map((th) => th.textContent?.trim());
+    expect(adminSalesHeaders).toHaveLength(8);
+    expect(adminSalesHeaders[6]).toContain("লাভ (৳)");
+    const salesFooterText = q('[data-testid="today-sales-table"] tfoot')!.textContent || "";
+    expect(salesFooterText).toContain("সর্বমোট");
+    expect(salesFooterText).toContain("4 পিস");
+    expect(salesFooterText).toContain("18.67");
     expect(q('[data-testid="counter-admin-today-profit"]')!.textContent).toContain(formatCurrency(18.67, "en", { decimals: 2 }));
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
     expect(q('[data-testid="monthly-admin-profit-box"]')!.textContent).toContain(formatCurrency(18.67, "en", { decimals: 2 }));
 
     await act(async () => { root.unmount(); });
   });
+
+  it("Itemized Opening Stock (MRP + Cost + স্টক বিবরণ) updates Box 1, feeds Counter Moving Weighted Average with purchases, and keeps Manager view-only", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    localStorage.removeItem("dsp_feature_flags");
+
+    // 1. Admin enables opening_stock_itemized & purchase_itemized
+    sessionStorage.setItem("dsp_session_role", "admin");
+    let root = await mount();
+    await click(byText("button.tab-btn", "সিঙ্ক")!);
+    await click(q('[data-testid="toggle-opening-stock-itemized"]')!);
+    await click(q('[data-testid="toggle-purchase-itemized"]')!);
+    expect(q('[data-testid="toggle-opening-stock-itemized"]')!.getAttribute("data-feature-state")).toBe("ON");
+
+    // 2. Opens স্টক ও সামারি হিসাব → Box 1 shows MRP, Cost, and 📋 স্টক বিবরণ button
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("0");
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("0");
+    await click(q('[data-testid="opening-stock-details-btn"]')!);
+    expect(q('[data-testid="opening-stock-modal"]')).not.toBeNull();
+
+    // 3. Add বোম্বে চিপস (20 pcs, total cost 200 -> unit cost 10, unit sale 15 -> total MRP 300, প্রাণ)
+    await setValue(q<HTMLInputElement>('[data-testid="os-product-name-input"]')!, "বোম্বে চিপস");
+    await setValue(q<HTMLInputElement>('[data-testid="os-qty-input"]')!, "20");
+    await setValue(q<HTMLInputElement>('[data-testid="os-total-cost-input"]')!, "200");
+    expect(q<HTMLInputElement>('[data-testid="os-unit-cost-input"]')!.value).toBe("10");
+    await setValue(q<HTMLInputElement>('[data-testid="os-unit-sale-input"]')!, "15");
+    expect(q<HTMLInputElement>('[data-testid="os-total-sale-input"]')!.value).toBe("300");
+    await setValue(q<HTMLInputElement>('[data-testid="os-supplier-input"]')!, "প্রাণ");
+    await submit(q<HTMLFormElement>('[data-testid="opening-stock-form"]')!);
+
+    // 4. Add কেক (10 pcs, total cost 120 -> unit cost 12, unit sale 20 -> total MRP 200, অলিম্পিক)
+    await setValue(q<HTMLInputElement>('[data-testid="os-product-name-input"]')!, "কেক");
+    await setValue(q<HTMLInputElement>('[data-testid="os-qty-input"]')!, "10");
+    await setValue(q<HTMLInputElement>('[data-testid="os-total-cost-input"]')!, "120");
+    expect(q<HTMLInputElement>('[data-testid="os-unit-cost-input"]')!.value).toBe("12");
+    await setValue(q<HTMLInputElement>('[data-testid="os-unit-sale-input"]')!, "20");
+    expect(q<HTMLInputElement>('[data-testid="os-total-sale-input"]')!.value).toBe("200");
+    await setValue(q<HTMLInputElement>('[data-testid="os-supplier-input"]')!, "অলিম্পিক");
+    await submit(q<HTMLFormElement>('[data-testid="opening-stock-form"]')!);
+
+    const osTableText = q('[data-testid="opening-stock-table"]')!.textContent || "";
+    expect(osTableText).toContain("বোম্বে চিপস");
+    expect(osTableText).toContain("কেক");
+    expect(osTableText).toContain("30 পিস");
+    expect(osTableText).toContain("320");
+    expect(osTableText).toContain("500");
+
+    // Close modal & check Box 1 MRP = 500, Cost = 320
+    await click(q('[data-testid="opening-stock-modal"] .modal-close-btn')!);
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("500");
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("320");
+
+    // 5. Add a new purchase of বোম্বে চিপস: 10 pcs @ total 130 (13/pc), unit sale 15 => combined avg = (200+130)/(20+10) = 11/pc
+    await click(byText("button.tab-btn", "মাল ক্রয়")!);
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-product-name-input"]')!, "বোম্বে চিপস");
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-qty-input"]')!, "10");
+    await setValue(document.querySelector<HTMLInputElement>('main input[type="number"][required]')!, "130");
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-unit-sale-input"]')!, "15");
+    await submit(document.querySelector<HTMLInputElement>('main input[type="number"][required]')!.closest("form")!);
+    await act(async () => { root.unmount(); });
+
+    // 6. Manager opens স্টক ও সামারি হিসাব → sees ONLY MRP 500, ZERO buttons/inputs, NO cost, NO বিবরণ button
+    sessionStorage.setItem("dsp_session_role", "manager");
+    root = await mount();
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain("500");
+    expect(q('[data-testid="opening-stock-details-btn"]')).toBeNull();
+    expect(q('[data-testid="opening-stock-cost-value"]')).toBeNull();
+    const mainInteractive = document.querySelectorAll("main button, main input, main select, main textarea");
+    expect(mainInteractive.length).toBe(0);
+
+    // Manager uses সেল কাউন্টার with বোম্বে চিপস qty 3 → auto-fills combined weighted avg cost 33 (11*3) & sale 45 (15*3), submits sale
+    await click(byText("button.tab-btn", "কাউন্টার")!);
+    await setValue(q<HTMLInputElement>('[data-testid="sale-product-name-input"]')!, "বোম্বে চিপস");
+    expect(q<HTMLInputElement>('[data-testid="sale-cost-price-input"]')!.value).toBe("11");
+    await setValue(q<HTMLInputElement>('[data-testid="sale-qty-input"]')!, "3");
+    expect(q<HTMLInputElement>('[data-testid="sale-cost-price-input"]')!.value).toBe("33");
+    expect(q<HTMLInputElement>("input.pos-amount-input")!.value).toBe("45");
+    await submit(q<HTMLInputElement>("input.pos-amount-input")!.closest("form")!);
+
+    // Manager re-opens স্টক ও সামারি হিসাব → sees ONLY MRP across all 5 boxes (500, 150, 650, 45, 605), ZERO cost values & ZERO clickables
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain("500");
+    expect(q('[data-testid="monthly-purchase-mrp-value"]')!.textContent).toContain("150");
+    expect(q('[data-testid="monthly-total-stock-mrp-value"]')!.textContent).toContain("650");
+    expect(q('[data-testid="monthly-sale-mrp-value"]')!.textContent).toContain("45");
+    expect(q('[data-testid="monthly-remaining-mrp-value"]')!.textContent).toContain("605");
+    expect(q('[data-testid="monthly-purchase-cost-value"]')).toBeNull();
+    expect(q('[data-testid="monthly-total-stock-cost-value"]')).toBeNull();
+    expect(q('[data-testid="monthly-sale-cost-value"]')).toBeNull();
+    expect(q('[data-testid="monthly-remaining-cost-value"]')).toBeNull();
+    expect(document.querySelectorAll("main button, main input, main select, main textarea").length).toBe(0);
+    await act(async () => { root.unmount(); });
+
+    // 7. Admin opens স্টক ও সামারি হিসাব → verifies renamed Box 2 + MRP & Cost in ALL 5 boxes, then deletes কেক
+    sessionStorage.setItem("dsp_session_role", "admin");
+    root = await mount();
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="monthly-kpi-grid"]')!.textContent).toContain("মাসের সর্বমোট পণ্য ক্রয়");
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("500");
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("320");
+    expect(q('[data-testid="monthly-purchase-mrp-value"]')!.textContent).toContain("150");
+    expect(q('[data-testid="monthly-purchase-cost-value"]')!.textContent).toContain("130");
+    expect(q('[data-testid="monthly-total-stock-mrp-value"]')!.textContent).toContain("650");
+    expect(q('[data-testid="monthly-total-stock-cost-value"]')!.textContent).toContain("450");
+    expect(q('[data-testid="monthly-sale-mrp-value"]')!.textContent).toContain("45");
+    expect(q('[data-testid="monthly-sale-cost-value"]')!.textContent).toContain("33");
+    expect(q('[data-testid="monthly-remaining-mrp-value"]')!.textContent).toContain("605");
+    expect(q('[data-testid="monthly-remaining-cost-value"]')!.textContent).toContain("417");
+
+    await click(q('[data-testid="opening-stock-details-btn"]')!);
+    const deleteBtns = document.querySelectorAll<HTMLElement>('[data-testid="opening-stock-table"] button[data-action="delete-os-item"]');
+    expect(deleteBtns.length).toBe(2);
+    await click(deleteBtns[1]); // delete কেক
+    await click(q('[data-testid="opening-stock-modal"] .modal-close-btn')!);
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("300");
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("200");
+
+    await act(async () => { root.unmount(); });
+  }, 15000);
 });

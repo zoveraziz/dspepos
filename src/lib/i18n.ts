@@ -119,7 +119,7 @@ export const translations = {
     // Tab 2: Monthly Sheet
     openingStockTitle: "মাস শুরুর স্টক",
     monthlyTotalStockTitle: "সর্বমোট স্টক (শুরু + ক্রয়)",
-    monthlyPurchaseTitle: "মাসের সর্বমোট মাল ক্রয়",
+    monthlyPurchaseTitle: "মাসের সর্বমোট পণ্য ক্রয়",
     monthlySaleTitle: "মাসের মোট মাল বিক্রি",
     monthlyStockTitle: "অবশিষ্ট স্টক (মোট − বিক্রি)",
     ledgerTitle: "দৈনিক ক্রয়, বিক্রি ও অবশিষ্ট স্টক শিট",

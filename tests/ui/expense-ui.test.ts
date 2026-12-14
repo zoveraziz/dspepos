@@ -760,7 +760,7 @@ describe("স্টক ও সামারি হিসাব tab: unified 5-box
     expect(cards.length).toBe(5);
     expect(cards[0].textContent).toContain("মাস শুরুর স্টক");
     expect(cards[0].querySelector(".opening-stock-input")).not.toBeNull();
-    expect(cards[1].textContent).toContain("মাসের সর্বমোট মাল ক্রয়");
+    expect(cards[1].textContent).toContain("মাসের সর্বমোট পণ্য ক্রয়");
     expect(cards[2].textContent).toContain("সর্বমোট স্টক");
     expect(cards[3].textContent).toContain("মাসের মোট মাল বিক্রি");
     expect(cards[4].textContent).toContain("অবশিষ্ট স্টক");

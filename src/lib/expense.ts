@@ -3,13 +3,14 @@
 // the day's cash ("আজকের ক্যাশ").
 
 export const MAX_EXPENSE_DESC_LENGTH = 120;
+export const MAX_STOCK_ITEM_DESC_LENGTH = 260;
 
-export function cleanExpenseText(text: unknown): string {
+export function cleanExpenseText(text: unknown, maxLen: number = MAX_EXPENSE_DESC_LENGTH): string {
   return String(text ?? "")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, MAX_EXPENSE_DESC_LENGTH);
+    .slice(0, maxLen);
 }
 
 // One table / one Sheet tab holds four kinds of rows, told apart by the id prefix:
@@ -20,14 +21,15 @@ export function cleanExpenseText(text: unknown): string {
 // STOCK = the "শুরুর স্টক MRP" (opening stock) — kept here so it lives in the Google Sheet like everything else
 // RECV / RECV_PAY = "শুরুর পাওনা": money other people owe the shop at the start (e.g. 50,000 from Masud
 // Saheb) and what they paid back — part of the business's opening cash but not cash in hand yet.
-export type CashEntryKind = "EXPENSE" | "OUT" | "RETURN" | "OPENING" | "STOCK" | "RECV" | "RECV_PAY";
-export const KIND_PREFIX: Record<CashEntryKind, string> = { EXPENSE: "EXP-", OUT: "OUT-", RETURN: "RET-", OPENING: "OPN-", STOCK: "STK-", RECV: "RCV-", RECV_PAY: "RCP-" };
+export type CashEntryKind = "EXPENSE" | "OUT" | "RETURN" | "OPENING" | "STOCK" | "STOCK_ITEM" | "RECV" | "RECV_PAY";
+export const KIND_PREFIX: Record<CashEntryKind, string> = { EXPENSE: "EXP-", OUT: "OUT-", RETURN: "RET-", OPENING: "OPN-", STOCK: "STK-", STOCK_ITEM: "STI-", RECV: "RCV-", RECV_PAY: "RCP-" };
 export const KIND_LABEL: Record<CashEntryKind, string> = {
   EXPENSE: "খরচ",
   OUT: "ড্রয়ারের বাইরে",
   RETURN: "ড্রয়ারে ফেরত",
   OPENING: "শুরুর ক্যাশ",
   STOCK: "শুরুর স্টক",
+  STOCK_ITEM: "শুরুর স্টক পণ্য",
   RECV: "শুরুর পাওনা",
   RECV_PAY: "পাওনা আদায়",
 };

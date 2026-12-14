@@ -1,4 +1,4 @@
-import type { TransactionRecord } from "./db/types";
+import type { ExpenseRecord, TransactionRecord } from "./db/types";
 import { isDueNote } from "./due-ledger";
 import { toEnglishDigits } from "./i18n";
 
@@ -13,6 +13,8 @@ export interface PurchaseMeta {
   productName: string;
   qty: number | null;
   unitCost: number | null;
+  unitSalePrice: number | null;
+  totalSalePrice: number | null;
 }
 
 export interface ProductCatalogEntry {
@@ -21,6 +23,7 @@ export interface ProductCatalogEntry {
   avgUnitCost: number;
   exactUnitCost: number;
   lastUnitCost: number;
+  lastUnitSalePrice: number | null;
   stockQty: number;
   totalPurchasedQty: number;
   totalSoldQty: number;
@@ -29,6 +32,10 @@ export interface ProductCatalogEntry {
 const PRODUCT_PREFIX = "পণ্য:";
 const COST_PREFIX_RE = /^(?:ক্রয়|ক্রয়):/;
 const UNIT_COST_PREFIX = "দর:";
+const UNIT_SALE_PREFIX = "বিক্রয়দর:";
+const UNIT_SALE_PREFIX_RE = /^(?:বিক্রয়দর|বিক্রয়দর):/;
+const TOTAL_SALE_PREFIX = "মোটবিক্রয়:";
+const TOTAL_SALE_PREFIX_RE = /^(?:মোটবিক্রয়|মোটবিক্রয়):/;
 const QTY_PREFIX = "পিস:";
 const SUPPLIER_PREFIX = "কোম্পানি:";
 const MAX_PRODUCT_NAME_LENGTH = 80;
@@ -104,40 +111,54 @@ export function buildPurchaseNote(
   supplier?: string,
   productName?: string,
   qty?: number | null,
-  unitCost?: number | null
+  unitCost?: number | null,
+  unitSalePrice?: number | null,
+  totalSalePrice?: number | null
 ): string {
   const sup = cleanProductName(supplier);
   const prod = cleanProductName(productName);
   const q = parseQuantity(qty);
   const u = parseCostPrice(unitCost);
-  if (!prod && q === null && u === null) {
+  const uSale = parseCostPrice(unitSalePrice);
+  const tSale = parseCostPrice(totalSalePrice) ?? (q && uSale ? round2(q * uSale) : null);
+  if (!prod && q === null && u === null && uSale === null) {
     return sup || "DSP মাল ক্রয়";
   }
   const parts: string[] = [];
   if (prod) parts.push(`${PRODUCT_PREFIX} ${prod}`);
   if (q !== null) parts.push(`${QTY_PREFIX} ${q}`);
   if (u !== null) parts.push(`${UNIT_COST_PREFIX} ${u}`);
+  if (uSale !== null) parts.push(`${UNIT_SALE_PREFIX} ${uSale}`);
+  if (tSale !== null) parts.push(`${TOTAL_SALE_PREFIX} ${tSale}`);
   if (sup) parts.push(`${SUPPLIER_PREFIX} ${sup}`);
   return parts.join(" | ");
 }
 
 export function parsePurchaseMeta(notes: unknown, totalAmount?: number): PurchaseMeta {
   if (!notes || typeof notes !== "string") {
-    return { supplier: "", productName: "", qty: null, unitCost: null };
+    return { supplier: "", productName: "", qty: null, unitCost: null, unitSalePrice: null, totalSalePrice: null };
   }
   const trimmed = notes.trim();
   const hasStructured =
     trimmed.includes(PRODUCT_PREFIX) ||
     trimmed.includes(QTY_PREFIX) ||
     trimmed.includes(UNIT_COST_PREFIX) ||
+    UNIT_SALE_PREFIX_RE.test(trimmed) ||
+    trimmed.includes("বিক্রয়দর:") ||
+    trimmed.includes("বিক্রয়দর:") ||
+    TOTAL_SALE_PREFIX_RE.test(trimmed) ||
+    trimmed.includes("মোটবিক্রয়:") ||
+    trimmed.includes("মোটবিক্রয়:") ||
     trimmed.includes(SUPPLIER_PREFIX);
   if (!hasStructured) {
-    return { supplier: trimmed, productName: "", qty: null, unitCost: null };
+    return { supplier: trimmed, productName: "", qty: null, unitCost: null, unitSalePrice: null, totalSalePrice: null };
   }
   let supplier = "";
   let productName = "";
   let qty: number | null = null;
   let unitCost: number | null = null;
+  let unitSalePrice: number | null = null;
+  let totalSalePrice: number | null = null;
   for (const rawSeg of trimmed.split("|")) {
     const seg = rawSeg.trim();
     if (!seg) continue;
@@ -147,6 +168,10 @@ export function parsePurchaseMeta(notes: unknown, totalAmount?: number): Purchas
       qty = parseQuantity(seg.slice(QTY_PREFIX.length).trim());
     } else if (seg.startsWith(UNIT_COST_PREFIX)) {
       unitCost = parseCostPrice(seg.slice(UNIT_COST_PREFIX.length).trim());
+    } else if (UNIT_SALE_PREFIX_RE.test(seg)) {
+      unitSalePrice = parseCostPrice(seg.replace(UNIT_SALE_PREFIX_RE, "").trim());
+    } else if (TOTAL_SALE_PREFIX_RE.test(seg)) {
+      totalSalePrice = parseCostPrice(seg.replace(TOTAL_SALE_PREFIX_RE, "").trim());
     } else if (seg.startsWith(SUPPLIER_PREFIX)) {
       supplier = cleanProductName(seg.slice(SUPPLIER_PREFIX.length));
     }
@@ -154,18 +179,92 @@ export function parsePurchaseMeta(notes: unknown, totalAmount?: number): Purchas
   if (qty !== null && unitCost === null && totalAmount && totalAmount > 0) {
     unitCost = round2(totalAmount / qty);
   }
-  return { supplier, productName, qty, unitCost };
+  if (qty !== null && unitSalePrice !== null && totalSalePrice === null) {
+    totalSalePrice = round2(qty * unitSalePrice);
+  }
+  return { supplier, productName, qty, unitCost, unitSalePrice, totalSalePrice };
 }
 
 export function productCatalogKey(name: unknown): string {
   return cleanProductName(name).toLowerCase();
 }
 
-export function buildProductCatalog(transactions: TransactionRecord[]): ProductCatalogEntry[] {
+export interface OpeningStockItemView {
+  id: string;
+  date: string;
+  time: string;
+  productName: string;
+  qty: number;
+  totalCost: number;
+  unitCost: number;
+  unitSalePrice: number | null;
+  totalMrp: number;
+  supplier: string;
+  raw: ExpenseRecord;
+}
+
+export interface OpeningStockSummary {
+  items: OpeningStockItemView[];
+  totalQty: number;
+  totalCost: number;
+  totalMrp: number;
+}
+
+export function summarizeOpeningStockItems(records: ExpenseRecord[]): OpeningStockSummary {
+  let totalQty = 0;
+  let totalCost = 0;
+  let totalMrp = 0;
+  const items: OpeningStockItemView[] = (records || []).map((rec) => {
+    const pm = parsePurchaseMeta(rec.description, rec.amount);
+    const qty = pm.qty && pm.qty > 0 ? pm.qty : 1;
+    const rowCost = round2(Number(rec.amount) || 0);
+    const unitCost = pm.unitCost !== null ? pm.unitCost : (qty > 0 ? round2(rowCost / qty) : 0);
+    const unitSalePrice = pm.unitSalePrice;
+    const totalSale =
+      pm.totalSalePrice !== null
+        ? pm.totalSalePrice
+        : unitSalePrice !== null
+          ? round2(qty * unitSalePrice)
+          : 0;
+    totalQty += qty;
+    totalCost += rowCost;
+    totalMrp += totalSale;
+    return {
+      id: rec.id,
+      date: rec.date,
+      time: rec.time,
+      productName: pm.productName || rec.description,
+      qty,
+      totalCost: rowCost,
+      unitCost,
+      unitSalePrice,
+      totalMrp: totalSale,
+      supplier: pm.supplier,
+      raw: rec,
+    };
+  });
+  return {
+    items,
+    totalQty: round2(totalQty),
+    totalCost: round2(totalCost),
+    totalMrp: round2(totalMrp),
+  };
+}
+
+export function buildProductCatalog(
+  transactions: TransactionRecord[],
+  openingStockItems: ExpenseRecord[] = []
+): ProductCatalogEntry[] {
   const active = (transactions || []).filter((r) => !r.is_deleted);
   active.sort(
     (a, b) =>
       (a.date || "").localeCompare(b.date || "") ||
+      (a.created_at || "").localeCompare(b.created_at || "") ||
+      String(a.id).localeCompare(String(b.id))
+  );
+
+  const sortedOpening = [...(openingStockItems || [])].sort(
+    (a, b) =>
       (a.created_at || "").localeCompare(b.created_at || "") ||
       String(a.id).localeCompare(String(b.id))
   );
@@ -178,44 +277,57 @@ export function buildProductCatalog(transactions: TransactionRecord[]): ProductC
       stockValue: number;
       exactUnitCost: number;
       lastUnitCost: number;
+      lastUnitSalePrice: number | null;
       totalPurchasedQty: number;
       totalSoldQty: number;
     }
   >();
 
+  const applyPurchaseBatch = (rawNotes: unknown, totalAmount: number) => {
+    const pm = parsePurchaseMeta(rawNotes, totalAmount);
+    if (!pm.productName) return;
+    if (pm.unitCost === null && !(totalAmount > 0)) return;
+    const key = productCatalogKey(pm.productName);
+    if (!key) return;
+
+    const purchaseQty = pm.qty && pm.qty > 0 ? pm.qty : 1;
+    const unitCost = pm.unitCost !== null ? pm.unitCost : round2(totalAmount / purchaseQty);
+    const purchaseValue = totalAmount > 0 ? totalAmount : round2(purchaseQty * unitCost);
+
+    const cur = map.get(key) || {
+      name: pm.productName,
+      stockQty: 0,
+      stockValue: 0,
+      exactUnitCost: 0,
+      lastUnitCost: 0,
+      lastUnitSalePrice: null,
+      totalPurchasedQty: 0,
+      totalSoldQty: 0,
+    };
+    cur.name = pm.productName;
+    if (cur.stockQty <= 0) {
+      cur.stockQty = purchaseQty;
+      cur.stockValue = purchaseValue;
+    } else {
+      cur.stockQty = round2(cur.stockQty + purchaseQty);
+      cur.stockValue = round2(cur.stockValue + purchaseValue);
+    }
+    cur.exactUnitCost = cur.stockQty > 0 ? cur.stockValue / cur.stockQty : unitCost;
+    cur.lastUnitCost = unitCost;
+    if (pm.unitSalePrice !== null) {
+      cur.lastUnitSalePrice = pm.unitSalePrice;
+    }
+    cur.totalPurchasedQty = round2(cur.totalPurchasedQty + purchaseQty);
+    map.set(key, cur);
+  };
+
+  for (const os of sortedOpening) {
+    applyPurchaseBatch(os.description, os.amount);
+  }
+
   for (const r of active) {
     if (r.type === "PURCHASE") {
-      const pm = parsePurchaseMeta(r.notes, r.amount);
-      if (!pm.productName) continue;
-      if (pm.unitCost === null && !(r.amount > 0)) continue;
-      const key = productCatalogKey(pm.productName);
-      if (!key) continue;
-
-      const purchaseQty = pm.qty && pm.qty > 0 ? pm.qty : 1;
-      const unitCost = pm.unitCost !== null ? pm.unitCost : round2(r.amount / purchaseQty);
-      const purchaseValue = r.amount > 0 ? r.amount : round2(purchaseQty * unitCost);
-
-      const cur = map.get(key) || {
-        name: pm.productName,
-        stockQty: 0,
-        stockValue: 0,
-        exactUnitCost: 0,
-        lastUnitCost: 0,
-        totalPurchasedQty: 0,
-        totalSoldQty: 0,
-      };
-      cur.name = pm.productName;
-      if (cur.stockQty <= 0) {
-        cur.stockQty = purchaseQty;
-        cur.stockValue = purchaseValue;
-      } else {
-        cur.stockQty = round2(cur.stockQty + purchaseQty);
-        cur.stockValue = round2(cur.stockValue + purchaseValue);
-      }
-      cur.exactUnitCost = cur.stockQty > 0 ? cur.stockValue / cur.stockQty : unitCost;
-      cur.lastUnitCost = unitCost;
-      cur.totalPurchasedQty = round2(cur.totalPurchasedQty + purchaseQty);
-      map.set(key, cur);
+      applyPurchaseBatch(r.notes, r.amount);
     } else if (r.type === "SALE" && !isDueNote(r.notes)) {
       const sm = parseSaleMeta(r.notes);
       if (!sm.productName) continue;
@@ -242,6 +354,7 @@ export function buildProductCatalog(transactions: TransactionRecord[]): ProductC
       avgUnitCost: round2(e.exactUnitCost),
       exactUnitCost: e.exactUnitCost,
       lastUnitCost: e.lastUnitCost,
+      lastUnitSalePrice: e.lastUnitSalePrice,
       stockQty: e.stockQty,
       totalPurchasedQty: e.totalPurchasedQty,
       totalSoldQty: e.totalSoldQty,
@@ -260,6 +373,19 @@ export function lookupAutoCost(
   if (!entry || !(entry.exactUnitCost > 0)) return null;
   const q = qty > 0 ? qty : 1;
   return round2(entry.exactUnitCost * q);
+}
+
+export function lookupAutoSalePrice(
+  catalog: ProductCatalogEntry[],
+  productName: string,
+  qty: number = 1
+): number | null {
+  const key = productCatalogKey(productName);
+  if (!key) return null;
+  const entry = catalog.find((c) => c.key === key);
+  if (!entry || entry.lastUnitSalePrice === null || !(entry.lastUnitSalePrice > 0)) return null;
+  const q = qty > 0 ? qty : 1;
+  return round2(entry.lastUnitSalePrice * q);
 }
 
 export function saleProfit(saleAmount: number, costPrice: number | null): number | null {

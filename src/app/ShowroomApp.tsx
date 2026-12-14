@@ -24,8 +24,11 @@ import {
   parseQuantity,
   buildPurchaseNote,
   parsePurchaseMeta,
+  cleanProductName,
+  summarizeOpeningStockItems,
   buildProductCatalog,
   lookupAutoCost,
+  lookupAutoSalePrice,
   ProductCatalogEntry,
 } from "@/lib/sale-meta";
 import {
@@ -55,12 +58,25 @@ export default function ShowroomApp() {
   // until someone dismissed the native dialog.
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
+  const toastTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const lastDateRef = useRef<string>(dbManager.getTodayDateString());
   const [, setDayRolloverTick] = useState<number>(0);
+  useEffect(() => {
+    return () => {
+      toastTimersRef.current.forEach(clearTimeout);
+      toastTimersRef.current = [];
+    };
+  }, []);
   const showToast = (message: string, kind: ToastItem["kind"] = "info") => {
     const id = ++toastIdRef.current;
     setToasts((prev) => [...prev, { id, message, kind }]);
-    setTimeout(() => setToasts((prev) => prev.filter((tItem) => tItem.id !== id)), kind === "error" ? 5000 : 3000);
+    const timer = setTimeout(() => {
+      toastTimersRef.current = toastTimersRef.current.filter((tRef) => tRef !== timer);
+      if (typeof window !== "undefined") {
+        setToasts((prev) => prev.filter((tItem) => tItem.id !== id));
+      }
+    }, kind === "error" ? 5000 : 3000);
+    toastTimersRef.current.push(timer);
   };
 
   // Language & Digit Mode State
@@ -207,6 +223,26 @@ export default function ShowroomApp() {
 
   // Month's Opening Stock (মাসের শুরুর স্টক)
   const [openingStock, setOpeningStock] = useState<number>(0);
+  const [openingStockCost, setOpeningStockCost] = useState<number>(0);
+  const openingStockCostRef = useRef<number>(0);
+  const [monthlyKpiSplit, setMonthlyKpiSplit] = useState({
+    purchaseMrp: 0,
+    purchaseCost: 0,
+    totalStockMrp: 0,
+    totalStockCost: 0,
+    saleMrp: 0,
+    saleCost: 0,
+    remainingMrp: 0,
+    remainingCost: 0,
+  });
+  const [openingStockItems, setOpeningStockItems] = useState<ExpenseRecord[]>([]);
+  const [showOpeningStockModal, setShowOpeningStockModal] = useState(false);
+  const [osProductName, setOsProductName] = useState("");
+  const [osQty, setOsQty] = useState("");
+  const [osTotalCost, setOsTotalCost] = useState("");
+  const [osUnitSalePrice, setOsUnitSalePrice] = useState("");
+  const [osSupplier, setOsSupplier] = useState("");
+  const [isSavingOsItem, setIsSavingOsItem] = useState(false);
   const openingStockRef = useRef<number>(0);
   const stockMigratingRef = useRef(false);
   const openingStockInputRef = useRef<HTMLInputElement>(null);
@@ -233,12 +269,15 @@ export default function ShowroomApp() {
   const saleQtyInputRef = useRef<HTMLInputElement>(null);
   const saleCostPriceInputRef = useRef<HTMLInputElement>(null);
   const saleCostManualRef = useRef<boolean>(false);
+  const saleAmountManualRef = useRef<boolean>(false);
   const autoPrintCheckboxRef = useRef<HTMLInputElement>(null);
   const purchaseAmountInputRef = useRef<HTMLInputElement>(null);
   const purchaseNotesInputRef = useRef<HTMLInputElement>(null);
   const purchaseProductNameInputRef = useRef<HTMLInputElement>(null);
   const purchaseQtyInputRef = useRef<HTMLInputElement>(null);
   const purchaseUnitCostInputRef = useRef<HTMLInputElement>(null);
+  const purchaseUnitSaleInputRef = useRef<HTMLInputElement>(null);
+  const purchaseTotalSaleInputRef = useRef<HTMLInputElement>(null);
 
   // Live Summary Badge Display Refs (Direct DOM updates)
   const liveTodaySaleRef = useRef<HTMLDivElement>(null);
@@ -255,8 +294,15 @@ export default function ShowroomApp() {
 
   // Tables
   const todaySalesTableBodyRef = useRef<HTMLTableSectionElement>(null);
+  const salesGrandQtyRef = useRef<HTMLTableCellElement>(null);
+  const salesGrandCostRef = useRef<HTMLTableCellElement>(null);
+  const salesGrandAmountRef = useRef<HTMLTableCellElement>(null);
+  const salesGrandProfitRef = useRef<HTMLTableCellElement>(null);
   const monthlyTableBodyRef = useRef<HTMLTableSectionElement>(null);
   const purchasesTableBodyRef = useRef<HTMLTableSectionElement>(null);
+  const purchaseGrandQtyRef = useRef<HTMLTableCellElement>(null);
+  const purchaseGrandCostRef = useRef<HTMLTableCellElement>(null);
+  const purchaseGrandSaleRef = useRef<HTMLTableCellElement>(null);
   const gasUrlInputRef = useRef<HTMLInputElement>(null);
 
   // In-memory cache for fast search & offline access
@@ -554,6 +600,7 @@ export default function ShowroomApp() {
   useEffect(() => {
     featureFlagsRef.current = featureFlags;
     renderTodaySales(todaySalesCacheRef.current);
+    renderTodayPurchases(todayPurchasesCacheRef.current);
     applyMonthlyFilterAndRender();
   }, [featureFlags]);
 
@@ -803,8 +850,13 @@ export default function ShowroomApp() {
           }
         }
       }
-      const stockValue = stockRow ? stockRow.amount : 0;
-      const summaries = await dbManager.getDailySummaries(stockValue);
+      const stockItems = expenseRows
+        .filter((x) => entryKind(x.id) === "STOCK_ITEM")
+        .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+      const osSummary = summarizeOpeningStockItems(stockItems);
+      const stockValue = stockItems.length > 0 ? osSummary.totalMrp : (stockRow ? stockRow.amount : 0);
+      const stockCostValue = stockItems.length > 0 ? osSummary.totalCost : 0;
+      const summaries = await dbManager.getDailySummaries(stockValue, stockCostValue);
 
       // a newer refresh has started meanwhile: its result is fresher, drop this one
       if (seq !== refreshSeqRef.current) return;
@@ -812,11 +864,14 @@ export default function ShowroomApp() {
 
       // ---- apply everything together ----
       openingStockRef.current = stockValue;
+      openingStockCostRef.current = stockCostValue;
       setOpeningStock(stockValue);
+      setOpeningStockCost(stockCostValue);
+      setOpeningStockItems(stockItems);
       setDueEntries(dues);
       setExpenseEntries(expenseRows);
 
-      const catalog = buildProductCatalog(allTx);
+      const catalog = buildProductCatalog(allTx, stockItems);
       productCatalogRef.current = catalog;
       setProductCatalog(catalog);
 
@@ -871,6 +926,15 @@ export default function ShowroomApp() {
     const flagsCur = featureFlagsRef.current;
     const roleCur = userRoleRef.current;
 
+    const showProductCol = Boolean(flagsCur.counter_product_name || flagsCur.purchase_itemized);
+    const showQtyCol = Boolean(flagsCur.purchase_itemized);
+    const showCostCol = Boolean(flagsCur.counter_cost_price || flagsCur.purchase_itemized);
+    const showProfitCol = roleCur === "admin" && showCostCol;
+    const isEnhanced = showProductCol || showCostCol;
+    const colCount = isEnhanced
+      ? 5 + (showQtyCol ? 1 : 0) + (showCostCol ? 1 : 0) + (showProfitCol ? 1 : 0)
+      : 5;
+
     let todayProfitTotal = 0;
     let todayProfitCount = 0;
     sales.forEach((s) => {
@@ -882,15 +946,16 @@ export default function ShowroomApp() {
         todayProfitCount += 1;
       }
     });
+    const roundedProfitTotal = Math.round((todayProfitTotal + Number.EPSILON) * 100) / 100;
     setTodayAdminProfit({
-      total: Math.round((todayProfitTotal + Number.EPSILON) * 100) / 100,
+      total: roundedProfitTotal,
       count: todayProfitCount,
     });
 
     if (sales.length === 0) {
       todaySalesTableBodyRef.current.innerHTML = `
         <tr>
-          <td colspan="5" class="text-center py-10">
+          <td colspan="${colCount}" class="text-center py-10">
             <div class="empty-state-box">
               <div class="empty-state-icon">☀️</div>
               <div class="empty-state-title">${tCur.emptySalesTitle}</div>
@@ -899,6 +964,13 @@ export default function ShowroomApp() {
           </td>
         </tr>
       `;
+      if (salesGrandQtyRef.current) salesGrandQtyRef.current.textContent = "—";
+      if (salesGrandCostRef.current) salesGrandCostRef.current.textContent = "—";
+      if (salesGrandAmountRef.current) salesGrandAmountRef.current.textContent = formatCurrency(0, curDigits, { decimals: 2 });
+      if (salesGrandProfitRef.current) {
+        salesGrandProfitRef.current.textContent = "—";
+        salesGrandProfitRef.current.className = "font-bold text-slate-400";
+      }
       return;
     }
 
@@ -906,6 +978,10 @@ export default function ShowroomApp() {
     const reversed = [...sales].reverse();
 
     const canDelete = roleCur === "admin";
+    let sumQty = 0;
+    let sumCost = 0;
+    let hasCostTotal = false;
+    let sumAmount = 0;
 
     reversed.forEach((s) => {
       const tr = document.createElement("tr");
@@ -914,44 +990,26 @@ export default function ShowroomApp() {
       }
       const serialDisplay = formatDigitString(s.serial_no, curDigits);
       const timeDisplay = formatDigitString(s.time, curDigits);
+      const dateDisplay = formatLedgerDate(s.date, curDigits);
       const due = isDueNote(s.notes);
       const meta = due ? { productName: "", costPrice: null, quantity: 1 } : parseSaleMeta(s.notes);
       const effectiveFlags = {
-        counter_product_name: Boolean(flagsCur.counter_product_name || flagsCur.purchase_itemized),
-        counter_cost_price: Boolean(flagsCur.counter_cost_price || flagsCur.purchase_itemized),
+        counter_product_name: showProductCol,
+        counter_cost_price: showCostCol,
       };
-
-      let descHtml = "";
-      if (due) {
-        descHtml = `📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})`;
-      } else {
-        const qtyBadge = meta.quantity > 1 ? ` <span class="sale-chip-cost">×${formatDigitString(meta.quantity, curDigits)}</span>` : "";
-        const mainTitle = meta.productName
-          ? `🏷️ ${escapeHtml(meta.productName)}${qtyBadge}`
-          : `${tCur.customerPrefix} #${serialDisplay}${qtyBadge}`;
-        const chips: string[] = [];
-        if (meta.costPrice !== null && (roleCur === "admin" || (roleCur === "manager" && effectiveFlags.counter_cost_price))) {
-          chips.push(`<span class="sale-chip-cost">${curLang === "en" ? "Cost" : "ক্রয়"}: ${formatCurrency(meta.costPrice, curDigits, { decimals: 2 })}</span>`);
-        }
-        if (roleCur === "admin" && meta.costPrice !== null) {
-          const p = saleProfit(s.amount, meta.costPrice);
-          if (p !== null) {
-            const sign = p >= 0 ? "+" : "";
-            const cls = p >= 0 ? "sale-chip-profit-pos" : "sale-chip-profit-neg";
-            chips.push(`<span class="${cls}" data-testid="sale-row-profit">${curLang === "en" ? "Profit" : "লাভ"}: ${sign}${formatCurrency(p, curDigits, { decimals: 2 })}</span>`);
-          }
-        }
-        descHtml = chips.length > 0 ? `${mainTitle}<div class="sale-meta-chips">${chips.join("")}</div>` : mainTitle;
-      }
-
       const amountDisplay = formatCurrency(s.amount, curDigits, { decimals: 2 });
       const perms = due ? { canOpen: false } : canEditSaleMeta(roleCur, meta, effectiveFlags);
 
-      tr.innerHTML = `
-        <td class="font-bold text-amber-400">#${serialDisplay}</td>
-        <td class="text-slate-300">${timeDisplay}</td>
-        <td class="font-medium text-white">${descHtml}</td>
-        <td class="amount-sale">${amountDisplay}</td>
+      if (!due) {
+        sumQty += meta.quantity;
+        if (meta.costPrice !== null) {
+          sumCost += meta.costPrice;
+          hasCostTotal = true;
+        }
+      }
+      sumAmount += s.amount || 0;
+
+      const actionsHtml = `
         <td class="text-right">
           ${perms.canOpen ? `
             <button data-action="edit-meta" data-id="${s.id}" class="btn-table-action mr-1.5" title="${curLang === "en" ? "Add/Edit product & cost" : "পণ্যের নাম ও ক্রয়মূল্য লিখুন"}">
@@ -968,10 +1026,116 @@ export default function ShowroomApp() {
           ` : ""}
         </td>
       `;
+
+      if (isEnhanced) {
+        let productCellHtml = "";
+        if (due) {
+          productCellHtml = `<td class="font-medium text-white">📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})</td>`;
+        } else if (meta.productName) {
+          const qtyInline = !showQtyCol && meta.quantity > 1
+            ? ` <span class="sale-chip-cost">×${formatDigitString(meta.quantity, curDigits)}</span>`
+            : "";
+          productCellHtml = `<td class="font-medium text-white">🏷️ ${escapeHtml(meta.productName)}${qtyInline}</td>`;
+        } else {
+          const qtyInline = !showQtyCol && meta.quantity > 1
+            ? ` <span class="sale-chip-cost">×${formatDigitString(meta.quantity, curDigits)}</span>`
+            : "";
+          productCellHtml = `<td class="text-slate-400">${tCur.customerPrefix} #${serialDisplay}${qtyInline}</td>`;
+        }
+
+        const qtyCellHtml = showQtyCol
+          ? `<td class="font-semibold text-slate-200">${due ? "—" : `${formatDigitString(meta.quantity, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}`}</td>`
+          : "";
+
+        const costCellHtml = showCostCol
+          ? `<td class="font-bold text-amber-300">${!due && meta.costPrice !== null ? formatCurrency(meta.costPrice, curDigits, { decimals: 2 }) : "—"}</td>`
+          : "";
+
+        let profitCellHtml = "";
+        if (showProfitCol) {
+          const p = !due ? saleProfit(s.amount, meta.costPrice) : null;
+          if (p !== null) {
+            const sign = p >= 0 ? "+" : "";
+            const cls = p >= 0 ? "text-emerald-400" : "text-rose-400";
+            profitCellHtml = `<td class="font-bold ${cls}" data-testid="sale-row-profit">${sign}${formatCurrency(p, curDigits, { decimals: 2 })}</td>`;
+          } else {
+            profitCellHtml = `<td class="text-slate-500">—</td>`;
+          }
+        }
+
+        tr.innerHTML = `
+          <td class="font-bold text-amber-400">#${serialDisplay}</td>
+          <td class="text-slate-300">
+            <div class="font-semibold text-slate-200">${dateDisplay}</div>
+            <div class="text-xs text-slate-400">${timeDisplay}</div>
+          </td>
+          ${productCellHtml}
+          ${qtyCellHtml}
+          ${costCellHtml}
+          <td class="amount-sale">${amountDisplay}</td>
+          ${profitCellHtml}
+          ${actionsHtml}
+        `;
+      } else {
+        let descHtml = "";
+        if (due) {
+          descHtml = `📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})`;
+        } else {
+          const qtyBadge = meta.quantity > 1 ? ` <span class="sale-chip-cost">×${formatDigitString(meta.quantity, curDigits)}</span>` : "";
+          const mainTitle = meta.productName
+            ? `🏷️ ${escapeHtml(meta.productName)}${qtyBadge}`
+            : `${tCur.customerPrefix} #${serialDisplay}${qtyBadge}`;
+          const chips: string[] = [];
+          if (meta.costPrice !== null && roleCur === "admin") {
+            chips.push(`<span class="sale-chip-cost">${curLang === "en" ? "Cost" : "ক্রয়"}: ${formatCurrency(meta.costPrice, curDigits, { decimals: 2 })}</span>`);
+          }
+          if (roleCur === "admin" && meta.costPrice !== null) {
+            const p = saleProfit(s.amount, meta.costPrice);
+            if (p !== null) {
+              const sign = p >= 0 ? "+" : "";
+              const cls = p >= 0 ? "sale-chip-profit-pos" : "sale-chip-profit-neg";
+              chips.push(`<span class="${cls}" data-testid="sale-row-profit">${curLang === "en" ? "Profit" : "লাভ"}: ${sign}${formatCurrency(p, curDigits, { decimals: 2 })}</span>`);
+            }
+          }
+          descHtml = chips.length > 0 ? `${mainTitle}<div class="sale-meta-chips">${chips.join("")}</div>` : mainTitle;
+        }
+
+        tr.innerHTML = `
+          <td class="font-bold text-amber-400">#${serialDisplay}</td>
+          <td class="text-slate-300">${timeDisplay}</td>
+          <td class="font-medium text-white">${descHtml}</td>
+          <td class="amount-sale">${amountDisplay}</td>
+          ${actionsHtml}
+        `;
+      }
+
       fragment.appendChild(tr);
     });
 
     todaySalesTableBodyRef.current.replaceChildren(fragment);
+
+    if (salesGrandQtyRef.current) {
+      salesGrandQtyRef.current.textContent =
+        sumQty > 0 ? `${formatDigitString(Math.round((sumQty + Number.EPSILON) * 100) / 100, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}` : "—";
+    }
+    if (salesGrandCostRef.current) {
+      salesGrandCostRef.current.textContent = hasCostTotal
+        ? formatCurrency(Math.round((sumCost + Number.EPSILON) * 100) / 100, curDigits, { decimals: 2 })
+        : "—";
+    }
+    if (salesGrandAmountRef.current) {
+      salesGrandAmountRef.current.textContent = formatCurrency(Math.round((sumAmount + Number.EPSILON) * 100) / 100, curDigits, { decimals: 2 });
+    }
+    if (salesGrandProfitRef.current) {
+      if (todayProfitCount > 0) {
+        const sign = roundedProfitTotal >= 0 ? "+" : "";
+        salesGrandProfitRef.current.textContent = `${sign}${formatCurrency(roundedProfitTotal, curDigits, { decimals: 2 })}`;
+        salesGrandProfitRef.current.className = `font-bold ${roundedProfitTotal >= 0 ? "text-emerald-400" : "text-rose-400"}`;
+      } else {
+        salesGrandProfitRef.current.textContent = "—";
+        salesGrandProfitRef.current.className = "font-bold text-slate-400";
+      }
+    }
   };
 
   // Effect to re-filter and re-render monthly summaries when filter states change
@@ -984,7 +1148,6 @@ export default function ShowroomApp() {
   }, [dateFilterPreset, customFromDate, customToDate, ledgerSearch]);
 
   const applyMonthlyFilterAndRender = () => {
-    if (!monthlyTableBodyRef.current) return;
     const allRows = rawMonthlySummariesRef.current || [];
 
     const todayStr = dbManager.getTodayDateString();
@@ -1044,7 +1207,9 @@ export default function ShowroomApp() {
     filteredMonthlySummariesRef.current = filtered;
 
     let totalFilteredPurchase = 0;
+    let totalFilteredPurchaseMrp = 0;
     let totalFilteredSale = 0;
+    let totalFilteredSaleCost = 0;
     let totalFilteredCust = 0;
     let totalFilteredExpense = 0;
     let totalFilteredProfit = 0;
@@ -1052,7 +1217,9 @@ export default function ShowroomApp() {
 
     filtered.forEach((row) => {
       totalFilteredPurchase += row.total_purchase;
+      totalFilteredPurchaseMrp += row.total_purchase_mrp ?? row.total_purchase;
       totalFilteredSale += row.total_sale;
+      totalFilteredSaleCost += row.total_sale_cost ?? 0;
       totalFilteredCust += row.sales_count;
       totalFilteredExpense += row.total_expense || 0;
       totalFilteredProfit += row.total_profit || 0;
@@ -1071,8 +1238,9 @@ export default function ShowroomApp() {
       showCol: showAdminProfit,
     });
 
-    if (filtered.length === 0) {
-      monthlyTableBodyRef.current.innerHTML = `
+    if (monthlyTableBodyRef.current) {
+      if (filtered.length === 0) {
+        monthlyTableBodyRef.current.innerHTML = `
         <tr>
           <td colspan="${showAdminProfit ? 9 : 8}" class="text-center py-10">
             <div class="empty-state-box">
@@ -1083,27 +1251,27 @@ export default function ShowroomApp() {
           </td>
         </tr>
       `;
-    } else {
-      const fragment = document.createDocumentFragment();
-      filtered.forEach((row) => {
-        const tr = document.createElement("tr");
-        const isPositive = row.remaining_stock >= 0;
+      } else {
+        const fragment = document.createDocumentFragment();
+        filtered.forEach((row) => {
+          const tr = document.createElement("tr");
+          const isPositive = row.remaining_stock >= 0;
 
-        const dateStr = formatLedgerDate(row.date, curDigits);
-        const openingStr = formatCurrency(row.opening_stock || 0, curDigits, { decimals: 2 });
-        const purchaseStr = formatCurrency(row.total_purchase, curDigits, { decimals: 2 });
-        const totalStockStr = formatCurrency(row.total_stock || 0, curDigits, { decimals: 2 });
-        const saleStr = formatCurrency(row.total_sale, curDigits, { decimals: 2 });
-        const stockStr = formatCurrency(row.remaining_stock, curDigits, { decimals: 2 });
-        const custStr = formatCustomerCount(row.sales_count, curDigits, curLang);
-        const expenseStr = formatCurrency(row.total_expense || 0, curDigits, { decimals: 2 });
-        const rowProfit = row.total_profit || 0;
-        const hasProfit = (row.profit_entries_count || 0) > 0;
-        const profitCellHtml = showAdminProfit
-          ? `<td class="ledger-cell-profit" style="color:${hasProfit ? (rowProfit >= 0 ? "#34d399" : "#f87171") : "var(--text-muted)"};font-weight:700;">${hasProfit ? formatCurrency(rowProfit, curDigits, { decimals: 2 }) : "—"}</td>`
-          : "";
+          const dateStr = formatLedgerDate(row.date, curDigits);
+          const openingStr = formatCurrency(row.opening_stock || 0, curDigits, { decimals: 2 });
+          const purchaseStr = formatCurrency(row.total_purchase, curDigits, { decimals: 2 });
+          const totalStockStr = formatCurrency(row.total_stock || 0, curDigits, { decimals: 2 });
+          const saleStr = formatCurrency(row.total_sale, curDigits, { decimals: 2 });
+          const stockStr = formatCurrency(row.remaining_stock, curDigits, { decimals: 2 });
+          const custStr = formatCustomerCount(row.sales_count, curDigits, curLang);
+          const expenseStr = formatCurrency(row.total_expense || 0, curDigits, { decimals: 2 });
+          const rowProfit = row.total_profit || 0;
+          const hasProfit = (row.profit_entries_count || 0) > 0;
+          const profitCellHtml = showAdminProfit
+            ? `<td class="ledger-cell-profit" style="color:${hasProfit ? (rowProfit >= 0 ? "#34d399" : "#f87171") : "var(--text-muted)"};font-weight:700;">${hasProfit ? formatCurrency(rowProfit, curDigits, { decimals: 2 }) : "—"}</td>`
+            : "";
 
-        tr.innerHTML = `
+          tr.innerHTML = `
           <td class="ledger-cell-date">${dateStr}</td>
           <td class="ledger-cell-opening">${openingStr}</td>
           <td class="ledger-cell-purchase">${purchaseStr}</td>
@@ -1116,9 +1284,10 @@ export default function ShowroomApp() {
           <td class="ledger-cell-expense" style="color:#fb923c;font-weight:600;">${expenseStr}</td>
           ${profitCellHtml}
         `;
-        fragment.appendChild(tr);
-      });
-      monthlyTableBodyRef.current.replaceChildren(fragment);
+          fragment.appendChild(tr);
+        });
+        monthlyTableBodyRef.current.replaceChildren(fragment);
+      }
     }
 
     const periodOpeningStock = filtered.length > 0
@@ -1126,6 +1295,26 @@ export default function ShowroomApp() {
       : openingStockRef.current;
     const periodTotalStock = periodOpeningStock + totalFilteredPurchase;
     const netBalance = periodTotalStock - totalFilteredSale;
+
+    const round2Val = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const periodOpeningMrp = filtered.length > 0
+      ? (filtered[filtered.length - 1].opening_stock_mrp ?? openingStockRef.current)
+      : openingStockRef.current;
+    const periodOpeningCost = filtered.length > 0
+      ? (filtered[filtered.length - 1].opening_stock_cost ?? openingStockCostRef.current)
+      : openingStockCostRef.current;
+    const periodTotalStockMrp = round2Val(periodOpeningMrp + totalFilteredPurchaseMrp);
+    const periodTotalStockCost = round2Val(periodOpeningCost + totalFilteredPurchase);
+    setMonthlyKpiSplit({
+      purchaseMrp: round2Val(totalFilteredPurchaseMrp),
+      purchaseCost: round2Val(totalFilteredPurchase),
+      totalStockMrp: periodTotalStockMrp,
+      totalStockCost: periodTotalStockCost,
+      saleMrp: round2Val(totalFilteredSale),
+      saleCost: round2Val(totalFilteredSaleCost),
+      remainingMrp: round2Val(periodTotalStockMrp - totalFilteredSale),
+      remainingCost: round2Val(periodTotalStockCost - totalFilteredSaleCost),
+    });
 
     if (monthlyTotalPurchaseRef.current) monthlyTotalPurchaseRef.current.textContent = formatCurrency(totalFilteredPurchase, curDigits);
     if (monthlyTotalStockRef.current) monthlyTotalStockRef.current.textContent = formatCurrency(periodTotalStock, curDigits);
@@ -1153,6 +1342,49 @@ export default function ShowroomApp() {
     syncEngine.triggerSync();
     setOpeningStockSaved(true);
     setTimeout(() => setOpeningStockSaved(false), 2500);
+  };
+
+  const handleAddOpeningStockItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current !== "admin" || isSavingOsItem) return;
+    const prodName = cleanProductName(osProductName);
+    const qty = parseQuantity(osQty);
+    const totalCost = parseCostPrice(osTotalCost);
+    const unitSale = parseCostPrice(osUnitSalePrice);
+    if (!prodName || qty === null || totalCost === null || unitSale === null) {
+      showToast(
+        uiLang === "en"
+          ? "Please enter product name, quantity, total cost, and unit MRP."
+          : "অনুগ্রহ করে পণ্যের নাম, পরিমাণ, মোট ক্রয়মূল্য ও প্রতি পিস বিক্রয়মূল্য লিখুন।",
+        "error"
+      );
+      return;
+    }
+    const unitCost = Math.round((totalCost / qty + Number.EPSILON) * 100) / 100;
+    const totalSale = Math.round((qty * unitSale + Number.EPSILON) * 100) / 100;
+    const note = buildPurchaseNote(osSupplier, prodName, qty, unitCost, unitSale, totalSale);
+    setIsSavingOsItem(true);
+    try {
+      await dbManager.addOpeningStockItem(note, totalCost, "অ্যাডমিন");
+      setOsProductName("");
+      setOsQty("");
+      setOsTotalCost("");
+      setOsUnitSalePrice("");
+      setOsSupplier("");
+      await refreshAllData();
+      syncEngine.triggerSync();
+      showToast(uiLang === "en" ? "Added to opening stock" : "✓ শুরুর স্টকে পণ্য যুক্ত হয়েছে!", "success");
+    } finally {
+      setIsSavingOsItem(false);
+    }
+  };
+
+  const handleDeleteOpeningStockItem = async (id: string) => {
+    if (userRoleRef.current !== "admin") return;
+    await dbManager.deleteExpense(id);
+    await refreshAllData();
+    syncEngine.triggerSync();
+    showToast(uiLang === "en" ? "Removed from opening stock" : "শুরুর স্টক থেকে পণ্য মুছে ফেলা হয়েছে।", "info");
   };
 
   // Render Monthly Combined Table (শুরুর স্টক | ক্রয় | মোট স্টক | বিক্রি | অবশিষ্ট স্টক)
@@ -1256,11 +1488,12 @@ export default function ShowroomApp() {
     const curDigits = digitModeRef.current;
     const curLang = uiLangRef.current;
     const tCur = translations[curLang];
+    const isItemized = Boolean(featureFlagsRef.current.purchase_itemized);
 
     if (purchases.length === 0) {
       purchasesTableBodyRef.current.innerHTML = `
         <tr>
-          <td colspan="4" class="text-center py-10">
+          <td colspan="${isItemized ? 9 : 4}" class="text-center py-10">
             <div class="empty-state-box">
               <div class="empty-state-icon">📦</div>
               <div class="empty-state-title">${tCur.noPurchasesToday}</div>
@@ -1269,45 +1502,107 @@ export default function ShowroomApp() {
           </td>
         </tr>
       `;
+      if (purchaseGrandQtyRef.current) purchaseGrandQtyRef.current.textContent = "—";
+      if (purchaseGrandCostRef.current) purchaseGrandCostRef.current.textContent = formatCurrency(0, curDigits, { decimals: 2 });
+      if (purchaseGrandSaleRef.current) purchaseGrandSaleRef.current.textContent = "—";
       return;
     }
 
     const fragment = document.createDocumentFragment();
     const canDelete = userRoleRef.current === "admin";
+    let sumQty = 0;
+    let sumCost = 0;
+    let sumSale = 0;
+    let hasSaleTotal = false;
+
     purchases.forEach((p) => {
       const tr = document.createElement("tr");
       const timeDisplay = formatDigitString(p.time, curDigits);
       const amountDisplay = formatCurrency(p.amount, curDigits, { decimals: 2 });
       const pm = parsePurchaseMeta(p.notes, p.amount);
-      let notesDisplay = "";
-      if (pm.productName) {
-        const chips: string[] = [];
-        if (pm.qty !== null && pm.unitCost !== null) {
-          chips.push(`<span class="sale-chip-cost">${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"} × ${formatCurrency(pm.unitCost, curDigits, { decimals: 2 })}</span>`);
-        } else if (pm.qty !== null) {
-          chips.push(`<span class="sale-chip-cost">${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}</span>`);
-        }
-        if (pm.supplier) {
-          chips.push(`<span class="sale-chip-cost">🏢 ${escapeHtml(pm.supplier)}</span>`);
-        }
-        notesDisplay = `🏷️ ${escapeHtml(pm.productName)}${chips.length ? `<div class="sale-meta-chips">${chips.join("")}</div>` : ""}`;
-      } else {
-        notesDisplay = escapeHtml(p.notes || tCur.defaultPurchaseNote);
-      }
 
-      tr.innerHTML = `
-        <td class="text-slate-300">${timeDisplay}</td>
-        <td class="font-medium text-white">${notesDisplay}</td>
-        <td class="amount-purchase">${amountDisplay}</td>
-        <td class="text-right">
-          ${canDelete ? `
-            <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="মুছুন">🗑️</button>
-          ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
-        </td>
-      `;
+      if (isItemized) {
+        const dateDisplay = formatLedgerDate(p.date, curDigits);
+        const productDisplay = pm.productName
+          ? `🏷️ ${escapeHtml(pm.productName)}`
+          : escapeHtml(p.notes || tCur.defaultPurchaseNote);
+        const qtyDisplay = pm.qty !== null ? `${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}` : "—";
+        const unitCostDisplay = pm.unitCost !== null ? formatCurrency(pm.unitCost, curDigits, { decimals: 2 }) : "—";
+        const unitSaleDisplay = pm.unitSalePrice !== null ? formatCurrency(pm.unitSalePrice, curDigits, { decimals: 2 }) : "—";
+        const totalSaleDisplay = pm.totalSalePrice !== null ? formatCurrency(pm.totalSalePrice, curDigits, { decimals: 2 }) : "—";
+        const supplierDisplay = pm.supplier ? escapeHtml(pm.supplier) : "—";
+
+        sumQty += pm.qty || 0;
+        sumCost += p.amount || 0;
+        if (pm.totalSalePrice !== null) {
+          sumSale += pm.totalSalePrice;
+          hasSaleTotal = true;
+        }
+
+        tr.innerHTML = `
+          <td class="text-slate-300">
+            <div class="font-semibold text-slate-200">${dateDisplay}</div>
+            <div class="text-xs text-slate-400">${timeDisplay}</div>
+          </td>
+          <td class="font-medium text-white">${productDisplay}</td>
+          <td class="font-semibold text-slate-200">${qtyDisplay}</td>
+          <td class="font-bold text-amber-300">${unitCostDisplay}</td>
+          <td class="amount-purchase">${amountDisplay}</td>
+          <td class="font-bold text-emerald-300">${unitSaleDisplay}</td>
+          <td class="font-bold text-emerald-400">${totalSaleDisplay}</td>
+          <td class="text-slate-300">${supplierDisplay}</td>
+          <td class="text-right">
+            ${canDelete ? `
+              <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="মুছুন">🗑️</button>
+            ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
+          </td>
+        `;
+      } else {
+        let notesDisplay = "";
+        if (pm.productName) {
+          const chips: string[] = [];
+          if (pm.qty !== null && pm.unitCost !== null) {
+            chips.push(`<span class="sale-chip-cost">${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"} × ${formatCurrency(pm.unitCost, curDigits, { decimals: 2 })}</span>`);
+          } else if (pm.qty !== null) {
+            chips.push(`<span class="sale-chip-cost">${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}</span>`);
+          }
+          if (pm.unitSalePrice !== null) {
+            const saleTotalTxt = pm.totalSalePrice !== null ? ` (${curLang === "en" ? "Total" : "মোট"} ${formatCurrency(pm.totalSalePrice, curDigits, { decimals: 2 })})` : "";
+            chips.push(`<span class="sale-chip-profit-pos">${curLang === "en" ? "Sale" : "বিক্রয়"}: ${formatCurrency(pm.unitSalePrice, curDigits, { decimals: 2 })}/${curLang === "en" ? "pc" : "পিস"}${saleTotalTxt}</span>`);
+          }
+          if (pm.supplier) {
+            chips.push(`<span class="sale-chip-cost">🏢 ${escapeHtml(pm.supplier)}</span>`);
+          }
+          notesDisplay = `🏷️ ${escapeHtml(pm.productName)}${chips.length ? `<div class="sale-meta-chips">${chips.join("")}</div>` : ""}`;
+        } else {
+          notesDisplay = escapeHtml(p.notes || tCur.defaultPurchaseNote);
+        }
+
+        tr.innerHTML = `
+          <td class="text-slate-300">${timeDisplay}</td>
+          <td class="font-medium text-white">${notesDisplay}</td>
+          <td class="amount-purchase">${amountDisplay}</td>
+          <td class="text-right">
+            ${canDelete ? `
+              <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="মুছুন">🗑️</button>
+            ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
+          </td>
+        `;
+      }
       fragment.appendChild(tr);
     });
     purchasesTableBodyRef.current.replaceChildren(fragment);
+
+    if (purchaseGrandQtyRef.current) {
+      purchaseGrandQtyRef.current.textContent =
+        sumQty > 0 ? `${formatDigitString(Math.round((sumQty + Number.EPSILON) * 100) / 100, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}` : "—";
+    }
+    if (purchaseGrandCostRef.current) {
+      purchaseGrandCostRef.current.textContent = formatCurrency(sumCost, curDigits, { decimals: 2 });
+    }
+    if (purchaseGrandSaleRef.current) {
+      purchaseGrandSaleRef.current.textContent = hasSaleTotal ? formatCurrency(sumSale, curDigits, { decimals: 2 }) : "—";
+    }
   };
 
   // Synthesized Apple / Square style tactile cash register audio & haptic chime
@@ -1411,6 +1706,7 @@ export default function ShowroomApp() {
       if (saleQtyInputRef.current) saleQtyInputRef.current.value = "1";
       if (saleCostPriceInputRef.current) saleCostPriceInputRef.current.value = "";
       saleCostManualRef.current = false;
+      saleAmountManualRef.current = false;
       saleAmountInputRef.current.focus();
 
       await refreshAllData();
@@ -1786,13 +2082,23 @@ export default function ShowroomApp() {
     if (auto !== null && saleCostPriceInputRef.current && (force || !saleCostManualRef.current)) {
       saleCostPriceInputRef.current.value = String(auto);
     }
+    const autoSale = lookupAutoSalePrice(productCatalogRef.current, prod, qty);
+    if (autoSale !== null && saleAmountInputRef.current && !saleAmountManualRef.current) {
+      saleAmountInputRef.current.value = String(autoSale);
+    }
   };
 
-  const syncPurchaseTotalFromUnit = () => {
+  const recalcPurchaseDerivedFields = () => {
     const q = parseQuantity(purchaseQtyInputRef.current?.value);
-    const u = parseCostPrice(purchaseUnitCostInputRef.current?.value);
-    if (q && u && purchaseAmountInputRef.current) {
-      purchaseAmountInputRef.current.value = String(Math.round((q * u + Number.EPSILON) * 100) / 100);
+    const totalCost = parseCostPrice(purchaseAmountInputRef.current?.value);
+    if (purchaseUnitCostInputRef.current) {
+      purchaseUnitCostInputRef.current.value =
+        q && totalCost ? String(Math.round((totalCost / q + Number.EPSILON) * 100) / 100) : "";
+    }
+    const uSale = parseCostPrice(purchaseUnitSaleInputRef.current?.value);
+    if (purchaseTotalSaleInputRef.current) {
+      purchaseTotalSaleInputRef.current.value =
+        q && uSale ? String(Math.round((q * uSale + Number.EPSILON) * 100) / 100) : "";
     }
   };
 
@@ -1809,13 +2115,8 @@ export default function ShowroomApp() {
     const isItemized = Boolean(featureFlagsRef.current.purchase_itemized);
     const prodName = isItemized ? (purchaseProductNameInputRef.current?.value || "") : "";
     const qty = isItemized ? parseQuantity(purchaseQtyInputRef.current?.value) : null;
-    const unitCost = isItemized ? parseCostPrice(purchaseUnitCostInputRef.current?.value) : null;
     const supplierText = purchaseNotesInputRef.current?.value || "";
-
-    let amt = parseFloat(purchaseAmountInputRef.current.value);
-    if ((!amt || amt <= 0) && isItemized && qty && unitCost) {
-      amt = Math.round((qty * unitCost + Number.EPSILON) * 100) / 100;
-    }
+    const amt = parseFloat(purchaseAmountInputRef.current.value);
 
     if (!amt || amt <= 0) {
       purchaseAmountInputRef.current.focus();
@@ -1827,9 +2128,15 @@ export default function ShowroomApp() {
     }
 
     const derivedUnitCost =
-      unitCost !== null ? unitCost : qty && qty > 0 ? Math.round((amt / qty + Number.EPSILON) * 100) / 100 : null;
+      qty && qty > 0
+        ? Math.round((amt / qty + Number.EPSILON) * 100) / 100
+        : isItemized
+        ? parseCostPrice(purchaseUnitCostInputRef.current?.value)
+        : null;
+    const unitSale = isItemized ? parseCostPrice(purchaseUnitSaleInputRef.current?.value) : null;
+    const totalSale = qty && unitSale ? Math.round((qty * unitSale + Number.EPSILON) * 100) / 100 : null;
     const finalNotes = isItemized
-      ? buildPurchaseNote(supplierText, prodName, qty, derivedUnitCost)
+      ? buildPurchaseNote(supplierText, prodName, qty, derivedUnitCost, unitSale, totalSale)
       : supplierText;
 
     isSavingPurchaseRef.current = true;
@@ -1844,6 +2151,8 @@ export default function ShowroomApp() {
       if (purchaseProductNameInputRef.current) purchaseProductNameInputRef.current.value = "";
       if (purchaseQtyInputRef.current) purchaseQtyInputRef.current.value = "";
       if (purchaseUnitCostInputRef.current) purchaseUnitCostInputRef.current.value = "";
+      if (purchaseUnitSaleInputRef.current) purchaseUnitSaleInputRef.current.value = "";
+      if (purchaseTotalSaleInputRef.current) purchaseTotalSaleInputRef.current.value = "";
 
       await refreshAllData();
       syncEngine.triggerSync();
@@ -1970,7 +2279,11 @@ export default function ShowroomApp() {
         todaySalesCacheRef.current = [];
         todayPurchasesCacheRef.current = [];
         setOpeningStock(0);
+        setOpeningStockCost(0);
+        setOpeningStockItems([]);
+        setShowOpeningStockModal(false);
         openingStockRef.current = 0;
+        openingStockCostRef.current = 0;
         if (openingStockInputRef.current) openingStockInputRef.current.value = "";
         try {
           localStorage.removeItem("dsp_opening_stock");
@@ -2885,6 +3198,9 @@ export default function ShowroomApp() {
                       min="1"
                       disabled={userRole === "guest"}
                       readOnly={userRole === "guest"}
+                      onChange={(e) => {
+                        saleAmountManualRef.current = Boolean(e.target.value);
+                      }}
                       placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.counterPlaceholder}
                       className="pos-amount-input"
                       required
@@ -2960,36 +3276,70 @@ export default function ShowroomApp() {
             </div>
 
             {/* Today's Sales Table */}
-            <div className="table-card">
-              <div className="table-header">
-                <div>
-                  <h2 className="table-title">{t.tableSalesTitle}</h2>
-                </div>
-                {userRole === "admin" && (featureFlags.counter_cost_price || todayAdminProfit.count > 0) && (
-                  <div className="admin-profit-pill" data-testid="counter-admin-today-profit">
-                    <span>📈 {uiLang === "en" ? "Today's Profit (Admin)" : "আজকের মোট লাভ"}:</span>
-                    <b>{formatCurrency(todayAdminProfit.total, digitMode, { decimals: 2 })}</b>
+            {(() => {
+              const salesShowProductCol = Boolean(featureFlags.counter_product_name || featureFlags.purchase_itemized);
+              const salesShowQtyCol = Boolean(featureFlags.purchase_itemized);
+              const salesShowCostCol = Boolean(featureFlags.counter_cost_price || featureFlags.purchase_itemized);
+              const salesShowProfitCol = userRole === "admin" && salesShowCostCol;
+              const salesIsEnhanced = salesShowProductCol || salesShowCostCol;
+              return (
+                <div className="table-card">
+                  <div className="table-header">
+                    <div>
+                      <h2 className="table-title">{t.tableSalesTitle}</h2>
+                    </div>
+                    {userRole === "admin" && (salesShowCostCol || todayAdminProfit.count > 0) && (
+                      <div className="admin-profit-pill" data-testid="counter-admin-today-profit">
+                        <span>📈 {uiLang === "en" ? "Today's Profit (Admin)" : "আজকের মোট লাভ"}:</span>
+                        <b>{formatCurrency(todayAdminProfit.total, digitMode, { decimals: 2 })}</b>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
-              <div className="table-wrapper">
-                <table className="data-table" onClick={handleTableClick}>
-                  <thead>
-                    <tr>
-                      <th>{t.colSerial}</th>
-                      <th>{t.colTime}</th>
-                      <th>{t.colDesc}</th>
-                      <th>{t.colSaleAmount}</th>
-                      <th className="text-right">{t.colAction}</th>
-                    </tr>
-                  </thead>
-                  <tbody ref={todaySalesTableBodyRef}>
-                    {/* Populated directly without React VDOM re-renders */}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                  <div className="table-wrapper">
+                    <table className="data-table" data-testid="today-sales-table" onClick={handleTableClick}>
+                      <thead>
+                        {salesIsEnhanced ? (
+                          <tr>
+                            <th>{t.colSerial}</th>
+                            <th>{uiLang === "en" ? "Date & Time" : "তারিখ ও সময়"}</th>
+                            <th>{salesShowProductCol ? (uiLang === "en" ? "Product" : "পণ্যের নাম") : t.colDesc}</th>
+                            {salesShowQtyCol && <th>{uiLang === "en" ? "Qty (pcs)" : "পরিমাণ (পিস)"}</th>}
+                            {salesShowCostCol && <th>{uiLang === "en" ? "Total Cost (৳)" : "মোট ক্রয় (৳)"}</th>}
+                            <th>{t.colSaleAmount}</th>
+                            {salesShowProfitCol && <th>{uiLang === "en" ? "Profit (৳)" : "লাভ (৳)"}</th>}
+                            <th className="text-right">{t.colAction}</th>
+                          </tr>
+                        ) : (
+                          <tr>
+                            <th>{t.colSerial}</th>
+                            <th>{t.colTime}</th>
+                            <th>{t.colDesc}</th>
+                            <th>{t.colSaleAmount}</th>
+                            <th className="text-right">{t.colAction}</th>
+                          </tr>
+                        )}
+                      </thead>
+                      <tbody ref={todaySalesTableBodyRef}>
+                        {/* Populated directly without React VDOM re-renders */}
+                      </tbody>
+                      {salesIsEnhanced && (
+                        <tfoot>
+                          <tr className="ledger-footer-total">
+                            <td colSpan={3} className="text-white font-bold">{t.grandTotalLabel}</td>
+                            {salesShowQtyCol && <td ref={salesGrandQtyRef} className="font-bold text-slate-200">—</td>}
+                            {salesShowCostCol && <td ref={salesGrandCostRef} className="font-bold text-amber-300">—</td>}
+                            <td ref={salesGrandAmountRef} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                            {salesShowProfitCol && <td ref={salesGrandProfitRef} className="font-bold text-slate-400">—</td>}
+                            <td />
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -3179,10 +3529,48 @@ export default function ShowroomApp() {
               </div>
             )}
             <div className="monthly-kpi-grid" data-testid="monthly-kpi-grid">
-              {/* Box 1: মাস শুরুর স্টক (Admin sets & saves; Manager sees read-only amount only) */}
+              {/* Box 1: মাস শুরুর স্টক (Admin sets & saves; Manager sees read-only MRP amount only) */}
               <div className="monthly-kpi-card monthly-kpi-card-indigo" data-testid="monthly-opening-stock-card">
                 <div className="monthly-kpi-title">🏁 {t.openingStockTitle}</div>
-                {userRole === "admin" ? (
+                {featureFlags.opening_stock_itemized ? (
+                  userRole === "admin" ? (
+                    <div className="opening-stock-split">
+                      <div className="opening-stock-split-row">
+                        <span className="opening-stock-split-label">
+                          {uiLang === "en" ? "MRP Value:" : "এমআরপি মূল্যে:"}
+                        </span>
+                        <span className="opening-stock-split-val-mrp" data-testid="opening-stock-mrp-value">
+                          {formatCurrency(openingStock, digitMode, { decimals: 2 })}
+                        </span>
+                      </div>
+                      <div className="opening-stock-split-row">
+                        <span className="opening-stock-split-label">
+                          {uiLang === "en" ? "Cost Value:" : "ক্রয়মূল্যে:"}
+                        </span>
+                        <span className="opening-stock-split-val-cost" data-testid="opening-stock-cost-value">
+                          {formatCurrency(openingStockCost, digitMode, { decimals: 2 })}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="opening-stock-details-btn"
+                        onClick={() => setShowOpeningStockModal(true)}
+                        className="btn-opening-stock-details cursor-pointer"
+                      >
+                        <span>📋 {uiLang === "en" ? "Stock Details" : "স্টক বিবরণ"}</span>
+                        {openingStockItems.length > 0 && (
+                          <span className="opening-stock-count-pill">
+                            {formatDigitString(openingStockItems.length, digitMode)}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="monthly-kpi-val monthly-kpi-val-indigo" data-testid="monthly-opening-stock-value">
+                      {formatCurrency(openingStock, digitMode)}
+                    </div>
+                  )
+                ) : userRole === "admin" ? (
                   <>
                     <form onSubmit={handleSaveOpeningStock} className="opening-stock-inline-form">
                       <div className="opening-stock-inline-wrap">
@@ -3216,37 +3604,82 @@ export default function ShowroomApp() {
                 )}
               </div>
 
-              {/* Box 2: মাসের সর্বমোট মাল ক্রয় */}
-              <div className="monthly-kpi-card monthly-kpi-card-blue">
-                <div className="monthly-kpi-title">📦 {t.monthlyPurchaseTitle}</div>
-                <div ref={monthlyTotalPurchaseRef} className="monthly-kpi-val text-blue-400">
-                  {formatCurrency(0, digitMode)}
+              {[
+                {
+                  cardCls: "monthly-kpi-card-blue",
+                  title: `📦 ${t.monthlyPurchaseTitle}`,
+                  colorCls: "text-blue-400",
+                  legacyRef: monthlyTotalPurchaseRef,
+                  mrpTestId: "monthly-purchase-mrp-value",
+                  costTestId: "monthly-purchase-cost-value",
+                  mrpVal: monthlyKpiSplit.purchaseMrp,
+                  costVal: monthlyKpiSplit.purchaseCost,
+                },
+                {
+                  cardCls: "monthly-kpi-card-purple",
+                  title: `📈 ${t.monthlyTotalStockTitle}`,
+                  colorCls: "text-purple-400",
+                  legacyRef: monthlyTotalStockRef,
+                  mrpTestId: "monthly-total-stock-mrp-value",
+                  costTestId: "monthly-total-stock-cost-value",
+                  mrpVal: monthlyKpiSplit.totalStockMrp,
+                  costVal: monthlyKpiSplit.totalStockCost,
+                },
+                {
+                  cardCls: "monthly-kpi-card-emerald",
+                  title: `💰 ${t.monthlySaleTitle}`,
+                  colorCls: "text-emerald-400",
+                  legacyRef: monthlyTotalSaleRef,
+                  mrpTestId: "monthly-sale-mrp-value",
+                  costTestId: "monthly-sale-cost-value",
+                  mrpVal: monthlyKpiSplit.saleMrp,
+                  costVal: monthlyKpiSplit.saleCost,
+                },
+                {
+                  cardCls: "monthly-kpi-card-amber",
+                  title: `📊 ${t.monthlyStockTitle}`,
+                  colorCls: "text-amber-400",
+                  legacyRef: monthlyRemainingStockRef,
+                  mrpTestId: "monthly-remaining-mrp-value",
+                  costTestId: "monthly-remaining-cost-value",
+                  mrpVal: monthlyKpiSplit.remainingMrp,
+                  costVal: monthlyKpiSplit.remainingCost,
+                },
+              ].map((kpi) => (
+                <div key={kpi.mrpTestId} className={`monthly-kpi-card ${kpi.cardCls}`}>
+                  <div className="monthly-kpi-title">{kpi.title}</div>
+                  {featureFlags.opening_stock_itemized ? (
+                    userRole === "admin" ? (
+                      <div className="opening-stock-split">
+                        <div className="opening-stock-split-row">
+                          <span className="opening-stock-split-label">
+                            {uiLang === "en" ? "MRP Value:" : "এমআরপি মূল্যে:"}
+                          </span>
+                          <span className="opening-stock-split-val-mrp" data-testid={kpi.mrpTestId}>
+                            {formatCurrency(kpi.mrpVal, digitMode, { decimals: 2 })}
+                          </span>
+                        </div>
+                        <div className="opening-stock-split-row">
+                          <span className="opening-stock-split-label">
+                            {uiLang === "en" ? "Cost Value:" : "ক্রয়মূল্যে:"}
+                          </span>
+                          <span className="opening-stock-split-val-cost" data-testid={kpi.costTestId}>
+                            {formatCurrency(kpi.costVal, digitMode, { decimals: 2 })}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className={`monthly-kpi-val ${kpi.colorCls}`} data-testid={kpi.mrpTestId}>
+                        {formatCurrency(kpi.mrpVal, digitMode)}
+                      </div>
+                    )
+                  ) : (
+                    <div ref={kpi.legacyRef} className={`monthly-kpi-val ${kpi.colorCls}`}>
+                      {formatCurrency(0, digitMode)}
+                    </div>
+                  )}
                 </div>
-              </div>
-
-              {/* Box 3: সর্বমোট স্টক (শুরু + ক্রয়) */}
-              <div className="monthly-kpi-card monthly-kpi-card-purple">
-                <div className="monthly-kpi-title">📈 {t.monthlyTotalStockTitle}</div>
-                <div ref={monthlyTotalStockRef} className="monthly-kpi-val text-purple-400">
-                  {formatCurrency(0, digitMode)}
-                </div>
-              </div>
-
-              {/* Box 4: মাসের মোট মাল বিক্রি */}
-              <div className="monthly-kpi-card monthly-kpi-card-emerald">
-                <div className="monthly-kpi-title">💰 {t.monthlySaleTitle}</div>
-                <div ref={monthlyTotalSaleRef} className="monthly-kpi-val text-emerald-400">
-                  {formatCurrency(0, digitMode)}
-                </div>
-              </div>
-
-              {/* Box 5: অবশিষ্ট স্টক (মোট − বিক্রি) */}
-              <div className="monthly-kpi-card monthly-kpi-card-amber">
-                <div className="monthly-kpi-title">📊 {t.monthlyStockTitle}</div>
-                <div ref={monthlyRemainingStockRef} className="monthly-kpi-val text-amber-400">
-                  {formatCurrency(0, digitMode)}
-                </div>
-              </div>
+              ))}
             </div>
 
             <div className="table-card">
@@ -3422,83 +3855,145 @@ export default function ShowroomApp() {
               )}
 
               <form onSubmit={handlePurchaseSubmit} className="space-y-4">
-                {featureFlags.purchase_itemized && (
-                  <div className="purchase-itemized-grid">
+                {featureFlags.purchase_itemized ? (
+                  <>
+                    <div className="purchase-itemized-grid">
+                      <div className="form-group">
+                        <label>{uiLang === "en" ? "Product Name" : "পণ্যের নাম"}</label>
+                        <input
+                          ref={purchaseProductNameInputRef}
+                          data-testid="purchase-product-name-input"
+                          type="text"
+                          maxLength={80}
+                          list="dsp-product-catalog-list"
+                          disabled={userRole === "guest"}
+                          readOnly={userRole === "guest"}
+                          placeholder={uiLang === "en" ? "e.g. Bombay Chips" : "যেমন: বোম্বে চিপস"}
+                          className="form-input"
+                          autoComplete="off"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>{uiLang === "en" ? "Quantity (Pieces)" : "পরিমাণ (কত পিস)"}</label>
+                        <input
+                          ref={purchaseQtyInputRef}
+                          data-testid="purchase-qty-input"
+                          type="number"
+                          step="any"
+                          min="0"
+                          disabled={userRole === "guest"}
+                          readOnly={userRole === "guest"}
+                          onChange={recalcPurchaseDerivedFields}
+                          placeholder={uiLang === "en" ? "e.g. 48" : "যেমন: ৪৮"}
+                          className="form-input"
+                          autoComplete="off"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="purchase-itemized-grid">
+                      <div className="form-group">
+                        <label>{t.purchaseAmountLabel}</label>
+                        <input
+                          ref={purchaseAmountInputRef}
+                          type="number"
+                          step="any"
+                          min="1"
+                          disabled={userRole === "guest"}
+                          readOnly={userRole === "guest"}
+                          onChange={recalcPurchaseDerivedFields}
+                          placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
+                          className="form-input text-lg font-bold text-blue-400"
+                          required
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>{uiLang === "en" ? "Unit Cost Price (৳) — Auto" : "প্রতি পিসের ক্রয়মূল্য (৳) — অটো হিসাব"}</label>
+                        <input
+                          ref={purchaseUnitCostInputRef}
+                          data-testid="purchase-unit-cost-input"
+                          type="text"
+                          readOnly
+                          tabIndex={-1}
+                          placeholder={uiLang === "en" ? "Auto-calculated" : "মোট টাকা ÷ পিস (অটো বসবে)"}
+                          className="form-input form-input-readonly-auto text-amber-300 font-bold"
+                          autoComplete="off"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="purchase-itemized-grid">
+                      <div className="form-group">
+                        <label>{uiLang === "en" ? "Unit Selling Price (৳)" : "প্রতি পিসের বিক্রয়মূল্য (৳)"}</label>
+                        <input
+                          ref={purchaseUnitSaleInputRef}
+                          data-testid="purchase-unit-sale-input"
+                          type="number"
+                          step="any"
+                          min="0"
+                          disabled={userRole === "guest"}
+                          readOnly={userRole === "guest"}
+                          onChange={recalcPurchaseDerivedFields}
+                          placeholder={uiLang === "en" ? "e.g. 15" : "যেমন: ১৫"}
+                          className="form-input text-emerald-300 font-bold"
+                          autoComplete="off"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>{uiLang === "en" ? "Total Selling Price (৳) — Auto" : "মোট বিক্রয়মূল্য (৳) — অটো হিসাব"}</label>
+                        <input
+                          ref={purchaseTotalSaleInputRef}
+                          data-testid="purchase-total-sale-input"
+                          type="text"
+                          readOnly
+                          tabIndex={-1}
+                          placeholder={uiLang === "en" ? "Auto-calculated" : "পিস × বিক্রয়দর (অটো বসবে)"}
+                          className="form-input form-input-readonly-auto text-emerald-400 font-bold"
+                          autoComplete="off"
+                        />
+                      </div>
+                    </div>
+
                     <div className="form-group">
-                      <label>{uiLang === "en" ? "Product Name" : "পণ্যের নাম"}</label>
+                      <label>{uiLang === "en" ? "Company / Supplier Name (Optional)" : "কোম্পানি বা সাপ্লায়ারের নাম (ঐচ্ছিক)"}</label>
                       <input
-                        ref={purchaseProductNameInputRef}
-                        data-testid="purchase-product-name-input"
-                        type="text"
-                        maxLength={80}
-                        list="dsp-product-catalog-list"
+                        ref={purchaseNotesInputRef}
                         disabled={userRole === "guest"}
                         readOnly={userRole === "guest"}
-                        placeholder={uiLang === "en" ? "e.g. Bombay Chips" : "যেমন: বোম্বে চিপস"}
+                        placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "e.g. Bombay Sweets Co." : "যেমন: বোম্বে সুইটস কোম্পানি")}
                         className="form-input"
-                        autoComplete="off"
                       />
                     </div>
+                  </>
+                ) : (
+                  <>
                     <div className="form-group">
-                      <label>{uiLang === "en" ? "Quantity (Pieces)" : "পরিমাণ (কত পিস)"}</label>
+                      <label>{t.purchaseAmountLabel}</label>
                       <input
-                        ref={purchaseQtyInputRef}
-                        data-testid="purchase-qty-input"
+                        ref={purchaseAmountInputRef}
                         type="number"
                         step="any"
-                        min="0"
+                        min="1"
                         disabled={userRole === "guest"}
                         readOnly={userRole === "guest"}
-                        onChange={syncPurchaseTotalFromUnit}
-                        placeholder={uiLang === "en" ? "e.g. 10" : "যেমন: ১০"}
-                        className="form-input"
-                        autoComplete="off"
+                        placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
+                        className="form-input text-lg font-bold text-blue-400"
+                        required
                       />
                     </div>
+
                     <div className="form-group">
-                      <label>{uiLang === "en" ? "Unit Cost Price (৳)" : "প্রতি পিসের ক্রয়মূল্য (৳)"}</label>
+                      <label>{t.purchaseNotesLabel}</label>
                       <input
-                        ref={purchaseUnitCostInputRef}
-                        data-testid="purchase-unit-cost-input"
-                        type="number"
-                        step="any"
-                        min="0"
+                        ref={purchaseNotesInputRef}
                         disabled={userRole === "guest"}
                         readOnly={userRole === "guest"}
-                        onChange={syncPurchaseTotalFromUnit}
-                        placeholder={uiLang === "en" ? "e.g. 10" : "যেমন: ১০"}
-                        className="form-input text-amber-300 font-bold"
-                        autoComplete="off"
+                        placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : t.purchaseNotesPlaceholder}
+                        className="form-input"
                       />
                     </div>
-                  </div>
+                  </>
                 )}
-
-                <div className="form-group">
-                  <label>{t.purchaseAmountLabel}</label>
-                  <input
-                    ref={purchaseAmountInputRef}
-                    type="number"
-                    step="any"
-                    min="1"
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
-                    className="form-input text-lg font-bold text-blue-400"
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>{featureFlags.purchase_itemized ? (uiLang === "en" ? "Company / Supplier Name (Optional)" : "কোম্পানি বা সাপ্লায়ারের নাম (ঐচ্ছিক)") : t.purchaseNotesLabel}</label>
-                  <input
-                    ref={purchaseNotesInputRef}
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (featureFlags.purchase_itemized ? (uiLang === "en" ? "e.g. Bombay Sweets Co." : "যেমন: বোম্বে সুইটস কোম্পানি") : t.purchaseNotesPlaceholder)}
-                    className="form-input"
-                  />
-                </div>
 
                 <button
                   type="submit"
@@ -3515,18 +4010,45 @@ export default function ShowroomApp() {
                 <h3 className="table-title">{t.purchaseTableTitle}</h3>
               </div>
               <div className="table-wrapper">
-                <table className="data-table" onClick={handlePurchaseTableClick}>
+                <table className="data-table" data-testid="purchases-table" onClick={handlePurchaseTableClick}>
                   <thead>
-                    <tr>
-                      <th>{t.colTime}</th>
-                      <th>{t.colDesc}</th>
-                      <th>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</th>
-                      <th className="text-right">{t.colAction}</th>
-                    </tr>
+                    {featureFlags.purchase_itemized ? (
+                      <tr>
+                        <th>{uiLang === "en" ? "Date & Time" : "তারিখ ও সময়"}</th>
+                        <th>{uiLang === "en" ? "Product" : "পণ্যের নাম"}</th>
+                        <th>{uiLang === "en" ? "Qty (pcs)" : "পরিমাণ (পিস)"}</th>
+                        <th>{uiLang === "en" ? "Unit Cost (৳)" : "প্রতি পিস ক্রয় (৳)"}</th>
+                        <th>{uiLang === "en" ? "Total Cost (৳)" : "মোট ক্রয় (৳)"}</th>
+                        <th>{uiLang === "en" ? "Unit Sale (৳)" : "প্রতি পিস বিক্রয় (৳)"}</th>
+                        <th>{uiLang === "en" ? "Total Sale (৳)" : "মোট বিক্রয় (৳)"}</th>
+                        <th>{uiLang === "en" ? "Company" : "কোম্পানির নাম"}</th>
+                        <th className="text-right">{t.colAction}</th>
+                      </tr>
+                    ) : (
+                      <tr>
+                        <th>{t.colTime}</th>
+                        <th>{t.colDesc}</th>
+                        <th>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</th>
+                        <th className="text-right">{t.colAction}</th>
+                      </tr>
+                    )}
                   </thead>
                   <tbody ref={purchasesTableBodyRef}>
                     {/* Rendered purchases */}
                   </tbody>
+                  {featureFlags.purchase_itemized && (
+                    <tfoot>
+                      <tr className="ledger-footer-total">
+                        <td colSpan={2} className="text-white font-bold">{t.grandTotalLabel}</td>
+                        <td ref={purchaseGrandQtyRef} className="font-bold text-slate-200">—</td>
+                        <td>—</td>
+                        <td ref={purchaseGrandCostRef} className="font-bold text-blue-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                        <td>—</td>
+                        <td ref={purchaseGrandSaleRef} className="font-bold text-emerald-400">—</td>
+                        <td colSpan={2}></td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             </div>
@@ -3854,6 +4376,14 @@ export default function ShowroomApp() {
                   </tbody>
                 </table>
               </div>
+            </div>
+
+            <div className="cash-section-divider" data-testid="cash-section-divider" role="separator">
+              <span className="cash-section-divider-line" />
+              <span className="cash-section-divider-label">
+                🏦 {uiLang === "en" ? "Shop Opening Cash Section" : "দোকান শুরুর ক্যাশ (আলাদা সেকশন)"}
+              </span>
+              <span className="cash-section-divider-line" />
             </div>
 
             {/* শুরুর ক্যাশ — the business's opening cash = নগদ (cash in hand) + পাওনা (what others owe, e.g. মাসুদ সাহেব) */}
@@ -4395,13 +4925,8 @@ export default function ShowroomApp() {
                         type="button"
                         disabled={isSaving}
                         onClick={() => handleToggleAdminCounterOption(feat.key)}
-                        data-testid={
-                          feat.key === "counter_product_name"
-                            ? "toggle-counter-product-name"
-                            : feat.key === "counter_cost_price"
-                            ? "toggle-counter-cost-price"
-                            : "toggle-purchase-itemized"
-                        }
+                        data-testid={`toggle-${String(feat.key).replace(/_/g, "-")}`}
+                        data-feature-toggle={String(feat.key)}
                         data-feature-state={isEnabled ? "ON" : "OFF"}
                         className="cursor-pointer"
                         style={{
@@ -5331,6 +5856,249 @@ export default function ShowroomApp() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ITEMIZED OPENING STOCK MODAL (স্টক বিবরণ — Admin only) */}
+      {showOpeningStockModal && userRole === "admin" && (() => {
+        const osSummary = summarizeOpeningStockItems(openingStockItems);
+        const qtyNum = parseQuantity(osQty);
+        const totalCostNum = parseCostPrice(osTotalCost);
+        const unitSaleNum = parseCostPrice(osUnitSalePrice);
+        const computedUnitCost =
+          qtyNum && totalCostNum ? Math.round((totalCostNum / qtyNum + Number.EPSILON) * 100) / 100 : null;
+        const computedTotalSale =
+          qtyNum && unitSaleNum ? Math.round((qtyNum * unitSaleNum + Number.EPSILON) * 100) / 100 : null;
+
+        return (
+          <div className="modal-backdrop" onClick={() => setShowOpeningStockModal(false)}>
+            <div
+              className="modal-card opening-stock-modal-card"
+              data-testid="opening-stock-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                  <span style={{ fontSize: "1.45rem" }}>📋</span>
+                  <div>
+                    <h3 style={{ fontSize: "1.1rem", fontWeight: 700 }}>
+                      {uiLang === "en" ? "Opening Stock Details" : "মাস শুরুর স্টক বিবরণ"}
+                    </h3>
+                    <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                      {uiLang === "en"
+                        ? "List existing shop stock once; totals auto-fill Opening Stock MRP & Cost and Counter prices."
+                        : "মাসের শুরুতে থাকা সব পণ্যের তালিকা দিন — মোট এমআরপি ও ক্রয়মূল্য অটো বসে যাবে।"}
+                    </p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setShowOpeningStockModal(false)} className="modal-close-btn">✕</button>
+              </div>
+
+              <div className="opening-stock-summary-strip">
+                <div className="opening-stock-summary-pill">
+                  <span>{uiLang === "en" ? "Total Qty" : "মোট পরিমাণ"}:</span>
+                  <b>{formatDigitString(osSummary.totalQty, digitMode)} {uiLang === "en" ? "pcs" : "পিস"}</b>
+                </div>
+                <div className="opening-stock-summary-pill opening-stock-summary-pill-cost">
+                  <span>{uiLang === "en" ? "Total Cost" : "মোট ক্রয়মূল্য"}:</span>
+                  <b>{formatCurrency(osSummary.totalCost, digitMode, { decimals: 2 })}</b>
+                </div>
+                <div className="opening-stock-summary-pill opening-stock-summary-pill-mrp">
+                  <span>{uiLang === "en" ? "Total MRP" : "মোট এমআরপি"}:</span>
+                  <b>{formatCurrency(osSummary.totalMrp, digitMode, { decimals: 2 })}</b>
+                </div>
+              </div>
+
+              <form onSubmit={handleAddOpeningStockItem} data-testid="opening-stock-form" className="opening-stock-form-grid">
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Product Name" : "পণ্যের নাম"} *</label>
+                  <input
+                    data-testid="os-product-name-input"
+                    type="text"
+                    maxLength={80}
+                    list="dsp-product-catalog-list"
+                    value={osProductName}
+                    onChange={(e) => setOsProductName(e.target.value)}
+                    placeholder={uiLang === "en" ? "e.g. Bombay Chips" : "যেমন: বোম্বে চিপস"}
+                    className="form-input"
+                    required
+                    autoComplete="off"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Qty (pcs)" : "পরিমাণ (পিস)"} *</label>
+                  <input
+                    data-testid="os-qty-input"
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    value={osQty}
+                    onChange={(e) => setOsQty(e.target.value)}
+                    placeholder="20"
+                    className="form-input"
+                    required
+                    autoComplete="off"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Total Cost (৳)" : "মোট ক্রয়মূল্য (৳)"} *</label>
+                  <input
+                    data-testid="os-total-cost-input"
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    value={osTotalCost}
+                    onChange={(e) => setOsTotalCost(e.target.value)}
+                    placeholder="200"
+                    className="form-input"
+                    required
+                    autoComplete="off"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Unit Cost (Auto)" : "প্রতি পিস ক্রয় (অটো)"}</label>
+                  <input
+                    data-testid="os-unit-cost-input"
+                    type="text"
+                    readOnly
+                    value={computedUnitCost !== null ? String(computedUnitCost) : ""}
+                    placeholder="—"
+                    className="form-input form-input-readonly"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Unit MRP (৳)" : "প্রতি পিস বিক্রয় (৳)"} *</label>
+                  <input
+                    data-testid="os-unit-sale-input"
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    value={osUnitSalePrice}
+                    onChange={(e) => setOsUnitSalePrice(e.target.value)}
+                    placeholder="15"
+                    className="form-input"
+                    required
+                    autoComplete="off"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Total MRP (Auto)" : "মোট এমআরপি (অটো)"}</label>
+                  <input
+                    data-testid="os-total-sale-input"
+                    type="text"
+                    readOnly
+                    value={computedTotalSale !== null ? String(computedTotalSale) : ""}
+                    placeholder="—"
+                    className="form-input form-input-readonly"
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label>{uiLang === "en" ? "Company / Supplier" : "কোম্পানির নাম"}</label>
+                  <input
+                    data-testid="os-supplier-input"
+                    type="text"
+                    maxLength={80}
+                    value={osSupplier}
+                    onChange={(e) => setOsSupplier(e.target.value)}
+                    placeholder={uiLang === "en" ? "e.g. Pran" : "যেমন: প্রাণ"}
+                    className="form-input"
+                    autoComplete="off"
+                  />
+                </div>
+
+                <div className="form-group" style={{ display: "flex", alignItems: "flex-end" }}>
+                  <button
+                    type="submit"
+                    data-testid="os-submit-btn"
+                    disabled={isSavingOsItem}
+                    className="btn-primary w-full cursor-pointer"
+                    style={{ height: "42px" }}
+                  >
+                    ➕ {isSavingOsItem ? "..." : (uiLang === "en" ? "Add to Stock" : "স্টকে যোগ করুন")}
+                  </button>
+                </div>
+              </form>
+
+              <div className="table-wrapper" style={{ maxHeight: "42vh", overflowY: "auto", marginTop: "0.9rem" }}>
+                <table className="data-table" data-testid="opening-stock-table">
+                  <thead>
+                    <tr>
+                      <th>{t.colSerial}</th>
+                      <th>{uiLang === "en" ? "Product" : "পণ্যের নাম"}</th>
+                      <th>{uiLang === "en" ? "Qty (pcs)" : "পরিমাণ (পিস)"}</th>
+                      <th>{uiLang === "en" ? "Unit Cost" : "প্রতি পিস ক্রয়"}</th>
+                      <th>{uiLang === "en" ? "Total Cost" : "মোট ক্রয় (৳)"}</th>
+                      <th>{uiLang === "en" ? "Unit MRP" : "প্রতি পিস বিক্রয়"}</th>
+                      <th>{uiLang === "en" ? "Total MRP" : "মোট এমআরপি (৳)"}</th>
+                      <th>{uiLang === "en" ? "Company" : "কোম্পানির নাম"}</th>
+                      <th className="text-right">{t.colAction}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {osSummary.items.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="text-center py-6 text-slate-400">
+                          {uiLang === "en"
+                            ? "No opening stock items added yet."
+                            : "এখনো শুরুর স্টকে কোনো পণ্য যোগ করা হয়নি।"}
+                        </td>
+                      </tr>
+                    ) : (
+                      osSummary.items.map((item, idx) => (
+                        <tr key={item.id}>
+                          <td className="font-bold text-amber-400">#{formatDigitString(idx + 1, digitMode)}</td>
+                          <td className="font-medium text-white">🏷️ {item.productName}</td>
+                          <td className="font-semibold text-slate-200">
+                            {formatDigitString(item.qty, digitMode)} {uiLang === "en" ? "pcs" : "পিস"}
+                          </td>
+                          <td className="font-bold text-amber-300">{formatCurrency(item.unitCost, digitMode, { decimals: 2 })}</td>
+                          <td className="font-bold text-blue-400">{formatCurrency(item.totalCost, digitMode, { decimals: 2 })}</td>
+                          <td className="font-bold text-emerald-300">
+                            {item.unitSalePrice !== null ? formatCurrency(item.unitSalePrice, digitMode, { decimals: 2 }) : "—"}
+                          </td>
+                          <td className="font-bold text-emerald-400">{formatCurrency(item.totalMrp, digitMode, { decimals: 2 })}</td>
+                          <td className="text-slate-300">{item.supplier || "—"}</td>
+                          <td className="text-right">
+                            <button
+                              type="button"
+                              data-action="delete-os-item"
+                              data-id={item.id}
+                              onClick={() => handleDeleteOpeningStockItem(item.id)}
+                              className="btn-table-danger cursor-pointer"
+                              title={uiLang === "en" ? "Delete" : "মুছুন"}
+                            >
+                              🗑️
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  {osSummary.items.length > 0 && (
+                    <tfoot>
+                      <tr className="ledger-footer-total">
+                        <td colSpan={2} className="text-white font-bold">{t.grandTotalLabel}</td>
+                        <td className="font-bold text-slate-200">
+                          {formatDigitString(osSummary.totalQty, digitMode)} {uiLang === "en" ? "pcs" : "পিস"}
+                        </td>
+                        <td>—</td>
+                        <td className="font-bold text-blue-400">{formatCurrency(osSummary.totalCost, digitMode, { decimals: 2 })}</td>
+                        <td>—</td>
+                        <td className="font-bold text-emerald-400">{formatCurrency(osSummary.totalMrp, digitMode, { decimals: 2 })}</td>
+                        <td colSpan={2} />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
             </div>
           </div>
         );
