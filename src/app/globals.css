@@ -757,7 +757,8 @@ span.mobile-only {
   grid-template-columns: repeat(2, 1fr);
   gap: 0.85rem;
   max-width: 1400px;
-  margin: 0 auto;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 @media (min-width: 768px) {
@@ -1337,7 +1338,8 @@ span.mobile-only {
 .records-container {
   padding: 1.25rem;
   max-width: 1400px;
-  margin: 0 auto;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .table-card {
@@ -4715,4 +4717,18 @@ span.mobile-only {
   line-height: 1.45;
   color: var(--text-muted);
   text-align: center;
+}
+
+.cash-overview-grid {
+  margin-bottom: 1.75rem !important;
+}
+
+.cash-today-grid {
+  margin-bottom: 1.35rem !important;
+}
+
+@media (max-width: 768px) {
+  .cash-overview-grid {
+    margin-bottom: 1.85rem !important;
+  }
 }

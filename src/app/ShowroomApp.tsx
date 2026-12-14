@@ -4106,7 +4106,7 @@ export default function ShowroomApp() {
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
               {/* Row 1: Today's Sales | Today's Purchases | Today's Total Expense */}
-              <div className="kpi-grid kpi-grid-3 mb-4" data-testid="cash-daily-overview-boxes" style={{ marginBottom: "1.75rem" }}>
+              <div className="kpi-grid kpi-grid-3 cash-overview-grid mb-4" data-testid="cash-daily-overview-boxes">
                 <div className="kpi-card kpi-card-emerald" data-testid="kpi-today-sales">
                   <div className="kpi-label">{t.kpiSales}</div>
                   <div className="kpi-value kpi-value-emerald">{formatCurrency(todaySalesKpi, digitMode)}</div>
@@ -4122,7 +4122,7 @@ export default function ShowroomApp() {
               </div>
 
               {/* Row 2: Merged (Today's Cash + Hand Cash) & Closing / Opening Cash */}
-              <div className="kpi-grid kpi-grid-2 mb-4" data-testid="today-cash-boxes">
+              <div className="kpi-grid kpi-grid-2 cash-today-grid mb-4" data-testid="today-cash-boxes">
                 <div className="kpi-card kpi-card-teal" data-testid="today-cash-box">
                   <div className="kpi-label">
                     1. {uiLang === "en" ? "Today's Cash & Hand Cash" : "আজকের ক্যাশ ও হ্যান্ড ক্যাশ"}
