@@ -962,4 +962,50 @@ describe("Manager RBAC: works in counter, expense, cash, purchase & due; zero-cl
 
     await act(async () => { root.unmount(); });
   });
+
+  it("মাস শুরুর স্টক resets automatically at month end while keeping previous months archived", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+
+    const today = dbManager.getTodayDateString();
+    const curYear = parseInt(today.slice(0, 4), 10);
+    const curMon = parseInt(today.slice(5, 7), 10);
+    const prevMonth = curMon === 1 ? `${curYear - 1}-12-15` : `${curYear}-${String(curMon - 1).padStart(2, "0")}-15`;
+
+    await (dbManager as any).executeTransaction([
+      {
+        sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: ["STK-prev-month", "শুরুর স্টক MRP", 50000, prevMonth, "10:00:00", "অ্যাডমিন", `${prevMonth}T10:00:00.000Z`, `${prevMonth}T10:00:00.000Z`],
+      },
+      {
+        sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: ["STI-prev-month", "পণ্য: পুরনো পণ্য | পিস: 10 | দর: 200 | বিক্রয়দর: 300 | মোটবিক্রয়: 3000", 2000, prevMonth, "10:05:00", "অ্যাডমিন", `${prevMonth}T10:05:00.000Z`, `${prevMonth}T10:05:00.000Z`],
+      },
+    ]);
+
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, opening_stock_itemized: false }));
+    sessionStorage.setItem("dsp_session_role", "admin");
+    let root = await mount();
+
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    const classicInput = document.querySelector<HTMLInputElement>(".opening-stock-input")!;
+    expect(classicInput.value).toBe(""); // previous month's 50000 did NOT carry over into this month's Opening Stock
+    await setValue(classicInput, "15000");
+    await submit(classicInput.closest("form")!);
+    expect(document.querySelector<HTMLInputElement>(".opening-stock-input")!.value).toBe("15000");
+
+    // Previous month's STK row remains preserved while current month has its own 15000 STK row
+    const stkRows = (await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-"));
+    expect(stkRows.some((x) => x.date === prevMonth && x.amount === 50000)).toBe(true);
+    expect(stkRows.some((x) => x.date === today && x.amount === 15000)).toBe(true);
+
+    // Enable itemized opening stock -> previous month's STI does NOT leak into this month's Box 1
+    await click(byText("button.tab-btn", "সিঙ্ক")!);
+    await click(q('[data-testid="toggle-opening-stock-itemized"]')!);
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("৳০.০০");
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("৳০.০০");
+
+    await act(async () => { root.unmount(); });
+  });
 });

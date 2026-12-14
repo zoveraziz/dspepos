@@ -805,9 +805,12 @@ export default function ShowroomApp() {
       const allTx = await dbManager.getAllActiveTransactions();
       const dues = await dbManager.getDueEntries();
       let expenseRows = await dbManager.getExpenseEntries();
-      // শুরুর স্টক MRP comes from the Sheet-synced entries (same on every phone). A value that was saved the
-      // old way (only on this phone) is moved into the Sheet once, then the old copy is removed.
-      let stockRow = expenseRows.filter((x) => entryKind(x.id) === "STOCK").sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+      const todayMonth = dbManager.getTodayDateString().slice(0, 7);
+      // শুরুর স্টক MRP comes from the Sheet-synced entries for the current month (auto-resets at month end).
+      // A value saved the old way (only on this phone) is moved into the Sheet once, then the old copy is removed.
+      let stockRow = expenseRows
+        .filter((x) => entryKind(x.id) === "STOCK" && String(x.date || "").startsWith(todayMonth))
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
       if (!stockRow) {
         let legacy = 0;
         try {
@@ -822,7 +825,9 @@ export default function ShowroomApp() {
               localStorage.removeItem("dsp_opening_stock");
             } catch {}
             expenseRows = await dbManager.getExpenseEntries();
-            stockRow = expenseRows.filter((x) => entryKind(x.id) === "STOCK")[0];
+            stockRow = expenseRows
+              .filter((x) => entryKind(x.id) === "STOCK" && String(x.date || "").startsWith(todayMonth))
+              .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
             syncEngine.triggerSync();
             // newer refreshes that started while we were moving the value saw "no stock yet": run one more
             setTimeout(() => refreshAllData(), 0);
@@ -831,11 +836,12 @@ export default function ShowroomApp() {
           }
         }
       }
-      const stockItems = expenseRows
+      const allStockItems = expenseRows
         .filter((x) => entryKind(x.id) === "STOCK_ITEM")
         .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+      const stockItems = allStockItems.filter((x) => String(x.date || "").startsWith(todayMonth));
       const osSummary = summarizeOpeningStockItems(stockItems);
-      const useItemizedOpening = Boolean(featureFlagsRef.current.opening_stock_itemized) && stockItems.length > 0;
+      const useItemizedOpening = Boolean(featureFlagsRef.current.opening_stock_itemized);
       const stockValue = useItemizedOpening ? osSummary.totalMrp : (stockRow ? stockRow.amount : 0);
       const stockCostValue = useItemizedOpening ? osSummary.totalCost : 0;
       const summaries = await dbManager.getDailySummaries(stockValue, stockCostValue);
@@ -853,7 +859,7 @@ export default function ShowroomApp() {
       setDueEntries(dues);
       setExpenseEntries(expenseRows);
 
-      const catalog = buildProductCatalog(allTx, stockItems);
+      const catalog = buildProductCatalog(allTx, allStockItems);
       productCatalogRef.current = catalog;
       setProductCatalog(catalog);
 

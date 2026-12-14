@@ -631,7 +631,10 @@ class DatabaseManager {
   async setOpeningStock(amount: number, operator: string = "অ্যাডমিন"): Promise<ExpenseRecord | null> {
     const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
     if (!Number.isFinite(amt) || amt < 0) return null;
-    const old = (await this.getExpenseEntries()).filter((x) => x.id.startsWith(KIND_PREFIX.STOCK));
+    const currentMonth = this.getTodayDateString().slice(0, 7);
+    const old = (await this.getExpenseEntries()).filter(
+      (x) => x.id.startsWith(KIND_PREFIX.STOCK) && String(x.date || "").startsWith(currentMonth)
+    );
     for (const o of old) await this.deleteExpense(o.id);
     if (amt === 0) return null;
     return this.addCashEntry("STOCK", "শুরুর স্টক MRP", amt, operator);
