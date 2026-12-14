@@ -884,8 +884,8 @@ describe("স্টক ও সামারি হিসাব: Admin sets Openin
   });
 });
 
-describe("Manager RBAC: works only in counter, expense, cash; view-only in purchase, due, monthly, sync", () => {
-  it("Manager can submit in counter, expense & cash, and sees strictly view-only views in purchase, due, monthly & sync", async () => {
+describe("Manager RBAC: works in counter, expense, cash, purchase & due; zero-click view-only ONLY in monthly & sync", () => {
+  it("Manager can submit in counter, expense, cash, purchase & due, and has ZERO clickable elements in স্টক ও সামারি হিসাব and গুগল শিট সিঙ্ক", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addPurchase(1500, "শীতের স্টক");
@@ -928,39 +928,39 @@ describe("Manager RBAC: works only in counter, expense, cash; view-only in purch
     expect(q<HTMLInputElement>('[data-testid="cash-move-form"] input')!.disabled).toBe(false);
     expect(q('[data-testid="opening-form"]')).not.toBeNull();
 
-    // 4. মাল ক্রয় এন্ট্রি (view-only)
+    // 4. মাল ক্রয় এন্ট্রি (workable for Manager; deletes still Admin-only)
     await click(byText("button.tab-btn", "মাল ক্রয়")!);
-    expect(q('[data-testid="purchase-readonly-banner"]')).not.toBeNull();
-    expect(document.querySelector("main form")).toBeNull();
-    expect(document.querySelector("main input")).toBeNull();
+    expect(q('[data-testid="purchase-readonly-banner"]')).toBeNull();
+    const purForm = document.querySelector("main form")!;
+    expect(purForm).not.toBeNull();
+    const purInputs = purForm.querySelectorAll<HTMLInputElement>("input");
+    expect(purInputs[0].disabled).toBe(false);
+    await setValue(purInputs[0], "2200");
+    await setValue(purInputs[1], "নতুন স্টক");
+    await submit(purForm);
+    expect((await dbManager.getTodayPurchases()).some((p) => p.amount === 2200)).toBe(true);
     expect(document.querySelector("main .btn-table-danger")).toBeNull();
-    expect(document.body.textContent).toContain("শীতের স্টক");
 
-    // 5. বাকি খাতা (view-only)
+    // 5. বাকি খাতা (workable for Manager; deletes still Admin-only)
     await click(byText("button.tab-btn", "বাকি খাতা")!);
-    expect(q('[data-testid="due-readonly-banner"]')).not.toBeNull();
-    expect(document.querySelector("main form")).toBeNull();
-    expect(document.querySelector("main input")).toBeNull();
-    expect(byText("tbody button", "বাকি পাইলাম")).toBeUndefined();
+    expect(q('[data-testid="due-readonly-banner"]')).toBeNull();
+    const dueForm = document.querySelector("main form")!;
+    expect(dueForm).not.toBeNull();
+    const dueInputs = dueForm.querySelectorAll<HTMLInputElement>("input");
+    expect(dueInputs[0].disabled).toBe(false);
     expect(document.querySelector("main .btn-table-danger")).toBeNull();
-    expect(document.body.textContent).toContain("জব্বার");
 
-    // 6. স্টক ও সামারি হিসাব (view-only)
+    // 6. স্টক ও সামারি হিসাব (strictly ZERO-CLICK view-only for Manager)
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    const stockCard = q('[data-testid="monthly-opening-stock-card"]')!;
-    expect(stockCard.querySelector("form")).toBeNull();
-    expect(stockCard.querySelector("input")).toBeNull();
-    expect(stockCard.querySelector("button")).toBeNull();
+    expect(q('[data-testid="monthly-readonly-banner"]')).not.toBeNull();
     expect(q('[data-testid="monthly-opening-stock-value"]')).not.toBeNull();
+    expect(document.querySelectorAll("main button, main input, main form").length).toBe(0);
 
-    // 7. গুগল শিট সিঙ্ক (view-only — no inputs, no Save, no Super Admin, no Reset)
+    // 7. গুগল শিট সিঙ্ক (strictly ZERO-CLICK view-only for Manager)
     await click(byText("button.tab-btn", "সিঙ্ক")!);
     expect(q('[data-testid="sync-readonly-banner"]')).not.toBeNull();
     expect(q('[data-testid="sync-readonly-profile"]')).not.toBeNull();
-    expect(document.querySelector("main input")).toBeNull();
-    expect(byText("main button", "সেভ")).toBeUndefined();
-    expect(byText("main button", "সুপার অ্যাডমিন")).toBeUndefined();
-    expect(byText("main button", "রিসেট")).toBeUndefined();
+    expect(document.querySelectorAll("main button, main input, main form").length).toBe(0);
 
     await act(async () => { root.unmount(); });
   });
