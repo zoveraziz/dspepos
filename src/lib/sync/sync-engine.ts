@@ -31,6 +31,9 @@ class SyncEngine {
   private lastSyncTime: string = "";
   private lastDuePullAt = 0;
   private lastExpensePullAt = 0;
+  private featureWriteSeq = 0;
+  private featureWriteInFlight = 0;
+  private featureSaveChain: Promise<boolean> = Promise.resolve(true);
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -223,15 +226,31 @@ class SyncEngine {
     }
     if (this.backendMode() === "none") return false;
     const pin = adminPin || (typeof window !== "undefined" ? localStorage.getItem("dsp_admin_pin") || "7788" : "");
-    const data = await this.callBackend({
-      action: "UPDATE_FEATURES",
-      featureFlags: normalized,
-      adminPin: pin,
-    });
-    if (data?.featureFlags) {
-      this.applyFeatureFlags(data.featureFlags);
-    }
-    return Boolean(data && data.success);
+    const mySeq = ++this.featureWriteSeq;
+    this.featureWriteInFlight += 1;
+
+    const runSave = async (): Promise<boolean> => {
+      try {
+        if (mySeq < this.featureWriteSeq) {
+          return true;
+        }
+        const data = await this.callBackend({
+          action: "UPDATE_FEATURES",
+          featureFlags: normalized,
+          adminPin: pin,
+        });
+        if (data?.featureFlags && mySeq === this.featureWriteSeq) {
+          this.applyFeatureFlags(data.featureFlags);
+        }
+        return Boolean(data && data.success);
+      } finally {
+        this.featureWriteInFlight = Math.max(0, this.featureWriteInFlight - 1);
+      }
+    };
+
+    const nextTask = this.featureSaveChain.then(runSave, runSave);
+    this.featureSaveChain = nextTask.catch(() => false);
+    return nextTask;
   }
 
   async updateRemotePasswords(managerPin: string, adminPin: string, currentAdminPin: string): Promise<boolean> {
@@ -321,6 +340,7 @@ class SyncEngine {
 
     this.isRunning = true;
     const myEpoch = this.syncEpoch;
+    const seqBeforeSync = this.featureWriteSeq;
     this.emit("syncing", "গুগল শিটে সিঙ্ক হচ্ছে...");
 
     try {
@@ -488,7 +508,7 @@ class SyncEngine {
           this.applyAuthConfig(data.authConfig);
         }
 
-        if (data.featureFlags) {
+        if (data.featureFlags && this.featureWriteInFlight === 0 && seqBeforeSync === this.featureWriteSeq) {
           this.applyFeatureFlags(data.featureFlags);
         }
 

@@ -177,9 +177,11 @@ export default function ShowroomApp() {
   const [featureFlags, setFeatureFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const featureFlagsRef = useRef<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   featureFlagsRef.current = featureFlags;
-  const [featureSavingKey, setFeatureSavingKey] = useState<string | null>(null);
+  const [featureSavingCounts, setFeatureSavingCounts] = useState<Record<string, number>>({});
   const [featureSavedNotice, setFeatureSavedNotice] = useState<string>("");
   const [counterOptionSavedNotice, setCounterOptionSavedNotice] = useState<string>("");
+  const featureSavedNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const counterOptionNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Quick Counter optional Product Name / Cost Price + post-sale "✏️" modal + Admin-only Profit + Catalog
   const [editingSaleMeta, setEditingSaleMeta] = useState<TransactionRecord | null>(null);
@@ -427,7 +429,9 @@ export default function ShowroomApp() {
       const handleFeatureFlagsUpdated = (e: Event) => {
         const detail = (e as CustomEvent).detail;
         if (detail && typeof detail === "object") {
-          setFeatureFlags(normalizeFeatureFlags(detail));
+          const normalized = normalizeFeatureFlags(detail);
+          featureFlagsRef.current = normalized;
+          setFeatureFlags(normalized);
         }
       };
       window.addEventListener("dsp-feature-flags-updated", handleFeatureFlagsUpdated);
@@ -2456,35 +2460,62 @@ export default function ShowroomApp() {
     }
   };
 
-  const handleToggleFeatureFlag = async (key: keyof FeatureFlags) => {
-    if (!superAdminUnlocked) return;
-    const nextFlags: FeatureFlags = {
-      ...featureFlags,
-      [key]: !featureFlags[key],
-    };
+  const toggleFeatureSwitch = async (
+    key: keyof FeatureFlags,
+    opts: {
+      adminPinOverride?: string;
+      setNotice: (msg: string) => void;
+      timerRef: { current: ReturnType<typeof setTimeout> | null };
+      syncedMsg: string;
+      offlineMsg: string;
+      localOnlyMsg: string;
+    }
+  ) => {
+    const k = String(key);
+    const nextFlags = normalizeFeatureFlags({
+      ...featureFlagsRef.current,
+      [key]: !featureFlagsRef.current[key],
+    });
+    featureFlagsRef.current = nextFlags;
     setFeatureFlags(nextFlags);
-    setFeatureSavingKey(String(key));
-    setFeatureSavedNotice("");
+    setFeatureSavingCounts((prev) => ({ ...prev, [k]: (prev[k] || 0) + 1 }));
+    opts.setNotice("");
     try {
       localStorage.setItem("dsp_feature_flags", JSON.stringify(nextFlags));
     } catch {}
     try {
       if (syncEngine.hasEndpoint()) {
-        const synced = await syncEngine.updateRemoteFeatureFlags(nextFlags);
-        setFeatureSavedNotice(
-          synced
-            ? (uiLang === "en" ? "✓ Synced to client Google Sheet (updates all devices in 5s)" : "✓ ক্লায়েন্টের গুগল শিটে সেভ হয়েছে (৫ সেকেন্ডে সব ডিভাইসে আপডেট হবে)")
-            : (uiLang === "en" ? "✓ Saved on this device (will sync when online)" : "✓ এই ডিভাইসে সেভ হয়েছে (অনলাইনে গেলে শিটে সিঙ্ক হবে)")
-        );
+        const synced = await syncEngine.updateRemoteFeatureFlags(nextFlags, opts.adminPinOverride);
+        opts.setNotice(synced ? opts.syncedMsg : opts.offlineMsg);
       } else {
-        setFeatureSavedNotice(
-          uiLang === "en" ? "✓ Saved on this device (connect Google Sheet for remote sync)" : "✓ এই ডিভাইসে সেভ হয়েছে (রিমোট সিঙ্কের জন্য গুগল শিট যুক্ত করুন)"
-        );
+        opts.setNotice(opts.localOnlyMsg);
       }
-      setTimeout(() => setFeatureSavedNotice(""), 4000);
+      if (opts.timerRef.current) clearTimeout(opts.timerRef.current);
+      opts.timerRef.current = setTimeout(() => {
+        if (typeof window !== "undefined") opts.setNotice("");
+      }, 4000);
     } finally {
-      setFeatureSavingKey(null);
+      setFeatureSavingCounts((prev) => {
+        const next = Math.max(0, (prev[k] || 1) - 1);
+        if (next === 0) {
+          const copy = { ...prev };
+          delete copy[k];
+          return copy;
+        }
+        return { ...prev, [k]: next };
+      });
     }
+  };
+
+  const handleToggleFeatureFlag = async (key: keyof FeatureFlags) => {
+    if (!superAdminUnlocked) return;
+    await toggleFeatureSwitch(key, {
+      setNotice: setFeatureSavedNotice,
+      timerRef: featureSavedNoticeTimerRef,
+      syncedMsg: uiLang === "en" ? "✓ Synced to client Google Sheet (updates all devices in 5s)" : "✓ ক্লায়েন্টের গুগল শিটে সেভ হয়েছে (৫ সেকেন্ডে সব ডিভাইসে আপডেট হবে)",
+      offlineMsg: uiLang === "en" ? "✓ Saved on this device (will sync when online)" : "✓ এই ডিভাইসে সেভ হয়েছে (অনলাইনে গেলে শিটে সিঙ্ক হবে)",
+      localOnlyMsg: uiLang === "en" ? "✓ Saved on this device (connect Google Sheet for remote sync)" : "✓ এই ডিভাইসে সেভ হয়েছে (রিমোট সিঙ্কের জন্য গুগল শিট যুক্ত করুন)",
+    });
   };
 
   const handleSaveSaleMeta = async (e: React.FormEvent) => {
@@ -2517,34 +2548,14 @@ export default function ShowroomApp() {
 
   const handleToggleAdminCounterOption = async (key: keyof FeatureFlags) => {
     if (userRoleRef.current !== "admin") return;
-    const nextFlags = normalizeFeatureFlags({
-      ...featureFlags,
-      [key]: !featureFlags[key],
+    await toggleFeatureSwitch(key, {
+      adminPinOverride: adminPin,
+      setNotice: setCounterOptionSavedNotice,
+      timerRef: counterOptionNoticeTimerRef,
+      syncedMsg: uiLang === "en" ? "✓ Saved & synced to all devices" : "✓ সেভ ও গুগল শিটে সিঙ্ক হয়েছে (সব ডিভাইসে আপডেট হবে)",
+      offlineMsg: uiLang === "en" ? "✓ Saved on this device (syncs when online)" : "✓ এই ডিভাইসে সেভ হয়েছে (অনলাইনে গেলে শিটে সিঙ্ক হবে)",
+      localOnlyMsg: uiLang === "en" ? "✓ Saved on this device" : "✓ এই ডিভাইসে সেভ হয়েছে",
     });
-    setFeatureFlags(nextFlags);
-    featureFlagsRef.current = nextFlags;
-    setFeatureSavingKey(String(key));
-    setCounterOptionSavedNotice("");
-    try {
-      localStorage.setItem("dsp_feature_flags", JSON.stringify(nextFlags));
-    } catch {}
-    try {
-      if (syncEngine.hasEndpoint()) {
-        const synced = await syncEngine.updateRemoteFeatureFlags(nextFlags, adminPin);
-        setCounterOptionSavedNotice(
-          synced
-            ? (uiLang === "en" ? "✓ Saved & synced to all devices" : "✓ সেভ ও গুগল শিটে সিঙ্ক হয়েছে (সব ডিভাইসে আপডেট হবে)")
-            : (uiLang === "en" ? "✓ Saved on this device (syncs when online)" : "✓ এই ডিভাইসে সেভ হয়েছে (অনলাইনে গেলে শিটে সিঙ্ক হবে)")
-        );
-      } else {
-        setCounterOptionSavedNotice(
-          uiLang === "en" ? "✓ Saved on this device" : "✓ এই ডিভাইসে সেভ হয়েছে"
-        );
-      }
-      setTimeout(() => setCounterOptionSavedNotice(""), 4000);
-    } finally {
-      setFeatureSavingKey(null);
-    }
   };
 
   const handleForceUpdate = async () => {
@@ -4903,7 +4914,7 @@ export default function ShowroomApp() {
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "0.75rem", marginTop: "0.9rem" }}>
                 {COUNTER_OPTION_DEFINITIONS.map((feat) => {
                   const isEnabled = Boolean(featureFlags[feat.key]);
-                  const isSaving = featureSavingKey === String(feat.key);
+                  const isSaving = (featureSavingCounts[String(feat.key)] || 0) > 0;
                   return (
                     <div
                       key={String(feat.key)}
@@ -5130,7 +5141,7 @@ export default function ShowroomApp() {
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "0.75rem", marginTop: "1rem" }}>
                     {FEATURE_DEFINITIONS.map((feat) => {
                       const isEnabled = Boolean(featureFlags[feat.key]);
-                      const isSaving = featureSavingKey === String(feat.key);
+                      const isSaving = (featureSavingCounts[String(feat.key)] || 0) > 0;
                       return (
                         <div
                           key={String(feat.key)}

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { syncEngine } from "@/lib/sync/sync-engine";
 import { dbManager } from "@/lib/db/db-client";
+import { DEFAULT_FEATURE_FLAGS } from "@/lib/features";
 
 // Deliberately NOT using fake timers here: the dbManager -> fake-indexeddb chain that
 // triggerSync() calls into schedules its IDBRequest callbacks via real timers/microtasks,
@@ -308,5 +309,47 @@ describe("full client scenario: a cashier's device across repeated real-world po
     await syncEngine.triggerSync();
 
     expect(sentLastSyncTime).not.toBe(""); // real local data present -- must stay on the cheap delta path
+  });
+
+  it("serializes rapid updateRemoteFeatureFlags toggles and prevents stale responses from reverting newer flags", async () => {
+    let resolveFirst!: (res: Response) => void;
+    const firstPending = new Promise<Response>((r) => { resolveFirst = r; });
+    const sentPayloads: any[] = [];
+    let callNum = 0;
+
+    globalThis.fetch = vi.fn((_url: string, init: { body: string }) => {
+      callNum += 1;
+      sentPayloads.push(JSON.parse(init.body));
+      if (callNum === 1) return firstPending;
+      return Promise.resolve(
+        jsonResponse({
+          success: true,
+          featureFlags: { ...DEFAULT_FEATURE_FLAGS, purchase_itemized: true, opening_stock_itemized: true },
+        })
+      );
+    }) as unknown as typeof fetch;
+
+    const flags1 = { ...DEFAULT_FEATURE_FLAGS, purchase_itemized: true };
+    const flags2 = { ...DEFAULT_FEATURE_FLAGS, purchase_itemized: true, opening_stock_itemized: true };
+
+    const p1 = syncEngine.updateRemoteFeatureFlags(flags1, "7788");
+    // Wait a microtask so p1 starts fetch #1 and sits in flight
+    await Promise.resolve();
+    const p2 = syncEngine.updateRemoteFeatureFlags(flags2, "7788");
+
+    // Second write must queue behind first (fetch only called once so far)
+    expect(callNum).toBe(1);
+
+    // Resolve first call with stale flags1 (opening_stock_itemized still false)
+    resolveFirst(jsonResponse({ success: true, featureFlags: flags1 }));
+    const [ok1, ok2] = await Promise.all([p1, p2]);
+    expect(ok1).toBe(true);
+    expect(ok2).toBe(true);
+    expect(callNum).toBe(2);
+    expect(sentPayloads[1].payload.featureFlags.opening_stock_itemized).toBe(true);
+
+    const saved = JSON.parse(localStorage.getItem("dsp_feature_flags") || "{}");
+    expect(saved.purchase_itemized).toBe(true);
+    expect(saved.opening_stock_itemized).toBe(true);
   });
 });
