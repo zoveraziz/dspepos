@@ -404,4 +404,66 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
 
     await act(async () => { root.unmount(); });
   }, 15000);
+
+  it("Switches OFF hides all edit buttons, profit UI, and restores classic opening stock cleanly", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    localStorage.removeItem("dsp_feature_flags");
+
+    sessionStorage.setItem("dsp_session_role", "admin");
+    const root = await mount();
+
+    // 1. Enable all 4 optional switches, record a sale with product + cost and an itemized opening stock item
+    await click(byText("button.tab-btn", "সিঙ্ক")!);
+    await click(q('[data-testid="toggle-counter-product-name"]')!);
+    await click(q('[data-testid="toggle-counter-cost-price"]')!);
+    await click(q('[data-testid="toggle-purchase-itemized"]')!);
+    await click(q('[data-testid="toggle-opening-stock-itemized"]')!);
+
+    await click(byText("button.tab-btn", "সেলস কাউন্টার")!);
+    await setValue(q<HTMLInputElement>("input.pos-amount-input")!, "500");
+    await setValue(q<HTMLInputElement>('[data-testid="sale-product-name-input"]')!, "মিষ্টি দই");
+    await setValue(q<HTMLInputElement>('[data-testid="sale-cost-price-input"]')!, "320");
+    await submit(q<HTMLInputElement>("input.pos-amount-input")!.closest("form")!);
+
+    expect(q('button[data-action="edit-meta"]')).not.toBeNull();
+    expect(q('[data-testid="counter-admin-today-profit"]')).not.toBeNull();
+
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    await click(q('[data-testid="opening-stock-details-btn"]')!);
+    await setValue(q<HTMLInputElement>('[data-testid="os-product-name-input"]')!, "চানাচুর");
+    await setValue(q<HTMLInputElement>('[data-testid="os-qty-input"]')!, "10");
+    await setValue(q<HTMLInputElement>('[data-testid="os-total-cost-input"]')!, "100");
+    await setValue(q<HTMLInputElement>('[data-testid="os-unit-sale-input"]')!, "20");
+    await submit(q<HTMLFormElement>('[data-testid="opening-stock-form"]')!);
+    await click(q('[data-testid="opening-stock-modal"] .modal-close-btn')!);
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain(formatDigitString(200, "bn"));
+
+    // 2. Toggle ALL 4 optional switches OFF while Admin stays logged in
+    await click(byText("button.tab-btn", "সিঙ্ক")!);
+    await click(q('[data-testid="toggle-counter-product-name"]')!);
+    await click(q('[data-testid="toggle-counter-cost-price"]')!);
+    await click(q('[data-testid="toggle-purchase-itemized"]')!);
+    await click(q('[data-testid="toggle-opening-stock-itemized"]')!);
+
+    // 3. Homepage Sales table: NO ✏️ edit button, NO profit pill, clean classic footer grand total
+    await click(byText("button.tab-btn", "সেলস কাউন্টার")!);
+    expect(q('button[data-action="edit-meta"]')).toBeNull();
+    expect(q('[data-testid="counter-admin-today-profit"]')).toBeNull();
+    expect(q('[data-testid="today-sales-table"] tfoot')!.textContent).toContain(formatCurrency(500, "bn", { decimals: 2 }));
+
+    // 4. Stock & Summary: NO Admin profit bar / column, NO itemized MRP split, classic input works
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="monthly-admin-profit-box"]')).toBeNull();
+    const heads = Array.from(document.querySelectorAll('[data-testid="monthly-ledger-table"] thead th')).map((h) => (h.textContent || "").trim());
+    expect(heads).not.toContain("লাভ (টাকা ৳)");
+    expect(q('[data-testid="opening-stock-details-btn"]')).toBeNull();
+    const classicInput = q<HTMLInputElement>("input.opening-stock-input")!;
+    expect(classicInput).not.toBeNull();
+    await setValue(classicInput, "1000");
+    await submit(classicInput.closest("form")!);
+    expect(classicInput.value).toBe("1000");
+
+    await act(async () => { root.unmount(); });
+  }, 15000);
 });

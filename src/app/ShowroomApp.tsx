@@ -576,9 +576,7 @@ export default function ShowroomApp() {
 
   useEffect(() => {
     featureFlagsRef.current = featureFlags;
-    renderTodaySales(todaySalesCacheRef.current);
-    renderTodayPurchases(todayPurchasesCacheRef.current);
-    applyMonthlyFilterAndRender();
+    refreshAllData();
   }, [featureFlags]);
 
   useEffect(() => {
@@ -837,8 +835,9 @@ export default function ShowroomApp() {
         .filter((x) => entryKind(x.id) === "STOCK_ITEM")
         .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
       const osSummary = summarizeOpeningStockItems(stockItems);
-      const stockValue = stockItems.length > 0 ? osSummary.totalMrp : (stockRow ? stockRow.amount : 0);
-      const stockCostValue = stockItems.length > 0 ? osSummary.totalCost : 0;
+      const useItemizedOpening = Boolean(featureFlagsRef.current.opening_stock_itemized) && stockItems.length > 0;
+      const stockValue = useItemizedOpening ? osSummary.totalMrp : (stockRow ? stockRow.amount : 0);
+      const stockCostValue = useItemizedOpening ? osSummary.totalCost : 0;
       const summaries = await dbManager.getDailySummaries(stockValue, stockCostValue);
 
       // a newer refresh has started meanwhile: its result is fresher, drop this one
@@ -884,7 +883,19 @@ export default function ShowroomApp() {
         if (!summaries.some((r) => r.date === d)) {
           const earlier = summaries.filter((r) => r.date < d).sort((a, b) => b.date.localeCompare(a.date))[0];
           const carry = earlier ? earlier.remaining_stock : stockValue;
-          summaries.push({ date: d, opening_stock: carry, total_purchase: 0, total_stock: carry, total_sale: 0, remaining_stock: carry, sales_count: 0 });
+          summaries.push({
+            date: d,
+            opening_stock: carry,
+            total_purchase: 0,
+            total_stock: carry,
+            total_sale: 0,
+            remaining_stock: carry,
+            sales_count: 0,
+            opening_stock_mrp: earlier?.remaining_stock_mrp ?? stockValue,
+            opening_stock_cost: earlier?.remaining_stock_cost ?? stockCostValue,
+            total_purchase_mrp: 0,
+            total_sale_cost: 0,
+          });
         }
       }
       summaries.sort((a, b) => b.date.localeCompare(a.date));
@@ -992,19 +1003,21 @@ export default function ShowroomApp() {
 
       const actionsHtml = `
         <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
-          ${perms.canOpen ? `
-            <button data-action="edit-meta" data-id="${s.id}" class="btn-table-action mr-1.5" title="${curLang === "en" ? "Add/Edit product & cost" : "পণ্যের নাম ও ক্রয়মূল্য লিখুন"}">
-              ✏️
+          <div class="mobile-cell-actions">
+            ${perms.canOpen ? `
+              <button data-action="edit-meta" data-id="${s.id}" class="btn-table-action" title="${curLang === "en" ? "Add/Edit product & cost" : "পণ্যের নাম ও ক্রয়মূল্য লিখুন"}">
+                ✏️
+              </button>
+            ` : ""}
+            <button data-action="print" data-id="${s.id}" class="btn-table-action" title="${tCur.printSlipBtn}">
+              🖨️ ${tCur.printSlipBtn}
             </button>
-          ` : ""}
-          <button data-action="print" data-id="${s.id}" class="btn-table-action mr-1.5" title="${tCur.printSlipBtn}">
-            🖨️ ${tCur.printSlipBtn}
-          </button>
-          ${canDelete ? `
-            <button data-action="delete" data-id="${s.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">
-              🗑️
-            </button>
-          ` : ""}
+            ${canDelete ? `
+              <button data-action="delete" data-id="${s.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">
+                🗑️
+              </button>
+            ` : ""}
+          </div>
         </td>
       `;
 
@@ -1048,8 +1061,10 @@ export default function ShowroomApp() {
         tr.innerHTML = `
           <td class="font-bold text-amber-400" data-label="${escapeHtml(tCur.colSerial)}">#${serialDisplay}</td>
           <td class="text-slate-300" data-label="${curLang === "en" ? "Date & Time" : "তারিখ ও সময়"}">
-            <div class="font-semibold text-slate-200">${dateDisplay}</div>
-            <div class="text-xs text-slate-400">${timeDisplay}</div>
+            <div class="mobile-cell-stack">
+              <div class="font-semibold text-slate-200">${dateDisplay}</div>
+              <div class="text-xs text-slate-400">${timeDisplay}</div>
+            </div>
           </td>
           ${productCellHtml}
           ${qtyCellHtml}
@@ -1192,9 +1207,8 @@ export default function ShowroomApp() {
     const curDigits = digitModeRef.current;
     const curLang = uiLangRef.current;
     const tCur = translations[curLang];
-    const showAdminProfit =
-      userRoleRef.current === "admin" &&
-      (Boolean(featureFlagsRef.current.counter_cost_price) || totalFilteredProfitCount > 0);
+    const costFeatureOn = Boolean(featureFlagsRef.current.counter_cost_price || featureFlagsRef.current.purchase_itemized);
+    const showAdminProfit = userRoleRef.current === "admin" && costFeatureOn;
     setMonthlyAdminProfit({
       total: Math.round((totalFilteredProfit + Number.EPSILON) * 100) / 100,
       count: totalFilteredProfitCount,
@@ -1205,7 +1219,7 @@ export default function ShowroomApp() {
       if (filtered.length === 0) {
         monthlyTableBodyRef.current.innerHTML = `
         <tr>
-          <td colspan="${showAdminProfit ? 9 : 8}" class="text-center py-10">
+          <td colspan="${showAdminProfit ? 9 : 8}" class="text-center py-10 mobile-empty-cell">
             <div class="empty-state-box">
               <div class="empty-state-icon">📊</div>
               <div class="empty-state-title">${tCur.noLedgerData}</div>
@@ -1215,6 +1229,7 @@ export default function ShowroomApp() {
         </tr>
       `;
       } else {
+        const profitColLabel = curLang === "en" ? "Profit (৳)" : "লাভ (টাকা ৳)";
         const fragment = document.createDocumentFragment();
         filtered.forEach((row) => {
           const tr = document.createElement("tr");
@@ -1231,20 +1246,20 @@ export default function ShowroomApp() {
           const rowProfit = row.total_profit || 0;
           const hasProfit = (row.profit_entries_count || 0) > 0;
           const profitCellHtml = showAdminProfit
-            ? `<td class="ledger-cell-profit" style="color:${hasProfit ? (rowProfit >= 0 ? "#34d399" : "#f87171") : "var(--text-muted)"};font-weight:700;">${hasProfit ? formatCurrency(rowProfit, curDigits, { decimals: 2 }) : "—"}</td>`
+            ? `<td class="ledger-cell-profit ${hasProfit ? (rowProfit >= 0 ? "text-emerald-400" : "text-rose-400") : "text-slate-400"}" style="font-weight:700;" data-label="${escapeHtml(profitColLabel)}">${hasProfit ? formatCurrency(rowProfit, curDigits, { decimals: 2 }) : "—"}</td>`
             : "";
 
           tr.innerHTML = `
-          <td class="ledger-cell-date">${dateStr}</td>
-          <td class="ledger-cell-opening">${openingStr}</td>
-          <td class="ledger-cell-purchase">${purchaseStr}</td>
-          <td class="ledger-cell-total-stock">${totalStockStr}</td>
-          <td class="ledger-cell-sale">${saleStr}</td>
-          <td class="${isPositive ? 'ledger-cell-stock-pos' : 'ledger-cell-stock-neg'}">
+          <td class="ledger-cell-date" data-label="${escapeHtml(tCur.colDate)}">${dateStr}</td>
+          <td class="ledger-cell-opening" data-label="${escapeHtml(tCur.colOpeningStock)}">${openingStr}</td>
+          <td class="ledger-cell-purchase" data-label="${escapeHtml(tCur.colTotalPurchase)}">${purchaseStr}</td>
+          <td class="ledger-cell-total-stock" data-label="${escapeHtml(tCur.colTotalStock)}">${totalStockStr}</td>
+          <td class="ledger-cell-sale" data-label="${escapeHtml(tCur.colTotalSale)}">${saleStr}</td>
+          <td class="${isPositive ? 'ledger-cell-stock-pos' : 'ledger-cell-stock-neg'}" data-label="${escapeHtml(tCur.colRemainingStock)}">
             ${stockStr}
           </td>
-          <td class="ledger-cell-cust">${custStr}</td>
-          <td class="ledger-cell-expense" style="color:#fb923c;font-weight:600;">${expenseStr}</td>
+          <td class="ledger-cell-cust" data-label="${escapeHtml(tCur.colTotalCust)}">${custStr}</td>
+          <td class="ledger-cell-expense" data-label="${escapeHtml(tCur.colExpense)}">${expenseStr}</td>
           ${profitCellHtml}
         `;
           fragment.appendChild(tr);
@@ -1508,8 +1523,10 @@ export default function ShowroomApp() {
 
         tr.innerHTML = `
           <td class="text-slate-300" data-label="${curLang === "en" ? "Date & Time" : "তারিখ ও সময়"}">
-            <div class="font-semibold text-slate-200">${dateDisplay}</div>
-            <div class="text-xs text-slate-400">${timeDisplay}</div>
+            <div class="mobile-cell-stack">
+              <div class="font-semibold text-slate-200">${dateDisplay}</div>
+              <div class="text-xs text-slate-400">${timeDisplay}</div>
+            </div>
           </td>
           <td class="font-medium text-white" data-label="${curLang === "en" ? "Product" : "পণ্যের নাম"}">${productDisplay}</td>
           <td class="font-semibold text-slate-200" data-label="${curLang === "en" ? "Qty (pcs)" : "পরিমাণ (পিস)"}">${qtyDisplay}</td>
@@ -1519,9 +1536,11 @@ export default function ShowroomApp() {
           <td class="font-bold text-emerald-400" data-label="${curLang === "en" ? "Total Sale (৳)" : "মোট বিক্রয় (৳)"}">${totalSaleDisplay}</td>
           <td class="text-slate-300" data-label="${curLang === "en" ? "Company" : "কোম্পানির নাম"}">${supplierDisplay}</td>
           <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
-            ${canDelete ? `
-              <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
-            ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
+            <div class="mobile-cell-actions">
+              ${canDelete ? `
+                <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
+              ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
+            </div>
           </td>
         `;
       } else {
@@ -1532,15 +1551,19 @@ export default function ShowroomApp() {
         tr.innerHTML = `
           <td class="font-bold text-blue-400" data-label="${escapeHtml(tCur.colSerial)}">#${serialDisplay}</td>
           <td class="text-slate-300" data-label="${curLang === "en" ? "Date & Time" : "তারিখ ও সময়"}">
-            <div class="font-semibold text-slate-200">${dateDisplay}</div>
-            <div class="text-xs text-slate-400">${timeDisplay}</div>
+            <div class="mobile-cell-stack">
+              <div class="font-semibold text-slate-200">${dateDisplay}</div>
+              <div class="text-xs text-slate-400">${timeDisplay}</div>
+            </div>
           </td>
           <td class="font-medium text-white" data-label="${escapeHtml(tCur.colDesc)}">${cleanDesc}</td>
           <td class="amount-purchase" data-label="${curLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}">${amountDisplay}</td>
           <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
-            ${canDelete ? `
-              <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
-            ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
+            <div class="mobile-cell-actions">
+              ${canDelete ? `
+                <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
+              ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
+            </div>
           </td>
         `;
       }
@@ -1641,7 +1664,7 @@ export default function ShowroomApp() {
     const productName = allowProduct ? (saleProductNameInputRef.current?.value || "") : "";
     const qty = allowProduct ? (parseQuantity(saleQtyInputRef.current?.value) ?? 1) : 1;
     let costPrice = allowCost ? parseCostPrice(saleCostPriceInputRef.current?.value) : null;
-    if (costPrice === null && productName) {
+    if (allowCost && costPrice === null && productName) {
       costPrice = lookupAutoCost(productCatalogRef.current, productName, qty);
     }
 
@@ -3171,8 +3194,8 @@ export default function ShowroomApp() {
                       <tbody ref={todaySalesTableBodyRef}>
                         {/* Populated directly without React VDOM re-renders */}
                       </tbody>
-                      {salesIsEnhanced && (
-                        <tfoot>
+                      <tfoot>
+                        {salesIsEnhanced ? (
                           <tr className="ledger-footer-total">
                             <td colSpan={3} className="text-white font-bold mobile-hide-empty">{t.grandTotalLabel}</td>
                             {salesShowQtyCol && (
@@ -3187,8 +3210,14 @@ export default function ShowroomApp() {
                             )}
                             <td className="mobile-hide-empty" />
                           </tr>
-                        </tfoot>
-                      )}
+                        ) : (
+                          <tr className="ledger-footer-total">
+                            <td colSpan={3} className="text-white font-bold mobile-hide-empty">{t.grandTotalLabel}</td>
+                            <td ref={salesGrandAmountRef} data-label={uiLang === "en" ? "Total Sale (৳)" : "সর্বমোট বিক্রি (৳)"} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                            <td className="mobile-hide-empty" />
+                          </tr>
+                        )}
+                      </tfoot>
                     </table>
                   </div>
                 </div>
@@ -3288,7 +3317,7 @@ export default function ShowroomApp() {
                 </div>
               </div>
               <div className="table-wrapper">
-                <table className="data-table">
+                <table className="data-table mobile-card-table" data-testid="due-table">
                   <thead>
                     <tr>
                       <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
@@ -3303,59 +3332,61 @@ export default function ShowroomApp() {
                   <tbody>
                     {dueEntries.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="text-center py-8 text-slate-400">
+                        <td colSpan={7} className="text-center py-8 text-slate-400 mobile-empty-cell">
                           {uiLang === "en" ? "No dues yet." : "এখনো কোনো বাকি নেই।"}
                         </td>
                       </tr>
                     ) : (
                       dueEntries.map((d) => (
                         <tr key={d.id}>
-                          <td className="text-slate-300">{formatDigitString(d.date, digitMode)}</td>
-                          <td className="text-slate-300">{formatDigitString(d.time, digitMode)}</td>
-                          <td className="font-medium text-white">{d.name}</td>
-                          <td className="amount-sale">{formatCurrency(d.amount, digitMode, { decimals: 2 })}</td>
-                          <td className="text-emerald-400">{formatCurrency(paidTotal(d.payments), digitMode, { decimals: 2 })}</td>
-                          <td className="font-bold text-amber-400">
+                          <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(d.date, digitMode)}</td>
+                          <td className="text-slate-300" data-label={t.colTime}>{formatDigitString(d.time, digitMode)}</td>
+                          <td className="font-medium text-white" data-label={uiLang === "en" ? "Customer" : "ক্রেতা"}>{d.name}</td>
+                          <td className="amount-sale" data-label={uiLang === "en" ? "Due (৳)" : "বাকি (৳)"}>{formatCurrency(d.amount, digitMode, { decimals: 2 })}</td>
+                          <td className="text-emerald-400" data-label={uiLang === "en" ? "Paid (৳)" : "পরিশোধ (৳)"}>{formatCurrency(paidTotal(d.payments), digitMode, { decimals: 2 })}</td>
+                          <td className="font-bold text-amber-400" data-label={uiLang === "en" ? "Remaining (৳)" : "অবশিষ্ট (৳)"}>
                             {remainingOf(d.amount, d.payments) > 0
                               ? formatCurrency(remainingOf(d.amount, d.payments), digitMode, { decimals: 2 })
                               : `✔ ${uiLang === "en" ? "Cleared" : "পরিশোধ"}`}
                           </td>
-                          <td className="text-right">
-                            {remainingOf(d.amount, d.payments) > 0 && (
-                              <button type="button" onClick={() => openDueSlip(d, { kind: "pay" })} className="btn-table-action mr-1.5">
-                                ✅ {uiLang === "en" ? "Received" : "বাকি পাইলাম"}
-                              </button>
-                            )}
-                            {d.payments.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => openDueSlip(d, { kind: "receipt", idx: d.payments.length - 1 })}
-                                className="btn-table-action mr-1.5"
-                              >
-                                🧾 {uiLang === "en" ? "Slip" : "রসিদ"}
-                              </button>
-                            )}
-                            {userRole === "admin" && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDeletePinInput("");
-                                  setDeletePinError("");
-                                  setPendingDeleteAction({
-                                    type: "due",
-                                    recordId: d.id,
-                                    summary:
-                                      uiLang === "en"
-                                        ? `Delete due: ${d.name} (${formatCurrency(d.amount, digitModeRef.current, { decimals: 2 })}). The sale entry is not affected.`
-                                        : `বাকি মুছুন: ${d.name} (${formatCurrency(d.amount, digitModeRef.current, { decimals: 2 })})। বিক্রির এন্ট্রি অপরিবর্তিত থাকবে।`,
-                                  });
-                                }}
-                                className="btn-table-danger"
-                                title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
-                              >
-                                🗑️
-                              </button>
-                            )}
+                          <td className="text-right" data-label={t.colAction}>
+                            <div className="mobile-cell-actions">
+                              {remainingOf(d.amount, d.payments) > 0 && (
+                                <button type="button" onClick={() => openDueSlip(d, { kind: "pay" })} className="btn-table-action">
+                                  ✅ {uiLang === "en" ? "Received" : "বাকি পাইলাম"}
+                                </button>
+                              )}
+                              {d.payments.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openDueSlip(d, { kind: "receipt", idx: d.payments.length - 1 })}
+                                  className="btn-table-action"
+                                >
+                                  🧾 {uiLang === "en" ? "Slip" : "রসিদ"}
+                                </button>
+                              )}
+                              {userRole === "admin" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeletePinInput("");
+                                    setDeletePinError("");
+                                    setPendingDeleteAction({
+                                      type: "due",
+                                      recordId: d.id,
+                                      summary:
+                                        uiLang === "en"
+                                          ? `Delete due: ${d.name} (${formatCurrency(d.amount, digitModeRef.current, { decimals: 2 })}). The sale entry is not affected.`
+                                          : `বাকি মুছুন: ${d.name} (${formatCurrency(d.amount, digitModeRef.current, { decimals: 2 })})। বিক্রির এন্ট্রি অপরিবর্তিত থাকবে।`,
+                                    });
+                                  }}
+                                  className="btn-table-danger"
+                                  title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                                >
+                                  🗑️
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -3645,13 +3676,13 @@ export default function ShowroomApp() {
               )}
 
               <div className="table-wrapper">
-                {userRole === "admin" && (featureFlags.counter_cost_price || monthlyAdminProfit.count > 0) && (
+                {userRole === "admin" && (featureFlags.counter_cost_price || featureFlags.purchase_itemized) && (
                   <div className="monthly-admin-profit-bar" data-testid="monthly-admin-profit-box">
                     <span>📈 {uiLang === "en" ? "Total Profit (Admin Only)" : "মোট লাভ (শুধুমাত্র অ্যাডমিন)"}:</span>
                     <b>{formatCurrency(monthlyAdminProfit.total, digitMode, { decimals: 2 })}</b>
                   </div>
                 )}
-                <table className="data-table">
+                <table className="data-table mobile-card-table" data-testid="monthly-ledger-table">
                   <thead>
                     <tr>
                       <th>{t.colDate}</th>
@@ -3670,16 +3701,16 @@ export default function ShowroomApp() {
                   </tbody>
                   <tfoot>
                     <tr className="ledger-footer-total">
-                      <td className="text-white font-bold">{t.grandTotalLabel}</td>
-                      <td ref={monthlyGrandTotalOpeningRef} className="font-bold text-slate-300">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
-                      <td ref={monthlyGrandTotalPurchaseRef} className="font-bold text-blue-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
-                      <td ref={monthlyGrandTotalStockAllRef} className="font-bold text-purple-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
-                      <td ref={monthlyGrandTotalSaleRef} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
-                      <td ref={monthlyGrandTotalStockRef} className="font-bold text-amber-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
-                      <td ref={monthlyGrandTotalCustRef} className="font-bold text-slate-300">{formatCustomerCount(0, digitMode, uiLang)}</td>
-                      <td ref={monthlyGrandTotalExpenseRef} className="font-bold text-orange-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      <td className="text-white font-bold mobile-card-foot-title">{t.grandTotalLabel}</td>
+                      <td ref={monthlyGrandTotalOpeningRef} data-label={t.colOpeningStock} className="font-bold text-slate-300">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      <td ref={monthlyGrandTotalPurchaseRef} data-label={t.colTotalPurchase} className="font-bold text-blue-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      <td ref={monthlyGrandTotalStockAllRef} data-label={t.colTotalStock} className="font-bold text-purple-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      <td ref={monthlyGrandTotalSaleRef} data-label={t.colTotalSale} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      <td ref={monthlyGrandTotalStockRef} data-label={t.colRemainingStock} className="font-bold text-amber-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      <td ref={monthlyGrandTotalCustRef} data-label={t.colTotalCust} className="font-bold text-slate-300">{formatCustomerCount(0, digitMode, uiLang)}</td>
+                      <td ref={monthlyGrandTotalExpenseRef} data-label={t.colExpense} className="font-bold text-orange-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       {monthlyAdminProfit.showCol && (
-                        <td ref={monthlyGrandTotalProfitRef} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                        <td ref={monthlyGrandTotalProfitRef} data-label={uiLang === "en" ? "Profit (৳)" : "লাভ (টাকা ৳)"} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       )}
                     </tr>
                   </tfoot>
@@ -3979,29 +4010,30 @@ export default function ShowroomApp() {
                 <h3 className="table-title">{uiLang === "en" ? "Today's expenses" : "আজকের খরচের তালিকা"}</h3>
               </div>
               <div className="table-wrapper">
-                <table className="data-table">
+                <table className="data-table mobile-card-table" data-testid="expense-table">
                   <thead>
                     <tr>
                       <th>{uiLang === "en" ? "Description" : "খরচের বিবরণ"}</th>
                       <th>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</th>
                       {/* the delete column exists only for the admin (managers cannot delete) */}
-                      {userRole === "admin" && <th className="text-right" />}
+                      {userRole === "admin" && <th className="text-right">{t.colAction}</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {todayExpenses.length === 0 ? (
                       <tr>
-                        <td colSpan={userRole === "admin" ? 3 : 2} className="text-center py-8 text-slate-400">
+                        <td colSpan={userRole === "admin" ? 3 : 2} className="text-center py-8 text-slate-400 mobile-empty-cell">
                           {uiLang === "en" ? "No expenses today." : "আজ এখনো কোনো খরচ নেই।"}
                         </td>
                       </tr>
                     ) : (
                       todayExpenses.map((x) => (
                         <tr key={x.id}>
-                          <td className="font-medium text-white">{x.description}</td>
-                          <td className="font-bold text-orange-400">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</td>
+                          <td className="font-medium text-white" data-label={uiLang === "en" ? "Description" : "খরচের বিবরণ"}>{x.description}</td>
+                          <td className="font-bold text-orange-400" data-label={uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}>{formatCurrency(x.amount, digitMode, { decimals: 2 })}</td>
                           {userRole === "admin" && (
-                          <td className="text-right">
+                          <td className="text-right" data-label={t.colAction}>
+                            <div className="mobile-cell-actions">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -4021,12 +4053,20 @@ export default function ShowroomApp() {
                               >
                                 🗑️
                               </button>
+                            </div>
                           </td>
                           )}
                         </tr>
                       ))
                     )}
                   </tbody>
+                  <tfoot>
+                    <tr className="ledger-footer-total">
+                      <td className="text-white font-bold mobile-hide-empty">{uiLang === "en" ? "Today's Total Expense:" : "আজকের মোট খরচ:"}</td>
+                      <td data-label={uiLang === "en" ? "Today's Total Expense" : "আজকের মোট খরচ"} className="font-bold text-orange-400">{formatCurrency(todayExpenseTotal, digitMode, { decimals: 2 })}</td>
+                      {userRole === "admin" && <td className="mobile-hide-empty" />}
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -4156,7 +4196,7 @@ export default function ShowroomApp() {
                 <h3 className="table-title">{uiLang === "en" ? "Cash Summary — who took how much" : "ক্যাশ সামারী তালিকা — কে কত নিয়েছেন"}</h3>
               </div>
               <div className="table-wrapper">
-                <table className="data-table" data-testid="cash-move-table">
+                <table className="data-table mobile-card-table" data-testid="cash-move-table">
                   <thead>
                     <tr>
                       <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
@@ -4170,7 +4210,7 @@ export default function ShowroomApp() {
                   <tbody>
                     {loanLedger.loans.length === 0 && loanLedger.legacyReturns.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="text-center py-8 text-slate-400">
+                        <td colSpan={6} className="text-center py-8 text-slate-400 mobile-empty-cell">
                           {uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।"}
                         </td>
                       </tr>
@@ -4178,22 +4218,24 @@ export default function ShowroomApp() {
                       <>
                         {loanLedger.loans.map((l) => (
                           <tr key={l.id} data-loan-id={l.id}>
-                            <td className="text-slate-300">{formatDigitString(l.date, digitMode)}</td>
-                            <td className="font-medium text-white">{l.name || "—"}</td>
-                            <td className="font-bold text-teal-300">{formatCurrency(l.amount, digitMode, { decimals: 2 })}</td>
-                            <td>
-                              <div className="font-bold text-emerald-300">{formatCurrency(l.paid, digitMode, { decimals: 2 })}</div>
-                              {l.payments.map((p) => (
-                                <div key={p.id} className="text-slate-400" style={{ fontSize: "0.72rem", lineHeight: 1.4 }}>
-                                  {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode, { decimals: 2 })}
-                                </div>
-                              ))}
+                            <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(l.date, digitMode)}</td>
+                            <td className="font-medium text-white" data-label={uiLang === "en" ? "Name" : "নাম"}>{l.name || "—"}</td>
+                            <td className="font-bold text-teal-300" data-label={uiLang === "en" ? "Amount" : "টাকার পরিমাণ"}>{formatCurrency(l.amount, digitMode, { decimals: 2 })}</td>
+                            <td data-label={uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}>
+                              <div className="mobile-cell-stack">
+                                <div className="font-bold text-emerald-300">{formatCurrency(l.paid, digitMode, { decimals: 2 })}</div>
+                                {l.payments.map((p) => (
+                                  <div key={p.id} className="table-sub-note">
+                                    {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode, { decimals: 2 })}
+                                  </div>
+                                ))}
+                              </div>
                             </td>
-                            <td className={`font-bold ${l.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`}>
+                            <td className={`font-bold ${l.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`} data-label={uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}>
                               {l.remaining > 0 ? formatCurrency(l.remaining, digitMode, { decimals: 2 }) : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
                             </td>
-                            <td className="text-right">
-                              <div className="flex gap-1 justify-end flex-wrap">
+                            <td className="text-right" data-label={uiLang === "en" ? "Action" : "অ্যাকশন"}>
+                              <div className="mobile-cell-actions">
                                 {l.remaining > 0 && (
                                   <button
                                     type="button"
@@ -4237,33 +4279,37 @@ export default function ShowroomApp() {
                         ))}
                         {loanLedger.legacyReturns.map((x) => (
                           <tr key={x.id}>
-                            <td className="text-slate-300">{formatDigitString(x.date, digitMode)}</td>
-                            <td className="text-slate-400">—</td>
-                            <td className="text-slate-400">—</td>
-                            <td>
-                              <div className="font-bold text-emerald-300">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</div>
-                              <div className="text-slate-400" style={{ fontSize: "0.72rem", lineHeight: 1.4 }}>{formatDigitString(x.date, digitMode)}</div>
+                            <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(x.date, digitMode)}</td>
+                            <td className="text-slate-400" data-label={uiLang === "en" ? "Name" : "নাম"}>—</td>
+                            <td className="text-slate-400" data-label={uiLang === "en" ? "Amount" : "টাকার পরিমাণ"}>—</td>
+                            <td data-label={uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}>
+                              <div className="mobile-cell-stack">
+                                <div className="font-bold text-emerald-300">{formatCurrency(x.amount, digitMode, { decimals: 2 })}</div>
+                                <div className="table-sub-note">{formatDigitString(x.date, digitMode)}</div>
+                              </div>
                             </td>
-                            <td className="text-slate-400">—</td>
-                            <td className="text-right">
-                              {userRole === "admin" && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setDeletePinInput("");
-                                    setDeletePinError("");
-                                    setPendingDeleteAction({
-                                      type: "expense",
-                                      recordId: x.id,
-                                      summary: uiLang === "en" ? `Delete this entry: ${x.description}.` : `এই এন্ট্রি মুছুন: ${x.description}।`,
-                                    });
-                                  }}
-                                  className="btn-table-danger"
-                                  title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
-                                >
-                                  🗑️
-                                </button>
-                              )}
+                            <td className="text-slate-400" data-label={uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}>—</td>
+                            <td className="text-right" data-label={uiLang === "en" ? "Action" : "অ্যাকশন"}>
+                              <div className="mobile-cell-actions">
+                                {userRole === "admin" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeletePinInput("");
+                                      setDeletePinError("");
+                                      setPendingDeleteAction({
+                                        type: "expense",
+                                        recordId: x.id,
+                                        summary: uiLang === "en" ? `Delete this entry: ${x.description}.` : `এই এন্ট্রি মুছুন: ${x.description}।`,
+                                      });
+                                    }}
+                                    className="btn-table-danger"
+                                    title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                                  >
+                                    🗑️
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -4406,7 +4452,7 @@ export default function ShowroomApp() {
                 <h3 className="table-title">{uiLang === "en" ? "Receivable Cash — who owes how much" : "পাওনা ক্যাশ তালিকা — কার কাছে কত পাওনা"}</h3>
               </div>
               <div className="table-wrapper">
-                <table className="data-table" data-testid="recv-table">
+                <table className="data-table mobile-card-table" data-testid="recv-table">
                     <thead>
                       <tr>
                         <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
@@ -4420,29 +4466,31 @@ export default function ShowroomApp() {
                     <tbody>
                       {receivables.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="text-center py-6 text-slate-400">
+                          <td colSpan={6} className="text-center py-6 text-slate-400 mobile-empty-cell">
                             {uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।"}
                           </td>
                         </tr>
                       ) : (
                         receivables.map((r) => (
                           <tr key={r.id} data-recv-id={r.id}>
-                            <td className="text-slate-300">{formatDigitString(r.date, digitMode)}</td>
-                            <td className="font-medium text-white">{r.name || "—"}</td>
-                            <td className="font-bold text-amber-300">{formatCurrency(r.amount, digitMode, { decimals: 2 })}</td>
-                            <td>
-                              <div className="font-bold text-emerald-300">{formatCurrency(r.paid, digitMode, { decimals: 2 })}</div>
-                              {r.payments.map((p) => (
-                                <div key={p.id} className="text-slate-400" style={{ fontSize: "0.72rem", lineHeight: 1.4 }}>
-                                  {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode, { decimals: 2 })}
-                                </div>
-                              ))}
+                            <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(r.date, digitMode)}</td>
+                            <td className="font-medium text-white" data-label={uiLang === "en" ? "Name" : "নাম"}>{r.name || "—"}</td>
+                            <td className="font-bold text-amber-300" data-label={uiLang === "en" ? "Amount" : "টাকার পরিমাণ"}>{formatCurrency(r.amount, digitMode, { decimals: 2 })}</td>
+                            <td data-label={uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}>
+                              <div className="mobile-cell-stack">
+                                <div className="font-bold text-emerald-300">{formatCurrency(r.paid, digitMode, { decimals: 2 })}</div>
+                                {r.payments.map((p) => (
+                                  <div key={p.id} className="table-sub-note">
+                                    {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode, { decimals: 2 })}
+                                  </div>
+                                ))}
+                              </div>
                             </td>
-                            <td className={`font-bold ${r.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`}>
+                            <td className={`font-bold ${r.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`} data-label={uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}>
                               {r.remaining > 0 ? formatCurrency(r.remaining, digitMode, { decimals: 2 }) : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
                             </td>
-                            <td className="text-right">
-                              <div className="flex gap-1 justify-end flex-wrap">
+                            <td className="text-right" data-label={uiLang === "en" ? "Action" : "অ্যাকশন"}>
+                              <div className="mobile-cell-actions">
                                 {r.remaining > 0 && (
                                   <button
                                     type="button"
@@ -5924,7 +5972,7 @@ export default function ShowroomApp() {
               </form>
 
               <div className="table-wrapper" style={{ maxHeight: "42vh", overflowY: "auto", marginTop: "0.9rem" }}>
-                <table className="data-table" data-testid="opening-stock-table">
+                <table className="data-table mobile-card-table" data-testid="opening-stock-table">
                   <thead>
                     <tr>
                       <th>{t.colSerial}</th>
@@ -5941,7 +5989,7 @@ export default function ShowroomApp() {
                   <tbody>
                     {osSummary.items.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="text-center py-6 text-slate-400">
+                        <td colSpan={9} className="text-center py-6 text-slate-400 mobile-empty-cell">
                           {uiLang === "en"
                             ? "No opening stock items added yet."
                             : "এখনো শুরুর স্টকে কোনো পণ্য যোগ করা হয়নি।"}
@@ -5950,29 +5998,31 @@ export default function ShowroomApp() {
                     ) : (
                       osSummary.items.map((item, idx) => (
                         <tr key={item.id}>
-                          <td className="font-bold text-amber-400">#{formatDigitString(idx + 1, digitMode)}</td>
-                          <td className="font-medium text-white">🏷️ {item.productName}</td>
-                          <td className="font-semibold text-slate-200">
+                          <td className="font-bold text-amber-400" data-label={t.colSerial}>#{formatDigitString(idx + 1, digitMode)}</td>
+                          <td className="font-medium text-white" data-label={uiLang === "en" ? "Product" : "পণ্যের নাম"}>🏷️ {item.productName}</td>
+                          <td className="font-semibold text-slate-200" data-label={uiLang === "en" ? "Qty (pcs)" : "পরিমাণ (পিস)"}>
                             {formatDigitString(item.qty, digitMode)} {uiLang === "en" ? "pcs" : "পিস"}
                           </td>
-                          <td className="font-bold text-amber-300">{formatCurrency(item.unitCost, digitMode, { decimals: 2 })}</td>
-                          <td className="font-bold text-blue-400">{formatCurrency(item.totalCost, digitMode, { decimals: 2 })}</td>
-                          <td className="font-bold text-emerald-300">
+                          <td className="font-bold text-amber-300" data-label={uiLang === "en" ? "Unit Cost" : "প্রতি পিস ক্রয়"}>{formatCurrency(item.unitCost, digitMode, { decimals: 2 })}</td>
+                          <td className="font-bold text-blue-400" data-label={uiLang === "en" ? "Total Cost" : "মোট ক্রয় (৳)"}>{formatCurrency(item.totalCost, digitMode, { decimals: 2 })}</td>
+                          <td className="font-bold text-emerald-300" data-label={uiLang === "en" ? "Unit MRP" : "প্রতি পিস বিক্রয়"}>
                             {item.unitSalePrice !== null ? formatCurrency(item.unitSalePrice, digitMode, { decimals: 2 }) : "—"}
                           </td>
-                          <td className="font-bold text-emerald-400">{formatCurrency(item.totalMrp, digitMode, { decimals: 2 })}</td>
-                          <td className="text-slate-300">{item.supplier || "—"}</td>
-                          <td className="text-right">
-                            <button
-                              type="button"
-                              data-action="delete-os-item"
-                              data-id={item.id}
-                              onClick={() => handleDeleteOpeningStockItem(item.id)}
-                              className="btn-table-danger cursor-pointer"
-                              title={uiLang === "en" ? "Delete" : "মুছুন"}
-                            >
-                              🗑️
-                            </button>
+                          <td className="font-bold text-emerald-400" data-label={uiLang === "en" ? "Total MRP" : "মোট এমআরপি (৳)"}>{formatCurrency(item.totalMrp, digitMode, { decimals: 2 })}</td>
+                          <td className="text-slate-300" data-label={uiLang === "en" ? "Company" : "কোম্পানির নাম"}>{item.supplier || "—"}</td>
+                          <td className="text-right" data-label={t.colAction}>
+                            <div className="mobile-cell-actions">
+                              <button
+                                type="button"
+                                data-action="delete-os-item"
+                                data-id={item.id}
+                                onClick={() => handleDeleteOpeningStockItem(item.id)}
+                                className="btn-table-danger cursor-pointer"
+                                title={uiLang === "en" ? "Delete" : "মুছুন"}
+                              >
+                                🗑️
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -5981,15 +6031,15 @@ export default function ShowroomApp() {
                   {osSummary.items.length > 0 && (
                     <tfoot>
                       <tr className="ledger-footer-total">
-                        <td colSpan={2} className="text-white font-bold">{t.grandTotalLabel}</td>
-                        <td className="font-bold text-slate-200">
+                        <td colSpan={2} className="text-white font-bold mobile-card-foot-title">{t.grandTotalLabel}</td>
+                        <td data-label={uiLang === "en" ? "Total Qty" : "সর্বমোট পিস"} className="font-bold text-slate-200">
                           {formatDigitString(osSummary.totalQty, digitMode)} {uiLang === "en" ? "pcs" : "পিস"}
                         </td>
-                        <td>—</td>
-                        <td className="font-bold text-blue-400">{formatCurrency(osSummary.totalCost, digitMode, { decimals: 2 })}</td>
-                        <td>—</td>
-                        <td className="font-bold text-emerald-400">{formatCurrency(osSummary.totalMrp, digitMode, { decimals: 2 })}</td>
-                        <td colSpan={2} />
+                        <td className="mobile-hide-empty">—</td>
+                        <td data-label={uiLang === "en" ? "Total Cost" : "সর্বমোট ক্রয় (৳)"} className="font-bold text-blue-400">{formatCurrency(osSummary.totalCost, digitMode, { decimals: 2 })}</td>
+                        <td className="mobile-hide-empty">—</td>
+                        <td data-label={uiLang === "en" ? "Total MRP" : "সর্বমোট এমআরপি (৳)"} className="font-bold text-emerald-400">{formatCurrency(osSummary.totalMrp, digitMode, { decimals: 2 })}</td>
+                        <td colSpan={2} className="mobile-hide-empty" />
                       </tr>
                     </tfoot>
                   )}

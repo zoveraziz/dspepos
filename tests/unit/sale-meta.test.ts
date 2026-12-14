@@ -88,8 +88,13 @@ describe("sale-meta helpers", () => {
       canOpen: false,
     });
 
-    // Admin can always edit existing values (even if switches were toggled off later)
+    // Admin strictly follows active switches (hiding edit button when switches are OFF)
     expect(canEditSaleMeta("admin", full, { counter_product_name: false, counter_cost_price: false })).toEqual({
+      canEditProduct: false,
+      canEditCost: false,
+      canOpen: false,
+    });
+    expect(canEditSaleMeta("admin", full, flagsBoth)).toEqual({
       canEditProduct: true,
       canEditCost: true,
       canOpen: true,

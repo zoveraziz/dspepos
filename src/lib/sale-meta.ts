@@ -402,8 +402,8 @@ export function canEditSaleMeta(
     return { canEditProduct: false, canEditCost: false, canOpen: false };
   }
   if (role === "admin") {
-    const canEditProduct = Boolean(flags.counter_product_name || existing.productName);
-    const canEditCost = Boolean(flags.counter_cost_price || existing.costPrice !== null);
+    const canEditProduct = Boolean(flags.counter_product_name);
+    const canEditCost = Boolean(flags.counter_cost_price);
     return { canEditProduct, canEditCost, canOpen: canEditProduct || canEditCost };
   }
   const canEditProduct = Boolean(flags.counter_product_name && !existing.productName);
