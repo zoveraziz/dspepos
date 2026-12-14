@@ -867,7 +867,7 @@ describe("স্টক ও সামারি হিসাব: Admin sets Openin
     const stockTab = byText("button.tab-btn", "স্টক ও সামারি")!;
     expect(stockTab.querySelector(".tab-lock-icon")).toBeNull();
     const syncTab = byText("button.tab-btn", "সিঙ্ক")!;
-    expect(syncTab.querySelector(".tab-lock-icon")).not.toBeNull(); // Sync tab stays locked for Manager
+    expect(syncTab.querySelector(".tab-lock-icon")).toBeNull(); // Manager can view সিঙ্ক too (view-only)
 
     await click(stockTab);
     const managerCard = q('[data-testid="monthly-opening-stock-card"]')!;
@@ -879,6 +879,88 @@ describe("স্টক ও সামারি হিসাব: Admin sets Openin
     const cards = Array.from(q('[data-testid="monthly-kpi-grid"]')!.querySelectorAll(".monthly-kpi-card"));
     expect(cards[2].textContent).toContain(money(30000)); // সর্বমোট স্টক = 25000 + 5000
     expect(cards[4].textContent).toContain(money(28000)); // অবশিষ্ট স্টক = 30000 - 2000
+
+    await act(async () => { root.unmount(); });
+  });
+});
+
+describe("Manager RBAC: works only in counter, expense, cash; view-only in purchase, due, monthly, sync", () => {
+  it("Manager can submit in counter, expense & cash, and sees strictly view-only views in purchase, due, monthly & sync", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    await dbManager.addPurchase(1500, "শীতের স্টক");
+    await dbManager.addSale(900, "অ্যাডমিন", "জব্বার"); // creates a due entry too
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true }));
+
+    // Guest sees lock icons on স্টক ও সামারি হিসাব and গুগল শিট সিঙ্ক
+    sessionStorage.removeItem("dsp_session_role");
+    let root = await mount();
+    expect(byText("button.tab-btn", "স্টক ও সামারি")!.querySelector(".tab-lock-icon")).not.toBeNull();
+    expect(byText("button.tab-btn", "সিঙ্ক")!.querySelector(".tab-lock-icon")).not.toBeNull();
+    await act(async () => { root.unmount(); });
+
+    // Login as Manager
+    sessionStorage.setItem("dsp_session_role", "manager");
+    root = await mount();
+
+    // 1. সেল কাউন্টার (workable)
+    const saleInput = document.querySelector<HTMLInputElement>("input.pos-amount-input")!;
+    expect(saleInput).not.toBeNull();
+    expect(saleInput.disabled).toBe(false);
+    await setValue(saleInput, "450");
+    await submit(saleInput.closest("form")!);
+    expect((await dbManager.getTodaySales()).some((s) => s.amount === 450)).toBe(true);
+
+    // 2. দৈনিক খরচ (workable)
+    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+    const expForm = q('[data-testid="expense-form"]')!;
+    expect(expForm).not.toBeNull();
+    const expInputs = expForm.querySelectorAll<HTMLInputElement>("input");
+    expect(expInputs[0].disabled).toBe(false);
+    await setValue(expInputs[0], "চা-নাস্তা");
+    await setValue(expInputs[1], "80");
+    await submit(expForm);
+    expect((await dbManager.getExpenseEntries()).some((e) => e.amount === 80 && e.description === "চা-নাস্তা")).toBe(true);
+
+    // 3. ক্যাশ সামারী (workable)
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="cash-move-form"]')).not.toBeNull();
+    expect(q<HTMLInputElement>('[data-testid="cash-move-form"] input')!.disabled).toBe(false);
+    expect(q('[data-testid="opening-form"]')).not.toBeNull();
+
+    // 4. মাল ক্রয় এন্ট্রি (view-only)
+    await click(byText("button.tab-btn", "মাল ক্রয়")!);
+    expect(q('[data-testid="purchase-readonly-banner"]')).not.toBeNull();
+    expect(document.querySelector("main form")).toBeNull();
+    expect(document.querySelector("main input")).toBeNull();
+    expect(document.querySelector("main .btn-table-danger")).toBeNull();
+    expect(document.body.textContent).toContain("শীতের স্টক");
+
+    // 5. বাকি খাতা (view-only)
+    await click(byText("button.tab-btn", "বাকি খাতা")!);
+    expect(q('[data-testid="due-readonly-banner"]')).not.toBeNull();
+    expect(document.querySelector("main form")).toBeNull();
+    expect(document.querySelector("main input")).toBeNull();
+    expect(byText("tbody button", "বাকি পাইলাম")).toBeUndefined();
+    expect(document.querySelector("main .btn-table-danger")).toBeNull();
+    expect(document.body.textContent).toContain("জব্বার");
+
+    // 6. স্টক ও সামারি হিসাব (view-only)
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    const stockCard = q('[data-testid="monthly-opening-stock-card"]')!;
+    expect(stockCard.querySelector("form")).toBeNull();
+    expect(stockCard.querySelector("input")).toBeNull();
+    expect(stockCard.querySelector("button")).toBeNull();
+    expect(q('[data-testid="monthly-opening-stock-value"]')).not.toBeNull();
+
+    // 7. গুগল শিট সিঙ্ক (view-only — no inputs, no Save, no Super Admin, no Reset)
+    await click(byText("button.tab-btn", "সিঙ্ক")!);
+    expect(q('[data-testid="sync-readonly-banner"]')).not.toBeNull();
+    expect(q('[data-testid="sync-readonly-profile"]')).not.toBeNull();
+    expect(document.querySelector("main input")).toBeNull();
+    expect(byText("main button", "সেভ")).toBeUndefined();
+    expect(byText("main button", "সুপার অ্যাডমিন")).toBeUndefined();
+    expect(byText("main button", "রিসেট")).toBeUndefined();
 
     await act(async () => { root.unmount(); });
   });

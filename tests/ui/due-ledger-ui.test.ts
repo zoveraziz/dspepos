@@ -38,7 +38,7 @@ describe("Due Ledger UI (real component)", () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: true }));
-    sessionStorage.setItem("dsp_session_role", "manager");
+    sessionStorage.setItem("dsp_session_role", "admin");
     (window as any).open = vi.fn();
     (window as any).print = vi.fn();
     (window as any).matchMedia ||= (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
@@ -129,8 +129,30 @@ describe("Due Ledger UI (real component)", () => {
     expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750);
     expect(document.body.textContent).toContain("✔ পরিশোধ");
 
-    // manager sees NO delete button; admin does, and needs the admin PIN
+    // Manager view-only check: sees dues & receipts, NO add form, NO receive payment button, NO delete button
+    sessionStorage.setItem("dsp_session_role", "manager");
+    document.body.innerHTML = "";
+    const hostMgr = document.createElement("div");
+    document.body.appendChild(hostMgr);
+    const rootMgr = createRoot(hostMgr);
+    await act(async () => { rootMgr.render(React.createElement(ShowroomApp)); });
+    await wait(400);
+    await click(byText("button.tab-btn", "বাকি খাতা")!);
+    expect(document.querySelector('[data-testid="due-readonly-banner"]')).not.toBeNull();
+    expect(document.querySelector("form")).toBeNull();
+    expect(document.querySelector(".form-input")).toBeNull();
+    expect(byText("tbody button", "বাকি পাইলাম")).toBeUndefined();
     expect(document.querySelector("tbody .btn-table-danger")).toBeNull();
+    expect(document.body.textContent).toContain("রহিম");
+    // Open Rahim's existing receipt → Manager can see/print receipt, NOT "আরেকটি পেমেন্ট নিন"
+    const rahimMgrRow = byText("tbody tr", "রহিম")!;
+    await click(rahimMgrRow.querySelector("button")!);
+    expect(document.body.textContent).toContain("বাকি পরিশোধ রসিদ");
+    expect(byText(".modal-card button", "আরেকটি পেমেন্ট নিন")).toBeUndefined();
+    await click(document.querySelector(".modal-card .modal-close-btn")!);
+    await act(async () => { rootMgr.unmount(); });
+
+    // Admin does, and needs the admin PIN
     sessionStorage.setItem("dsp_session_role", "admin");
     await act(async () => { root.unmount(); });
     document.body.innerHTML = "";

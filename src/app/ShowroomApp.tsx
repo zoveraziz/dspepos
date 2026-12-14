@@ -460,13 +460,12 @@ export default function ShowroomApp() {
         setIsAdminModalOpen(false);
         setPinInput("");
         setPinError("");
-        if (pendingTabRef.current === "counter" || pendingTabRef.current === "purchase") {
+        if (pendingTabRef.current) {
           setActiveTab(pendingTabRef.current);
         }
         pendingTabRef.current = null;
         setTimeout(() => {
           if (activeTab === "counter") saleAmountInputRef.current?.focus();
-          if (activeTab === "purchase") purchaseAmountInputRef.current?.focus();
         }, 80);
       } else {
         setPinError(uiLang === "en" ? "Incorrect Manager password!" : "ভুল ম্যানেজার পাসওয়ার্ড!");
@@ -498,7 +497,7 @@ export default function ShowroomApp() {
       setActiveTab(tab);
       return;
     }
-    if (tab === "monthly" && (userRole === "admin" || userRole === "manager")) {
+    if ((tab === "monthly" || tab === "sync") && (userRole === "admin" || userRole === "manager")) {
       setActiveTab(tab);
       return;
     }
@@ -1486,11 +1485,15 @@ export default function ShowroomApp() {
   };
 
   // Due sale (বাকি): records a normal sale of the same amount AND a Due Ledger entry
-  // with the customer's name (Requires Manager or Admin login)
+  // with the customer's name (Requires Admin login)
   const handleDueSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (userRoleRef.current === "guest") {
-      openLoginModal("manager");
+      openLoginModal("admin");
+      return;
+    }
+    if (userRoleRef.current !== "admin") {
+      showToast(uiLang === "en" ? "Only Admin can add due entries." : "বাকি এন্ট্রি শুধুমাত্র অ্যাডমিন করতে পারবেন।", "error");
       return;
     }
     if (!featureFlags.addon_due_ledger) return;
@@ -1532,7 +1535,11 @@ export default function ShowroomApp() {
 
   const openDueSlip = (d: DueRecord, view: { kind: "pay" } | { kind: "receipt"; idx: number }) => {
     if (userRoleRef.current === "guest") {
-      openLoginModal("manager");
+      openLoginModal(view.kind === "pay" ? "admin" : "manager");
+      return;
+    }
+    if (view.kind === "pay" && userRoleRef.current !== "admin") {
+      showToast(uiLang === "en" ? "Only Admin can receive due payments." : "বাকি টাকা গ্রহণ শুধুমাত্র অ্যাডমিন করতে পারবেন।", "error");
       return;
     }
     setDueSlipPhone("");
@@ -1541,8 +1548,9 @@ export default function ShowroomApp() {
     setDueSlipId(d.id);
   };
 
-  // Manager confirms the customer paid (part of) the due: records a payment (NOT a new sale).
+  // Admin confirms the customer paid (part of) the due: records a payment (NOT a new sale).
   const handleConfirmDuePaid = async () => {
+    if (userRoleRef.current !== "admin") return;
     if (!dueSlip || dueSlipSaving) return;
     const amt = parseFloat(duePayAmount);
     const remaining = remainingOf(dueSlip.amount, dueSlip.payments);
@@ -1627,11 +1635,15 @@ export default function ShowroomApp() {
     printBridge.printDueReceipt(info, { shopName, subtitle: shopSubtitle, phone: shopPhone });
   };
 
-  // Handle Quick Purchase Entry (Requires Manager or Admin login)
+  // Handle Quick Purchase Entry (Requires Admin login)
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (userRoleRef.current === "guest") {
-      openLoginModal("manager");
+      openLoginModal("admin");
+      return;
+    }
+    if (userRoleRef.current !== "admin") {
+      showToast(uiLang === "en" ? "Only Admin can add purchase entries." : "মাল ক্রয় এন্ট্রি শুধুমাত্র অ্যাডমিন করতে পারবেন।", "error");
       return;
     }
     if (!purchaseAmountInputRef.current) return;
@@ -1815,6 +1827,7 @@ export default function ShowroomApp() {
 
   const handleSaveShopProfile = (e?: React.MouseEvent | React.FormEvent) => {
     if (e) e.preventDefault();
+    if (userRoleRef.current !== "admin") return;
     if (shopNameInputRef.current) {
       const name = shopNameInputRef.current.value.trim() || "ডিজিটাল সার্ভিস পয়েন্ট";
       setShopName(name);
@@ -1976,6 +1989,7 @@ export default function ShowroomApp() {
   };
 
   const handleForceUpdate = async () => {
+    if (userRoleRef.current !== "admin") return;
     try {
       if ("serviceWorker" in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
@@ -2570,12 +2584,12 @@ export default function ShowroomApp() {
             type="button"
             onClick={() => handleTabClick("sync")}
             className={`tab-btn ${activeTab === "sync" ? "tab-btn-active" : ""}`}
-            title={userRole !== "admin" ? "লক করা (অ্যাডমিন পাসওয়ার্ড প্রয়োজন)" : ""}
+            title={userRole === "guest" ? "লক করা (অ্যাডমিন বা ম্যানেজার পাসওয়ার্ড প্রয়োজন)" : ""}
           >
             <span className="tab-icon">⚙️</span>
             <span className="desktop-only">{t.tabSync}</span>
             <span className="mobile-only">{t.tabSyncShort}</span>
-            {userRole !== "admin" && <span className="tab-lock-icon">🔒</span>}
+            {userRole === "guest" && <span className="tab-lock-icon">🔒</span>}
           </button>
         </div>
       </nav>
@@ -2677,56 +2691,71 @@ export default function ShowroomApp() {
             <div className="table-card p-6 border-2 border-amber-500/40">
               <h2 className="table-title mb-3">📒 {uiLang === "en" ? "Due Ledger (Credit Sale)" : "বাকি খাতা (বাকিতে বিক্রি)"}</h2>
 
-              {userRole === "guest" && (
-                <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
+              {userRole === "manager" ? (
+                <div className="login-lock-banner" data-testid="due-readonly-banner" style={{ padding: "0.65rem 0.9rem" }}>
                   <div className="login-lock-text">
-                    <span>🔒</span>
+                    <span>👁️</span>
                     <span>
                       {uiLang === "en"
-                        ? "Locked — login via 'Manager' or 'Admin' tab above to enter dues."
-                        : "লক করা — বাকি এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
+                        ? "View-only mode — only Admin can add dues or receive payments. You can view the list and receipts below."
+                        : "ভিউ-অনলি মোড — বাকি এন্ট্রি ও টাকা গ্রহণ শুধুমাত্র অ্যাডমিন করতে পারবেন। আপনি নিচের তালিকা ও রসিদ দেখতে পারবেন।"}
                     </span>
                   </div>
                 </div>
-              )}
+              ) : (
+                <>
+                  {userRole === "guest" && (
+                    <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
+                      <div className="login-lock-text">
+                        <span>🔒</span>
+                        <span>
+                          {uiLang === "en"
+                            ? "Locked — login via 'Admin' tab above to enter dues."
+                            : "লক করা — বাকি এন্ট্রি করতে ওপরে '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
-              <form onSubmit={handleDueSubmit} className="space-y-4">
-                <div className="form-group">
-                  <label>{uiLang === "en" ? "Customer name" : "ক্রেতার নাম"}</label>
-                  <input
-                    ref={dueNameInputRef}
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    maxLength={60}
-                    placeholder={uiLang === "en" ? "e.g. Mr. Karim" : "যেমন: করিম সাহেব"}
-                    className="form-input"
-                    required
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="form-group">
-                  <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
-                  <input
-                    ref={dueAmountInputRef}
-                    type="number"
-                    step="any"
-                    min="1"
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder="500"
-                    className="form-input text-lg font-bold text-amber-400"
-                    required
-                    autoComplete="off"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={userRole === "guest"}
-                  className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
-                >
-                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "Save Due (also counts as a sale)" : "বাকি সেভ করুন (বিক্রিতেও যোগ হবে)"}
-                </button>
-              </form>
+                  <form onSubmit={handleDueSubmit} className="space-y-4">
+                    <div className="form-group">
+                      <label>{uiLang === "en" ? "Customer name" : "ক্রেতার নাম"}</label>
+                      <input
+                        ref={dueNameInputRef}
+                        disabled={userRole === "guest"}
+                        readOnly={userRole === "guest"}
+                        maxLength={60}
+                        placeholder={uiLang === "en" ? "e.g. Mr. Karim" : "যেমন: করিম সাহেব"}
+                        className="form-input"
+                        required
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
+                      <input
+                        ref={dueAmountInputRef}
+                        type="number"
+                        step="any"
+                        min="1"
+                        disabled={userRole === "guest"}
+                        readOnly={userRole === "guest"}
+                        placeholder="500"
+                        className="form-input text-lg font-bold text-amber-400"
+                        required
+                        autoComplete="off"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={userRole === "guest"}
+                      className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
+                    >
+                      {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "Save Due (also counts as a sale)" : "বাকি সেভ করুন (বিক্রিতেও যোগ হবে)"}
+                    </button>
+                  </form>
+                </>
+              )}
             </div>
 
             <div className="table-card">
@@ -2795,7 +2824,7 @@ export default function ShowroomApp() {
                               : `✔ ${uiLang === "en" ? "Cleared" : "পরিশোধ"}`}
                           </td>
                           <td className="text-right">
-                            {remainingOf(d.amount, d.payments) > 0 && (
+                            {userRole === "admin" && remainingOf(d.amount, d.payments) > 0 && (
                               <button type="button" onClick={() => openDueSlip(d, { kind: "pay" })} className="btn-table-action mr-1.5">
                                 ✅ {uiLang === "en" ? "Received" : "বাকি পাইলাম"}
                               </button>
@@ -3060,54 +3089,69 @@ export default function ShowroomApp() {
             <div className="table-card p-6 border-2 border-blue-500/40">
               <h2 className="table-title mb-3">📦 {t.purchaseCardTitle}</h2>
 
-              {userRole === "guest" && (
-                <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
+              {userRole === "manager" ? (
+                <div className="login-lock-banner" data-testid="purchase-readonly-banner" style={{ padding: "0.65rem 0.9rem" }}>
                   <div className="login-lock-text">
-                    <span>🔒</span>
+                    <span>👁️</span>
                     <span>
                       {uiLang === "en"
-                        ? "Purchase entry locked — login via 'Manager' or 'Admin' tab above."
-                        : "মাল ক্রয়ের ঘর লক করা — এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
+                        ? "View-only mode — only Admin can add purchase entries. You can view today's purchase list below."
+                        : "ভিউ-অনলি মোড — মাল ক্রয় এন্ট্রি শুধুমাত্র অ্যাডমিন করতে পারবেন। আপনি নিচের তালিকা দেখতে পারবেন।"}
                     </span>
                   </div>
                 </div>
+              ) : (
+                <>
+                  {userRole === "guest" && (
+                    <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
+                      <div className="login-lock-text">
+                        <span>🔒</span>
+                        <span>
+                          {uiLang === "en"
+                            ? "Purchase entry locked — login via 'Admin' tab above."
+                            : "মাল ক্রয়ের ঘর লক করা — এন্ট্রি করতে ওপরে '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <form onSubmit={handlePurchaseSubmit} className="space-y-4">
+                    <div className="form-group">
+                      <label>{t.purchaseAmountLabel}</label>
+                      <input
+                        ref={purchaseAmountInputRef}
+                        type="number"
+                        step="any"
+                        min="1"
+                        disabled={userRole === "guest"}
+                        readOnly={userRole === "guest"}
+                        placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
+                        className="form-input text-lg font-bold text-blue-400"
+                        required
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label>{t.purchaseNotesLabel}</label>
+                      <input
+                        ref={purchaseNotesInputRef}
+                        disabled={userRole === "guest"}
+                        readOnly={userRole === "guest"}
+                        placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : t.purchaseNotesPlaceholder}
+                        className="form-input"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={userRole === "guest"}
+                      className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
+                    >
+                      {userRole === "guest" ? "🔒 " : ""}{t.purchaseAddBtn}
+                    </button>
+                  </form>
+                </>
               )}
-
-              <form onSubmit={handlePurchaseSubmit} className="space-y-4">
-                <div className="form-group">
-                  <label>{t.purchaseAmountLabel}</label>
-                  <input
-                    ref={purchaseAmountInputRef}
-                    type="number"
-                    step="any"
-                    min="1"
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
-                    className="form-input text-lg font-bold text-blue-400"
-                    required
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label>{t.purchaseNotesLabel}</label>
-                  <input
-                    ref={purchaseNotesInputRef}
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : t.purchaseNotesPlaceholder}
-                    className="form-input"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={userRole === "guest"}
-                  className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
-                >
-                  {userRole === "guest" ? "🔒 " : ""}{t.purchaseAddBtn}
-                </button>
-              </form>
             </div>
 
             <div className="table-card">
@@ -3723,7 +3767,8 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
-              <div>
+              {userRole === "admin" ? (
+                <div>
 
                 {/* Shop / Showroom Profile (Name, Subtitle, Phone for Print Receipts, and PIN) */}
                 <div className="shop-profile-box">
@@ -3867,8 +3912,80 @@ export default function ShowroomApp() {
                   </button>
                 </div>
               </div>
+              ) : (
+                <div>
+                  <div className="login-lock-banner" data-testid="sync-readonly-banner" style={{ padding: "0.65rem 0.9rem", marginBottom: "1rem" }}>
+                    <div className="login-lock-text">
+                      <span>👁️</span>
+                      <span>
+                        {uiLang === "en"
+                          ? "View-only mode — only Admin can change shop profile, passwords, sync settings, or reset system data."
+                          : "ভিউ-অনলি মোড — দোকানের তথ্য, পাসওয়ার্ড, সিঙ্ক কনফিগারেশন ও রিসেট শুধুমাত্র অ্যাডমিন পরিবর্তন করতে পারবেন।"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="shop-profile-box" data-testid="sync-readonly-profile">
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
+                      <div>
+                        <div style={{ fontWeight: 600, color: "var(--text-muted)", fontSize: "0.8rem" }}>
+                          🏪 {uiLang === "en" ? "Shop / Showroom Name" : "দোকান বা শোরুমের নাম"}
+                        </div>
+                        <div style={{ fontWeight: 700, color: "var(--text-main)", fontSize: "0.95rem", marginTop: "0.25rem" }}>
+                          {shopName}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, color: "var(--text-muted)", fontSize: "0.8rem" }}>
+                          🏷️ {uiLang === "en" ? "Subtitle / Branch" : "উপ-শিরোনাম বা শাখা"}
+                        </div>
+                        <div style={{ fontWeight: 700, color: "var(--text-main)", fontSize: "0.95rem", marginTop: "0.25rem" }}>
+                          {shopSubtitle || "—"}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 600, color: "var(--text-muted)", fontSize: "0.8rem" }}>
+                          📞 {uiLang === "en" ? "Contact Number / Address" : "মোবাইল নম্বর / ঠিকানা"}
+                        </div>
+                        <div style={{ fontWeight: 700, color: "var(--text-main)", fontSize: "0.95rem", marginTop: "0.25rem" }}>
+                          {shopPhone || "—"}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "0.6rem",
+                      padding: "0.85rem 1rem",
+                      borderRadius: "10px",
+                      backgroundColor: syncEngine.hasEndpoint() ? "rgba(16, 185, 129, 0.09)" : "rgba(245, 158, 11, 0.09)",
+                      border: syncEngine.hasEndpoint() ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid rgba(245, 158, 11, 0.35)",
+                    }}
+                  >
+                    <span style={{ fontSize: "1.15rem" }}>{syncEngine.hasEndpoint() ? "✅" : "⏳"}</span>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: "0.9rem", color: syncEngine.hasEndpoint() ? "#34d399" : "#fbbf24" }}>
+                        {syncEngine.hasEndpoint()
+                          ? (uiLang === "en" ? "Google Sheet Cloud Sync Connected" : "গুগল শিট ক্লাউড সিঙ্ক সংযুক্ত আছে")
+                          : (uiLang === "en" ? "Google Sheet Sync Pending Setup" : "গুগল শিট সিঙ্ক সেটআপ বাকি আছে")}
+                      </div>
+                      <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                        {syncEngine.hasEndpoint()
+                          ? (uiLang === "en" ? "Your shop records automatically sync every 5 seconds." : "আপনার দোকানের সব হিসাব প্রতি ৫ সেকেন্ডে স্বয়ংক্রিয়ভাবে গুগল শিটে ব্যাকআপ হচ্ছে।")
+                          : (uiLang === "en" ? "Super Admin setup is required to link a Google Sheet." : "গুগল শিট যুক্ত করতে সুপার অ্যাডমিন সেটআপ প্রয়োজন।")}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
+            {/* ADMIN-ONLY: Super Admin Endpoint/Code Setup & System Fresh Reset */}
+            {userRole === "admin" && (
+              <>
             {/* SUPER ADMIN PROTECTED SECTION: Apps Script Endpoint & Code Setup */}
             {!superAdminUnlocked ? (
               <div className="sync-card" style={{ borderColor: "rgba(99, 102, 241, 0.38)" }}>
@@ -4166,6 +4283,8 @@ export default function ShowroomApp() {
                 </button>
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
       </main>
@@ -4587,7 +4706,7 @@ export default function ShowroomApp() {
                   <button type="button" onClick={() => handleDueSlipPrint(info)} className="btn-table-action w-full justify-center py-2 cursor-pointer">
                     🖨️ {uiLang === "en" ? "Print slip" : "রসিদ প্রিন্ট"}
                   </button>
-                  {remaining > 0 && (
+                  {userRole === "admin" && remaining > 0 && (
                     <button
                       type="button"
                       onClick={() => {
