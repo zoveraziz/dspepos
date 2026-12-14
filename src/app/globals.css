@@ -3765,3 +3765,129 @@ span.mobile-only {
 
 [data-theme="light"] .closing-cash-val-teal { color: #0d9488; }
 [data-theme="light"] .closing-cash-val-amber { color: #b45309; }
+
+/* Quick Sales Counter: Optional Product Name & Cost Price + Admin Profit */
+.pos-meta-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+@media (min-width: 640px) {
+  .pos-meta-inputs {
+    flex-direction: row;
+    flex: 1.2;
+  }
+}
+
+.pos-meta-input {
+  width: 100%;
+  height: 48px;
+  background-color: var(--input-bg);
+  border: 2px solid var(--input-border);
+  color: var(--input-text);
+  font-size: 0.95rem;
+  font-weight: 600;
+  padding: 0 0.85rem;
+  border-radius: 10px;
+  outline: none;
+  transition: all 150ms ease;
+}
+
+.pos-meta-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
+}
+
+.pos-meta-input-cost {
+  max-width: 100%;
+}
+
+@media (min-width: 640px) {
+  .pos-meta-input-cost {
+    max-width: 170px;
+  }
+}
+
+[data-theme="light"] .pos-meta-input {
+  background-color: #ffffff;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.sale-meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.2rem;
+}
+
+.sale-chip-cost,
+.sale-chip-profit-pos,
+.sale-chip-profit-neg {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+}
+
+.sale-chip-cost {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.sale-chip-profit-pos {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.sale-chip-profit-neg {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+[data-theme="light"] .sale-chip-cost {
+  background: #f1f5f9;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+[data-theme="light"] .sale-chip-profit-pos {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+}
+
+[data-theme="light"] .sale-chip-profit-neg {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fca5a5;
+}
+
+.admin-profit-pill,
+.monthly-admin-profit-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.38rem 0.8rem;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.monthly-admin-profit-bar {
+  margin-bottom: 0.75rem;
+}
+
+[data-theme="light"] .admin-profit-pill,
+[data-theme="light"] .monthly-admin-profit-bar {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+}

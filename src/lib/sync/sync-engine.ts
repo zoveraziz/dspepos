@@ -214,7 +214,7 @@ class SyncEngine {
     window.dispatchEvent(new CustomEvent("dsp-feature-flags-updated", { detail: normalized }));
   }
 
-  async updateRemoteFeatureFlags(flags: FeatureFlags): Promise<boolean> {
+  async updateRemoteFeatureFlags(flags: FeatureFlags, adminPin?: string): Promise<boolean> {
     const normalized = normalizeFeatureFlags(flags);
     if (typeof window !== "undefined") {
       try {
@@ -222,7 +222,12 @@ class SyncEngine {
       } catch {}
     }
     if (this.backendMode() === "none") return false;
-    const data = await this.callBackend({ action: "UPDATE_FEATURES", featureFlags: normalized });
+    const pin = adminPin || (typeof window !== "undefined" ? localStorage.getItem("dsp_admin_pin") || "7788" : "");
+    const data = await this.callBackend({
+      action: "UPDATE_FEATURES",
+      featureFlags: normalized,
+      adminPin: pin,
+    });
     if (data?.featureFlags) {
       this.applyFeatureFlags(data.featureFlags);
     }

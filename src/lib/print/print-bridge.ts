@@ -1,6 +1,7 @@
 import { ESCPOSEncoder } from "./escpos-encoder";
 import { TransactionRecord, DailySummaryRow } from "../db/types";
 import { escapeHtml } from "../sanitize";
+import { parseSaleMeta } from "../sale-meta";
 
 export interface ReceiptProfile {
   shopName?: string;
@@ -35,6 +36,7 @@ class PrintBridge {
     const sName = profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট";
     const sSub = profile?.subtitle || "DSP ePOS সেলস রসিদ";
     const sPhone = profile?.phone ? `মোবাইল: ${profile.phone}` : "";
+    const meta = parseSaleMeta(record.notes);
 
     // 1. Direct Thermal Hardware Printer
     if (this.serialPort) {
@@ -58,7 +60,13 @@ class PrintBridge {
           .line("=")
           .alignLeft()
           .twoColumn(`কাস্টমার নং: #${record.serial_no}`, record.time)
-          .twoColumn("তারিখ:", record.date)
+          .twoColumn("তারিখ:", record.date);
+
+        if (meta.productName) {
+          encoder.twoColumn("পণ্য:", meta.productName);
+        }
+
+        encoder
           .line("-")
           .bold(true)
           .doubleSize(true)
@@ -92,6 +100,10 @@ class PrintBridge {
     const sName = profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট";
     const sSub = profile?.subtitle || "DSP ePOS সেলস রসিদ";
     const sPhone = profile?.phone ? `<div class="text-center text-xs text-slate-600">${profile.phone}</div>` : "";
+    const meta = parseSaleMeta(record.notes);
+    const productLine = meta.productName
+      ? `<div class="flex-between"><span>পণ্য:</span><span class="font-bold">${escapeHtml(meta.productName)}</span></div>`
+      : "";
 
     let mount = document.getElementById("epos-print-mount");
     if (!mount) {
@@ -109,6 +121,7 @@ class PrintBridge {
         <div class="flex-between"><span>কাস্টমার নং:</span><span class="font-bold">#${record.serial_no}</span></div>
         <div class="flex-between"><span>তারিখ:</span><span>${record.date}</span></div>
         <div class="flex-between"><span>সময়:</span><span>${record.time}</span></div>
+        ${productLine}
         <div class="print-divider">--------------------------------</div>
         <div class="text-center font-bold text-2xl my-2">৳${record.amount.toFixed(2)}</div>
         <div class="print-divider">================================</div>

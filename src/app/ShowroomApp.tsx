@@ -12,9 +12,11 @@ import {
   FeatureFlags,
   DEFAULT_FEATURE_FLAGS,
   FEATURE_DEFINITIONS,
+  COUNTER_OPTION_DEFINITIONS,
   normalizeFeatureFlags,
   showHomeExtraCards,
 } from "@/lib/features";
+import { parseSaleMeta, saleProfit, canEditSaleMeta, parseCostPrice } from "@/lib/sale-meta";
 import {
   UiLang,
   DigitMode,
@@ -146,8 +148,19 @@ export default function ShowroomApp() {
 
   // Modular Feature / Menu Flags (2-Way Synced with Google Sheet 'পাসওয়ার্ড_ও_সেটিংস' + Super Admin Switch)
   const [featureFlags, setFeatureFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
+  const featureFlagsRef = useRef<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
+  featureFlagsRef.current = featureFlags;
   const [featureSavingKey, setFeatureSavingKey] = useState<string | null>(null);
   const [featureSavedNotice, setFeatureSavedNotice] = useState<string>("");
+  const [counterOptionSavedNotice, setCounterOptionSavedNotice] = useState<string>("");
+
+  // Quick Counter optional Product Name / Cost Price + post-sale "✏️" modal + Admin-only Profit
+  const [editingSaleMeta, setEditingSaleMeta] = useState<TransactionRecord | null>(null);
+  const [editMetaProduct, setEditMetaProduct] = useState<string>("");
+  const [editMetaCost, setEditMetaCost] = useState<string>("");
+  const [isSavingSaleMeta, setIsSavingSaleMeta] = useState<boolean>(false);
+  const [todayAdminProfit, setTodayAdminProfit] = useState<{ total: number; count: number }>({ total: 0, count: 0 });
+  const [monthlyAdminProfit, setMonthlyAdminProfit] = useState<{ total: number; count: number; showCol: boolean }>({ total: 0, count: 0, showCol: false });
 
   // Dynamic Hostname & Domain Detection (Adapts automatically when custom domain is connected)
   const [currentOrigin, setCurrentOrigin] = useState("https://dspepos.vercel.app");
@@ -193,6 +206,7 @@ export default function ShowroomApp() {
   const monthlyGrandTotalStockRef = useRef<HTMLTableCellElement>(null);
   const monthlyGrandTotalCustRef = useRef<HTMLTableCellElement>(null);
   const monthlyGrandTotalExpenseRef = useRef<HTMLTableCellElement>(null);
+  const monthlyGrandTotalProfitRef = useRef<HTMLTableCellElement>(null);
 
   // DOM References (Zero React Re-render Engine for Sales & Calculations)
   const syncPillRef = useRef<HTMLDivElement>(null);
@@ -201,6 +215,8 @@ export default function ShowroomApp() {
 
   // Quick Counter Inputs & Controls
   const saleAmountInputRef = useRef<HTMLInputElement>(null);
+  const saleProductNameInputRef = useRef<HTMLInputElement>(null);
+  const saleCostPriceInputRef = useRef<HTMLInputElement>(null);
   const autoPrintCheckboxRef = useRef<HTMLInputElement>(null);
   const purchaseAmountInputRef = useRef<HTMLInputElement>(null);
   const purchaseNotesInputRef = useRef<HTMLInputElement>(null);
@@ -513,7 +529,14 @@ export default function ShowroomApp() {
     userRoleRef.current = userRole;
     renderTodaySales(todaySalesCacheRef.current);
     renderTodayPurchases(todayPurchasesCacheRef.current);
+    applyMonthlyFilterAndRender();
   }, [userRole]);
+
+  useEffect(() => {
+    featureFlagsRef.current = featureFlags;
+    renderTodaySales(todaySalesCacheRef.current);
+    applyMonthlyFilterAndRender();
+  }, [featureFlags]);
 
   useEffect(() => {
     refreshAllData();
@@ -821,6 +844,24 @@ export default function ShowroomApp() {
     const curDigits = digitModeRef.current;
     const curLang = uiLangRef.current;
     const tCur = translations[curLang];
+    const flagsCur = featureFlagsRef.current;
+    const roleCur = userRoleRef.current;
+
+    let todayProfitTotal = 0;
+    let todayProfitCount = 0;
+    sales.forEach((s) => {
+      if (isDueNote(s.notes)) return;
+      const meta = parseSaleMeta(s.notes);
+      const p = saleProfit(s.amount, meta.costPrice);
+      if (p !== null) {
+        todayProfitTotal += p;
+        todayProfitCount += 1;
+      }
+    });
+    setTodayAdminProfit({
+      total: Math.round((todayProfitTotal + Number.EPSILON) * 100) / 100,
+      count: todayProfitCount,
+    });
 
     if (sales.length === 0) {
       todaySalesTableBodyRef.current.innerHTML = `
@@ -840,7 +881,7 @@ export default function ShowroomApp() {
     const fragment = document.createDocumentFragment();
     const reversed = [...sales].reverse();
 
-    const canDelete = userRoleRef.current === "admin";
+    const canDelete = roleCur === "admin";
 
     reversed.forEach((s) => {
       const tr = document.createElement("tr");
@@ -849,17 +890,45 @@ export default function ShowroomApp() {
       }
       const serialDisplay = formatDigitString(s.serial_no, curDigits);
       const timeDisplay = formatDigitString(s.time, curDigits);
-      const custLabel = isDueNote(s.notes)
-        ? `📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})`
-        : `${tCur.customerPrefix} #${serialDisplay}`;
+      const due = isDueNote(s.notes);
+      const meta = due ? { productName: "", costPrice: null } : parseSaleMeta(s.notes);
+
+      let descHtml = "";
+      if (due) {
+        descHtml = `📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})`;
+      } else {
+        const mainTitle = meta.productName
+          ? `🏷️ ${escapeHtml(meta.productName)}`
+          : `${tCur.customerPrefix} #${serialDisplay}`;
+        const chips: string[] = [];
+        if (meta.costPrice !== null && (roleCur === "admin" || (roleCur === "manager" && flagsCur.counter_cost_price))) {
+          chips.push(`<span class="sale-chip-cost">${curLang === "en" ? "Cost" : "ক্রয়"}: ${formatCurrency(meta.costPrice, curDigits, { decimals: 2 })}</span>`);
+        }
+        if (roleCur === "admin" && meta.costPrice !== null) {
+          const p = saleProfit(s.amount, meta.costPrice);
+          if (p !== null) {
+            const sign = p >= 0 ? "+" : "";
+            const cls = p >= 0 ? "sale-chip-profit-pos" : "sale-chip-profit-neg";
+            chips.push(`<span class="${cls}" data-testid="sale-row-profit">${curLang === "en" ? "Profit" : "লাভ"}: ${sign}${formatCurrency(p, curDigits, { decimals: 2 })}</span>`);
+          }
+        }
+        descHtml = chips.length > 0 ? `${mainTitle}<div class="sale-meta-chips">${chips.join("")}</div>` : mainTitle;
+      }
+
       const amountDisplay = formatCurrency(s.amount, curDigits, { decimals: 2 });
+      const perms = due ? { canOpen: false } : canEditSaleMeta(roleCur, meta, flagsCur);
 
       tr.innerHTML = `
         <td class="font-bold text-amber-400">#${serialDisplay}</td>
         <td class="text-slate-300">${timeDisplay}</td>
-        <td class="font-medium text-white">${custLabel}</td>
+        <td class="font-medium text-white">${descHtml}</td>
         <td class="amount-sale">${amountDisplay}</td>
         <td class="text-right">
+          ${perms.canOpen ? `
+            <button data-action="edit-meta" data-id="${s.id}" class="btn-table-action mr-1.5" title="${curLang === "en" ? "Add/Edit product & cost" : "পণ্যের নাম ও ক্রয়মূল্য লিখুন"}">
+              ✏️
+            </button>
+          ` : ""}
           <button data-action="print" data-id="${s.id}" class="btn-table-action mr-1.5" title="${tCur.printSlipBtn}">
             🖨️ ${tCur.printSlipBtn}
           </button>
@@ -949,15 +1018,34 @@ export default function ShowroomApp() {
     let totalFilteredSale = 0;
     let totalFilteredCust = 0;
     let totalFilteredExpense = 0;
+    let totalFilteredProfit = 0;
+    let totalFilteredProfitCount = 0;
+
+    filtered.forEach((row) => {
+      totalFilteredPurchase += row.total_purchase;
+      totalFilteredSale += row.total_sale;
+      totalFilteredCust += row.sales_count;
+      totalFilteredExpense += row.total_expense || 0;
+      totalFilteredProfit += row.total_profit || 0;
+      totalFilteredProfitCount += row.profit_entries_count || 0;
+    });
 
     const curDigits = digitModeRef.current;
     const curLang = uiLangRef.current;
     const tCur = translations[curLang];
+    const showAdminProfit =
+      userRoleRef.current === "admin" &&
+      (Boolean(featureFlagsRef.current.counter_cost_price) || totalFilteredProfitCount > 0);
+    setMonthlyAdminProfit({
+      total: Math.round((totalFilteredProfit + Number.EPSILON) * 100) / 100,
+      count: totalFilteredProfitCount,
+      showCol: showAdminProfit,
+    });
 
     if (filtered.length === 0) {
       monthlyTableBodyRef.current.innerHTML = `
         <tr>
-          <td colspan="8" class="text-center py-10">
+          <td colspan="${showAdminProfit ? 9 : 8}" class="text-center py-10">
             <div class="empty-state-box">
               <div class="empty-state-icon">📊</div>
               <div class="empty-state-title">${tCur.noLedgerData}</div>
@@ -969,11 +1057,6 @@ export default function ShowroomApp() {
     } else {
       const fragment = document.createDocumentFragment();
       filtered.forEach((row) => {
-        totalFilteredPurchase += row.total_purchase;
-        totalFilteredSale += row.total_sale;
-        totalFilteredCust += row.sales_count;
-        totalFilteredExpense += row.total_expense || 0;
-
         const tr = document.createElement("tr");
         const isPositive = row.remaining_stock >= 0;
 
@@ -985,6 +1068,11 @@ export default function ShowroomApp() {
         const stockStr = formatCurrency(row.remaining_stock, curDigits, { decimals: 2 });
         const custStr = formatCustomerCount(row.sales_count, curDigits, curLang);
         const expenseStr = formatCurrency(row.total_expense || 0, curDigits, { decimals: 2 });
+        const rowProfit = row.total_profit || 0;
+        const hasProfit = (row.profit_entries_count || 0) > 0;
+        const profitCellHtml = showAdminProfit
+          ? `<td class="ledger-cell-profit" style="color:${hasProfit ? (rowProfit >= 0 ? "#34d399" : "#f87171") : "var(--text-muted)"};font-weight:700;">${hasProfit ? formatCurrency(rowProfit, curDigits, { decimals: 2 }) : "—"}</td>`
+          : "";
 
         tr.innerHTML = `
           <td class="ledger-cell-date">${dateStr}</td>
@@ -997,6 +1085,7 @@ export default function ShowroomApp() {
           </td>
           <td class="ledger-cell-cust">${custStr}</td>
           <td class="ledger-cell-expense" style="color:#fb923c;font-weight:600;">${expenseStr}</td>
+          ${profitCellHtml}
         `;
         fragment.appendChild(tr);
       });
@@ -1021,6 +1110,7 @@ export default function ShowroomApp() {
     if (monthlyGrandTotalStockRef.current) monthlyGrandTotalStockRef.current.textContent = formatCurrency(netBalance, curDigits, { decimals: 2 });
     if (monthlyGrandTotalCustRef.current) monthlyGrandTotalCustRef.current.textContent = formatCustomerCount(totalFilteredCust, curDigits, curLang);
     if (monthlyGrandTotalExpenseRef.current) monthlyGrandTotalExpenseRef.current.textContent = formatCurrency(totalFilteredExpense, curDigits, { decimals: 2 });
+    if (monthlyGrandTotalProfitRef.current) monthlyGrandTotalProfitRef.current.textContent = formatCurrency(totalFilteredProfit, curDigits, { decimals: 2 });
   };
 
   // Save Month's Opening Stock (মাসের শুরুর স্টক — Admin only)
@@ -1252,13 +1342,27 @@ export default function ShowroomApp() {
       return;
     }
 
+    const productName = featureFlagsRef.current.counter_product_name
+      ? (saleProductNameInputRef.current?.value || "")
+      : "";
+    const costPrice = featureFlagsRef.current.counter_cost_price
+      ? parseCostPrice(saleCostPriceInputRef.current?.value)
+      : null;
+
     isSavingSaleRef.current = true;
     try {
-      const record = await dbManager.addSale(val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      const record = await dbManager.addSale(
+        val,
+        userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার",
+        undefined,
+        { productName, costPrice }
+      );
       lastAddedSaleIdRef.current = record.id;
       playCashChime();
 
       saleAmountInputRef.current.value = "";
+      if (saleProductNameInputRef.current) saleProductNameInputRef.current.value = "";
+      if (saleCostPriceInputRef.current) saleCostPriceInputRef.current.value = "";
       saleAmountInputRef.current.focus();
 
       await refreshAllData();
@@ -1692,6 +1796,13 @@ export default function ShowroomApp() {
 
     if (action === "print" && record) {
       await printBridge.printSlip(record, { shopName, subtitle: shopSubtitle, phone: shopPhone });
+    } else if (action === "edit-meta" && record && !isDueNote(record.notes)) {
+      const existing = parseSaleMeta(record.notes);
+      const perms = canEditSaleMeta(userRoleRef.current, existing, featureFlagsRef.current);
+      if (!perms.canOpen) return;
+      setEditMetaProduct(existing.productName);
+      setEditMetaCost(existing.costPrice !== null ? String(existing.costPrice) : "");
+      setEditingSaleMeta(record);
     } else if (action === "delete") {
       if (userRoleRef.current !== "admin") {
         showToast(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "বিক্রি মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে। অনুগ্রহ করে অ্যাডমিন মোডে লগইন করুন।", "error");
@@ -1971,6 +2082,62 @@ export default function ShowroomApp() {
         );
       }
       setTimeout(() => setFeatureSavedNotice(""), 4000);
+    } finally {
+      setFeatureSavingKey(null);
+    }
+  };
+
+  const handleSaveSaleMeta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingSaleMeta || userRoleRef.current === "guest" || isSavingSaleMeta) return;
+    setIsSavingSaleMeta(true);
+    try {
+      const role: "admin" | "manager" = userRoleRef.current === "admin" ? "admin" : "manager";
+      const updated = await dbManager.updateSaleMeta(
+        editingSaleMeta.id,
+        { productName: editMetaProduct, costPrice: parseCostPrice(editMetaCost) },
+        role
+      );
+      setEditingSaleMeta(null);
+      if (updated) {
+        await refreshAllData();
+        syncEngine.triggerSync();
+        showToast(uiLang === "en" ? "Product & cost updated." : "পণ্যের তথ্য আপডেট হয়েছে।", "success");
+      }
+    } catch (err: any) {
+      showToast((uiLang === "en" ? "Update failed: " : "আপডেট করতে সমস্যা হয়েছে: ") + err.message, "error");
+    } finally {
+      setIsSavingSaleMeta(false);
+    }
+  };
+
+  const handleToggleAdminCounterOption = async (key: keyof FeatureFlags) => {
+    if (userRoleRef.current !== "admin") return;
+    const nextFlags = normalizeFeatureFlags({
+      ...featureFlags,
+      [key]: !featureFlags[key],
+    });
+    setFeatureFlags(nextFlags);
+    featureFlagsRef.current = nextFlags;
+    setFeatureSavingKey(String(key));
+    setCounterOptionSavedNotice("");
+    try {
+      localStorage.setItem("dsp_feature_flags", JSON.stringify(nextFlags));
+    } catch {}
+    try {
+      if (syncEngine.hasEndpoint()) {
+        const synced = await syncEngine.updateRemoteFeatureFlags(nextFlags, adminPin);
+        setCounterOptionSavedNotice(
+          synced
+            ? (uiLang === "en" ? "✓ Saved & synced to all devices" : "✓ সেভ ও গুগল শিটে সিঙ্ক হয়েছে (সব ডিভাইসে আপডেট হবে)")
+            : (uiLang === "en" ? "✓ Saved on this device (syncs when online)" : "✓ এই ডিভাইসে সেভ হয়েছে (অনলাইনে গেলে শিটে সিঙ্ক হবে)")
+        );
+      } else {
+        setCounterOptionSavedNotice(
+          uiLang === "en" ? "✓ Saved on this device" : "✓ এই ডিভাইসে সেভ হয়েছে"
+        );
+      }
+      setTimeout(() => setCounterOptionSavedNotice(""), 4000);
     } finally {
       setFeatureSavingKey(null);
     }
@@ -2633,6 +2800,37 @@ export default function ShowroomApp() {
                       autoComplete="off"
                     />
                   </div>
+                  {(featureFlags.counter_product_name || featureFlags.counter_cost_price) && (
+                    <div className="pos-meta-inputs">
+                      {featureFlags.counter_product_name && (
+                        <input
+                          ref={saleProductNameInputRef}
+                          data-testid="sale-product-name-input"
+                          type="text"
+                          maxLength={80}
+                          disabled={userRole === "guest"}
+                          readOnly={userRole === "guest"}
+                          placeholder={uiLang === "en" ? "Product name (optional)" : "পণ্যের নাম (ঐচ্ছিক)"}
+                          className="pos-meta-input"
+                          autoComplete="off"
+                        />
+                      )}
+                      {featureFlags.counter_cost_price && (
+                        <input
+                          ref={saleCostPriceInputRef}
+                          data-testid="sale-cost-price-input"
+                          type="number"
+                          step="any"
+                          min="0"
+                          disabled={userRole === "guest"}
+                          readOnly={userRole === "guest"}
+                          placeholder={uiLang === "en" ? "Cost price ৳ (optional)" : "ক্রয়মূল্য ৳ (ঐচ্ছিক)"}
+                          className="pos-meta-input pos-meta-input-cost"
+                          autoComplete="off"
+                        />
+                      )}
+                    </div>
+                  )}
                   <button
                     type="submit"
                     disabled={userRole === "guest"}
@@ -2651,6 +2849,12 @@ export default function ShowroomApp() {
                 <div>
                   <h2 className="table-title">{t.tableSalesTitle}</h2>
                 </div>
+                {userRole === "admin" && (featureFlags.counter_cost_price || todayAdminProfit.count > 0) && (
+                  <div className="admin-profit-pill" data-testid="counter-admin-today-profit">
+                    <span>📈 {uiLang === "en" ? "Today's Profit (Admin)" : "আজকের মোট লাভ"}:</span>
+                    <b>{formatCurrency(todayAdminProfit.total, digitMode, { decimals: 2 })}</b>
+                  </div>
+                )}
               </div>
 
               <div className="table-wrapper">
@@ -3038,6 +3242,12 @@ export default function ShowroomApp() {
               )}
 
               <div className="table-wrapper">
+                {userRole === "admin" && (featureFlags.counter_cost_price || monthlyAdminProfit.count > 0) && (
+                  <div className="monthly-admin-profit-bar" data-testid="monthly-admin-profit-box">
+                    <span>📈 {uiLang === "en" ? "Total Profit (Admin Only)" : "মোট লাভ (শুধুমাত্র অ্যাডমিন)"}:</span>
+                    <b>{formatCurrency(monthlyAdminProfit.total, digitMode, { decimals: 2 })}</b>
+                  </div>
+                )}
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -3049,6 +3259,7 @@ export default function ShowroomApp() {
                       <th>{t.colRemainingStock}</th>
                       <th>{t.colTotalCust}</th>
                       <th>{t.colExpense}</th>
+                      {monthlyAdminProfit.showCol && <th>{uiLang === "en" ? "Profit (৳)" : "লাভ (টাকা ৳)"}</th>}
                     </tr>
                   </thead>
                   <tbody ref={monthlyTableBodyRef}>
@@ -3064,6 +3275,9 @@ export default function ShowroomApp() {
                       <td ref={monthlyGrandTotalStockRef} className="font-bold text-amber-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
                       <td ref={monthlyGrandTotalCustRef} className="font-bold text-slate-300">{formatCustomerCount(0, digitMode, uiLang)}</td>
                       <td ref={monthlyGrandTotalExpenseRef} className="font-bold text-orange-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      {monthlyAdminProfit.showCol && (
+                        <td ref={monthlyGrandTotalProfitRef} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                      )}
                     </tr>
                   </tfoot>
                 </table>
@@ -3959,9 +4173,92 @@ export default function ShowroomApp() {
               )}
             </div>
 
-            {/* ADMIN-ONLY: Super Admin Endpoint/Code Setup & System Fresh Reset */}
+            {/* ADMIN-ONLY: Sales Counter Options (Product Name & Cost Price) + Super Admin & Reset */}
             {userRole === "admin" && (
               <>
+            <div className="sync-card" data-testid="counter-options-card" style={{ borderColor: "rgba(16, 185, 129, 0.45)" }}>
+              <div className="sync-card-header" style={{ borderBottom: "1px solid var(--border-color)", paddingBottom: "0.85rem" }}>
+                <div className="sync-header-left">
+                  <div
+                    className="sync-card-icon"
+                    style={{
+                      background: "rgba(16, 185, 129, 0.16)",
+                      color: "#34d399",
+                      border: "1px solid rgba(16, 185, 129, 0.35)",
+                    }}
+                  >
+                    ⚡
+                  </div>
+                  <div>
+                    <h3 className="sync-card-title" style={{ color: "#34d399" }}>
+                      {uiLang === "en" ? "Sales Counter Options (Admin Control)" : "সেল কাউন্টার অপশন কন্ট্রোল (অ্যাডমিন)"}
+                    </h3>
+                    <p className="sync-card-desc">
+                      {uiLang === "en"
+                        ? "Turn Product Name and Cost Price ON/OFF for Manager & Counter. Profit is always visible to Admin only."
+                        : "প্রয়োজন অনুযায়ী কাউন্টারে পণ্যের নাম ও ক্রয়মূল্য চালু/বন্ধ করুন। লাভের হিসাব শুধু অ্যাডমিন দেখতে পারবেন।"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "0.75rem", marginTop: "0.9rem" }}>
+                {COUNTER_OPTION_DEFINITIONS.map((feat) => {
+                  const isEnabled = Boolean(featureFlags[feat.key]);
+                  const isSaving = featureSavingKey === String(feat.key);
+                  return (
+                    <div
+                      key={String(feat.key)}
+                      className={`module-control-row ${isEnabled ? "module-control-row-on" : ""}`}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                          <span>{feat.icon}</span>
+                          <span style={{ fontWeight: 700, fontSize: "0.88rem", color: "var(--text-main)" }}>
+                            {uiLang === "en" ? feat.labelEn : feat.labelBn}
+                          </span>
+                        </div>
+                        <p style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginTop: "3px", lineHeight: 1.35 }}>
+                          {uiLang === "en" ? feat.descEn : feat.descBn}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => handleToggleAdminCounterOption(feat.key)}
+                        data-testid={feat.key === "counter_product_name" ? "toggle-counter-product-name" : "toggle-counter-cost-price"}
+                        data-feature-state={isEnabled ? "ON" : "OFF"}
+                        className="cursor-pointer"
+                        style={{
+                          flexShrink: 0,
+                          minWidth: "66px",
+                          padding: "0.42rem 0.75rem",
+                          borderRadius: "999px",
+                          border: isEnabled ? "1px solid #10b981" : "1px solid rgba(148, 163, 184, 0.4)",
+                          backgroundColor: isEnabled ? "#10b981" : "rgba(51, 65, 85, 0.7)",
+                          color: "#ffffff",
+                          fontWeight: 800,
+                          fontSize: "0.78rem",
+                          letterSpacing: "0.04em",
+                          opacity: isSaving ? 0.65 : 1,
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        {isSaving ? "..." : (isEnabled ? "ON ✓" : "OFF")}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {counterOptionSavedNotice && (
+                <div style={{ marginTop: "0.75rem", fontSize: "0.84rem", fontWeight: 700, color: "#34d399" }}>
+                  {counterOptionSavedNotice}
+                </div>
+              )}
+            </div>
+
             {/* SUPER ADMIN PROTECTED SECTION: Apps Script Endpoint & Code Setup */}
             {!superAdminUnlocked ? (
               <div className="sync-card" style={{ borderColor: "rgba(99, 102, 241, 0.38)" }}>
@@ -4712,6 +5009,117 @@ export default function ShowroomApp() {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* SALE PRODUCT NAME & COST PRICE MODAL (Post-sale fill-once for Manager; always editable for Admin) */}
+      {editingSaleMeta && (() => {
+        const existing = parseSaleMeta(editingSaleMeta.notes);
+        const perms = canEditSaleMeta(userRole, existing, featureFlags);
+        const liveCost = parseCostPrice(editMetaCost);
+        const liveProfit = saleProfit(editingSaleMeta.amount, liveCost);
+        return (
+          <div className="modal-backdrop" onClick={() => setEditingSaleMeta(null)}>
+            <div className="modal-card" data-testid="sale-meta-modal" style={{ borderColor: "rgba(16, 185, 129, 0.5)" }} onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <span style={{ fontSize: "1.4rem" }}>✏️</span>
+                  <div>
+                    <h3 style={{ fontSize: "1.05rem", fontWeight: 700 }}>
+                      {uiLang === "en" ? "Product & Cost Details" : "পণ্যের নাম ও ক্রয়মূল্য"}
+                    </h3>
+                    <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                      {t.customerPrefix} #{formatDigitString(editingSaleMeta.serial_no, digitMode)} · {uiLang === "en" ? "Sale" : "বিক্রি"}:{" "}
+                      <b>{formatCurrency(editingSaleMeta.amount, digitMode, { decimals: 2 })}</b>
+                    </p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setEditingSaleMeta(null)} className="modal-close-btn">✕</button>
+              </div>
+
+              <form onSubmit={handleSaveSaleMeta} className="space-y-3" style={{ marginTop: "0.95rem" }}>
+                {(featureFlags.counter_product_name || existing.productName) && (
+                  <div className="form-group">
+                    <label>{uiLang === "en" ? "Product Name" : "পণ্যের নাম"}</label>
+                    {perms.canEditProduct ? (
+                      <input
+                        data-testid="edit-meta-product-input"
+                        type="text"
+                        maxLength={80}
+                        value={editMetaProduct}
+                        onChange={(e) => setEditMetaProduct(e.target.value)}
+                        placeholder={uiLang === "en" ? "e.g. Roshmalai 1kg" : "যেমন: রসমালাই ১ কেজি"}
+                        className="form-input"
+                        autoComplete="off"
+                      />
+                    ) : (
+                      <div className="form-input" style={{ opacity: 0.75, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <span>{existing.productName || "—"}</span>
+                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                          🔒 {uiLang === "en" ? "Admin only" : "শুধু অ্যাডমিন বদলাতে পারবেন"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {(featureFlags.counter_cost_price || existing.costPrice !== null) && (
+                  <div className="form-group">
+                    <label>{uiLang === "en" ? "Cost Price (৳)" : "পণ্যের ক্রয়মূল্য (৳)"}</label>
+                    {perms.canEditCost ? (
+                      <input
+                        data-testid="edit-meta-cost-input"
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={editMetaCost}
+                        onChange={(e) => setEditMetaCost(e.target.value)}
+                        placeholder="0"
+                        className="form-input text-lg font-bold text-amber-400"
+                        autoComplete="off"
+                      />
+                    ) : (
+                      <div className="form-input" style={{ opacity: 0.75, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <span>{existing.costPrice !== null ? formatCurrency(existing.costPrice, digitMode, { decimals: 2 }) : "—"}</span>
+                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                          🔒 {uiLang === "en" ? "Admin only" : "শুধু অ্যাডমিন বদলাতে পারবেন"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {userRole === "admin" && liveProfit !== null && (
+                  <div
+                    data-testid="edit-meta-profit-preview"
+                    style={{
+                      padding: "0.6rem 0.85rem",
+                      borderRadius: "8px",
+                      backgroundColor: liveProfit >= 0 ? "rgba(16, 185, 129, 0.12)" : "rgba(239, 68, 68, 0.12)",
+                      border: liveProfit >= 0 ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid rgba(239, 68, 68, 0.35)",
+                      color: liveProfit >= 0 ? "#34d399" : "#f87171",
+                      fontWeight: 700,
+                      fontSize: "0.9rem",
+                      display: "flex",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span>📈 {uiLang === "en" ? "Profit (Admin only):" : "লাভ (শুধু অ্যাডমিন):"}</span>
+                    <span>{liveProfit >= 0 ? "+" : ""}{formatCurrency(liveProfit, digitMode, { decimals: 2 })}</span>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: "0.75rem", marginTop: "0.5rem" }}>
+                  <button type="button" onClick={() => setEditingSaleMeta(null)} className="btn-secondary" style={{ flex: 1, padding: "0.65rem" }}>
+                    {uiLang === "en" ? "Cancel" : "বাতিল"}
+                  </button>
+                  <button type="submit" disabled={isSavingSaleMeta} className="btn-primary cursor-pointer" style={{ flex: 1, padding: "0.65rem" }}>
+                    💾 {isSavingSaleMeta ? "..." : (uiLang === "en" ? "Save" : "সেভ করুন")}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         );

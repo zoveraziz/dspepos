@@ -3,6 +3,7 @@ import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
 import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId, buildReceivables, recvIdOfPayment, recvPaymentId } from "../expense";
 import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
+import { buildSaleNote, parseSaleMeta, saleProfit, cleanProductName, parseCostPrice } from "../sale-meta";
 
 class DatabaseManager {
   private worker: Worker | null = null;
@@ -273,6 +274,19 @@ class DatabaseManager {
               const outboxStore = tx.objectStore("sync_outbox");
               matches.forEach((m) => outboxStore.delete(m.replace(/'/g, "")));
             }
+          } else if (sql.startsWith("UPDATE transactions SET notes =")) {
+            const [newNotes, newUpdatedAt, recId] = st.params || [];
+            if (recId) {
+              const store = tx.objectStore("transactions");
+              const req = store.get(recId);
+              req.onsuccess = () => {
+                if (req.result) {
+                  req.result.notes = String(newNotes ?? "");
+                  req.result.updated_at = String(newUpdatedAt || new Date().toISOString());
+                  store.put(req.result);
+                }
+              };
+            }
           } else if (sql.includes("transactions") && sql.includes("is_deleted = 1")) {
             const id = st.params && st.params.length > 1 ? st.params[1] : st.params?.[0];
             if (id) {
@@ -363,15 +377,25 @@ class DatabaseManager {
     return `DSP-${cleanDate}-${type}${randomSalt}`;
   }
 
-  // Quick Customer Sale (Just Amount!)
+  // Quick Customer Sale (Just Amount, or optional product name & cost price!)
   // dueCustomer: when given, this is a "বাকি" (credit) sale — it is a normal SALE
   // (counts in today's sales) whose note carries the customer's name, which the Sheets
   // backend also copies into the "বাকি_খাতা" tab.
-  async addSale(amount: number, operator: string = "ম্যানেজার", dueCustomer?: string): Promise<TransactionRecord> {
-    return this.serialize(async () => this._addSaleUnsafe(amount, operator, dueCustomer));
+  async addSale(
+    amount: number,
+    operator: string = "ম্যানেজার",
+    dueCustomer?: string,
+    saleMeta?: { productName?: string; costPrice?: number | null }
+  ): Promise<TransactionRecord> {
+    return this.serialize(async () => this._addSaleUnsafe(amount, operator, dueCustomer, saleMeta));
   }
 
-  private async _addSaleUnsafe(amount: number, operator: string = "ম্যানেজার", dueCustomer?: string): Promise<TransactionRecord> {
+  private async _addSaleUnsafe(
+    amount: number,
+    operator: string = "ম্যানেজার",
+    dueCustomer?: string,
+    saleMeta?: { productName?: string; costPrice?: number | null }
+  ): Promise<TransactionRecord> {
     const today = this.getTodayDateString();
     const todaySales = await this.getTodaySales();
     const maxSerial = todaySales.reduce((max, s) => Math.max(max, Number(s.serial_no) || 0), 0);
@@ -387,7 +411,9 @@ class DatabaseManager {
       type: "SALE",
       amount: Number(amount),
       serial_no: nextSerial,
-      notes: dueCustomer ? makeDueNote(dueCustomer) : `কাস্টমার #${nextSerial}`,
+      notes: dueCustomer
+        ? makeDueNote(dueCustomer)
+        : buildSaleNote(nextSerial, saleMeta?.productName, saleMeta?.costPrice),
       operator: operator || "ম্যানেজার",
       created_at: nowIso,
       updated_at: nowIso,
@@ -439,6 +465,55 @@ class DatabaseManager {
 
     await this.executeTransaction(statements);
     return record;
+  }
+
+  // Fill or update optional product name & cost price on an existing non-due sale.
+  // Security rule: sale amount never changes; Manager can only fill fields that are still blank
+  // (once set, locked for Manager); Admin can edit any field anytime.
+  async updateSaleMeta(
+    saleId: string,
+    update: { productName?: string; costPrice?: number | null },
+    role: "admin" | "manager"
+  ): Promise<TransactionRecord | null> {
+    return this.serialize(async () => {
+      const all = await this.query<TransactionRecord>("SELECT * FROM transactions WHERE is_deleted = 0");
+      const existing = all.find((r) => r.id === saleId && !r.is_deleted);
+      if (!existing || existing.type !== "SALE" || isDueNote(existing.notes)) {
+        return null;
+      }
+
+      const current = parseSaleMeta(existing.notes);
+      const nextProduct =
+        role === "admin"
+          ? (update.productName !== undefined ? cleanProductName(update.productName) : current.productName)
+          : (current.productName || cleanProductName(update.productName));
+
+      const nextCost =
+        role === "admin"
+          ? (update.costPrice !== undefined ? parseCostPrice(update.costPrice) : current.costPrice)
+          : (current.costPrice !== null ? current.costPrice : parseCostPrice(update.costPrice));
+
+      const nextNotes = buildSaleNote(existing.serial_no, nextProduct, nextCost);
+      const nowIso = this.nextTimestamp();
+      const updatedRecord: TransactionRecord = {
+        ...existing,
+        notes: nextNotes,
+        updated_at: nowIso,
+      };
+
+      await this.executeTransaction([
+        {
+          sql: "UPDATE transactions SET notes = ?, updated_at = ? WHERE id = ?",
+          params: [nextNotes, nowIso, existing.id],
+        },
+        {
+          sql: "INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)",
+          params: [crypto.randomUUID(), existing.id, "UPDATE", JSON.stringify(updatedRecord)],
+        },
+      ]);
+
+      return updatedRecord;
+    });
   }
 
   // ---- দৈনিক খরচ (independent of sales / purchases / stock) -------------------------------
@@ -943,12 +1018,12 @@ class DatabaseManager {
     const activeRecords = all.filter((r) => !r.is_deleted);
 
     // Group by Date
-    const dateMap = new Map<string, { purchase: number; sale: number; count: number }>();
+    const dateMap = new Map<string, { purchase: number; sale: number; count: number; profit: number; profitCount: number }>();
 
     activeRecords.forEach((r) => {
       const d = r.date;
       if (!dateMap.has(d)) {
-        dateMap.set(d, { purchase: 0, sale: 0, count: 0 });
+        dateMap.set(d, { purchase: 0, sale: 0, count: 0, profit: 0, profitCount: 0 });
       }
       const item = dateMap.get(d)!;
       if (r.type === "PURCHASE") {
@@ -956,13 +1031,18 @@ class DatabaseManager {
       } else if (r.type === "SALE") {
         item.sale += r.amount;
         item.count += 1;
+        const p = saleProfit(r.amount, parseSaleMeta(r.notes).costPrice);
+        if (p !== null) {
+          item.profit += p;
+          item.profitCount += 1;
+        }
       }
     });
 
     // Ensure today's date is always included in the ledger so "Today" filter and daily ledger always display today's row
     const todayStr = this.getTodayDateString();
     if (!dateMap.has(todayStr)) {
-      dateMap.set(todayStr, { purchase: 0, sale: 0, count: 0 });
+      dateMap.set(todayStr, { purchase: 0, sale: 0, count: 0, profit: 0, profitCount: 0 });
     }
 
     // Sort Dates Ascending to calculate running cumulative stock starting from Month's Opening Stock
@@ -984,6 +1064,8 @@ class DatabaseManager {
         total_sale: data.sale,
         remaining_stock: dayRemaining,
         sales_count: data.count,
+        total_profit: Math.round((data.profit + Number.EPSILON) * 100) / 100,
+        profit_entries_count: data.profitCount,
       });
     });
 

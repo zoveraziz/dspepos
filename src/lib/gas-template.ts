@@ -211,7 +211,9 @@ function ensureSheets(ss) {
         ["মাসের হিসাব ও স্টক মেনু", "ON", "monthly_tab", "কোর মেনু (ডিফল্ট ON) — OFF লিখলে মেনুটি লুকিয়ে যাবে"],
         ["বাকি খাতা (অ্যাড-অন ১)", "OFF", "addon_due_ledger", "নতুন মডিউল (ডিফল্ট OFF) — ক্লায়েন্ট নিলে ON লিখুন"],
         ["দৈনিক খরচ", "ON", "addon_expense", "সব দোকানের জন্য সবসময় চালু — এখানে বদলালে কিছু হবে না"],
-        ["মাল্টি-কাউন্টার (অ্যাড-অন ৩)", "OFF", "addon_multi_counter", "নতুন মডিউল (ডিফল্ট OFF) — বড় শোরুমে ON লিখুন"]
+        ["মাল্টি-কাউন্টার (অ্যাড-অন ৩)", "OFF", "addon_multi_counter", "নতুন মডিউল (ডিফল্ট OFF) — বড় শোরুমে ON লিখুন"],
+        ["সেল কাউন্টারে পণ্যের নাম", "OFF", "counter_product_name", "বাই-ডিফল্ট OFF — ON করলে পণ্যের নাম লেখা ও পরে যোগ করা যাবে"],
+        ["সেল কাউন্টারে পণ্যের ক্রয়মূল্য", "OFF", "counter_cost_price", "বাই-ডিফল্ট OFF — ON করলে ক্রয়মূল্য লেখা যাবে; লাভ শুধু অ্যাডমিন দেখবে"]
       ];
       settingsSheet.getRange(7, 1, defaultFeatureRows.length, 4).setValues(defaultFeatureRows);
       settingsSheet.getRange(7, 1, defaultFeatureRows.length, 1).setFontWeight("bold").setFontSize(10).setBackground("#f1f5f9").setVerticalAlignment("middle");
@@ -266,7 +268,9 @@ function readFeatureFlags(settingsSheet) {
     monthly_tab: true,
     addon_due_ledger: false,
     addon_expense: true,
-    addon_multi_counter: false
+    addon_multi_counter: false,
+    counter_product_name: false,
+    counter_cost_price: false
   };
   try {
     if (settingsSheet) {

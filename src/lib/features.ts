@@ -4,6 +4,8 @@ export interface FeatureFlags {
   addon_due_ledger: boolean;
   addon_expense: boolean;
   addon_multi_counter: boolean;
+  counter_product_name: boolean;
+  counter_cost_price: boolean;
   [key: string]: boolean;
 }
 
@@ -19,6 +21,8 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   addon_due_ledger: false,
   addon_expense: true, // দৈনিক খরচ is now part of the core app: ON for every shop, no switch
   addon_multi_counter: false,
+  counter_product_name: false,
+  counter_cost_price: false,
 };
 
 /**
@@ -87,6 +91,29 @@ export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
     descBn: "বাই-ডিফল্ট OFF — একাধিক কাউন্টারের শোরুমে ON রাখুন",
     descEn: "Default OFF — turn ON for multi-counter showrooms",
     category: "addon",
+    defaultOn: false,
+  },
+];
+
+export const COUNTER_OPTION_DEFINITIONS: FeatureDefinition[] = [
+  {
+    key: "counter_product_name",
+    icon: "🏷️",
+    labelBn: "সেল কাউন্টারে পণ্যের নাম",
+    labelEn: "Product Name on Counter",
+    descBn: "বাই-ডিফল্ট OFF — ON করলে বিক্রির পাশে পণ্যের নাম লেখা ও পরে যোগ করা যাবে",
+    descEn: "Default OFF — turn ON to show optional product name input on Quick Sales Counter",
+    category: "core",
+    defaultOn: false,
+  },
+  {
+    key: "counter_cost_price",
+    icon: "💵",
+    labelBn: "সেল কাউন্টারে পণ্যের ক্রয়মূল্য",
+    labelEn: "Cost Price on Counter",
+    descBn: "বাই-ডিফল্ট OFF — ON করলে ক্রয়মূল্য লেখা যাবে এবং শুধু অ্যাডমিন লাভ দেখতে পারবেন",
+    descEn: "Default OFF — turn ON to record purchase cost on sales; profit stays Admin-only",
+    category: "core",
     defaultOn: false,
   },
 ];

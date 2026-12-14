@@ -1,6 +1,11 @@
 import { getSheetsClient } from "./auth";
 import { TABS, SETTINGS_CELLS, DEFAULT_MANAGER_PIN, DEFAULT_ADMIN_PIN } from "./schema";
-import { FeatureFlags, normalizeFeatureFlags } from "../features";
+import {
+  FeatureFlags,
+  normalizeFeatureFlags,
+  FEATURE_DEFINITIONS,
+  COUNTER_OPTION_DEFINITIONS,
+} from "../features";
 
 export interface AuthConfig {
   managerPin: string;
@@ -116,9 +121,11 @@ export async function writeFeatureFlags(sheetId: string, flags: FeatureFlags): P
   });
   const rows = res.data.values || [];
   const data: { range: string; values: unknown[][] }[] = [];
+  const foundCodes = new Set<string>();
   rows.forEach((row, idx) => {
     const code = String(row?.[2] ?? "").trim();
     if (code && code in normalized) {
+      foundCodes.add(code);
       const rowNum = 7 + idx;
       data.push({ range: `${TABS.SETTINGS}!B${rowNum}`, values: [[normalized[code] ? "ON" : "OFF"]] });
     }
@@ -127,6 +134,28 @@ export async function writeFeatureFlags(sheetId: string, flags: FeatureFlags): P
     await sheets.spreadsheets.values.batchUpdate({
       spreadsheetId: sheetId,
       requestBody: { valueInputOption: "RAW", data },
+    });
+  }
+  const allDefs = [...FEATURE_DEFINITIONS, ...COUNTER_OPTION_DEFINITIONS];
+  const rowsToAppend: unknown[][] = [];
+  for (const [code, isOn] of Object.entries(normalized)) {
+    if (!foundCodes.has(code)) {
+      const def = allDefs.find((d) => String(d.key) === code);
+      rowsToAppend.push([
+        def?.labelBn || code,
+        isOn ? "ON" : "OFF",
+        code,
+        def?.descBn || "অ্যাপ সেটিংস থেকে সংযুক্ত",
+      ]);
+    }
+  }
+  if (rowsToAppend.length > 0) {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: sheetId,
+      range: `${TABS.SETTINGS}!A7:D`,
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: rowsToAppend },
     });
   }
   return readFeatureFlags(sheetId);

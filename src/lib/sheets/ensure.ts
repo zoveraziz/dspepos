@@ -1,7 +1,7 @@
 import { sheets_v4 } from "googleapis";
 import { getSheetsClient } from "./auth";
 import { TABS, LOG_HEADER_ROW, SUMMARY_HEADER_ROW, DEFAULT_MANAGER_PIN, DEFAULT_ADMIN_PIN } from "./schema";
-import { FEATURE_DEFINITIONS } from "../features";
+import { FEATURE_DEFINITIONS, COUNTER_OPTION_DEFINITIONS } from "../features";
 
 // Every client polls BATCH_SYNC every few seconds forever, and every call used to pay
 // for a fresh spreadsheets.get() here — pure waste once a sheet's tabs are already set
@@ -44,7 +44,12 @@ export async function ensureSheets(sheetId: string): Promise<Set<string>> {
     valueUpdates.push({ range: `${TABS.SUMMARY}!A1:G1`, values: [SUMMARY_HEADER_ROW] });
   }
   if (!existingTitles.has(TABS.SETTINGS)) {
-    const featureRows = FEATURE_DEFINITIONS.map((f) => [f.labelBn, f.defaultOn ? "ON" : "OFF", f.key, f.descBn]);
+    const featureRows = [...FEATURE_DEFINITIONS, ...COUNTER_OPTION_DEFINITIONS].map((f) => [
+      f.labelBn,
+      f.defaultOn ? "ON" : "OFF",
+      f.key,
+      f.descBn,
+    ]);
     valueUpdates.push({
       range: `${TABS.SETTINGS}!A1:D${6 + featureRows.length}`,
       values: [
