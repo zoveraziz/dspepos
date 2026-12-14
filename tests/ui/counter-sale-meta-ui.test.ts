@@ -452,6 +452,23 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     expect(q('[data-testid="counter-admin-today-profit"]')).toBeNull();
     expect(q('[data-testid="today-sales-table"] tfoot')!.textContent).toContain(formatCurrency(500, "bn", { decimals: 2 }));
 
+    // 3b. Clicking 🖨️ স্লিপ opens Receipt Preview Modal (never leaks cost/profit) & triggers print
+    await click(q('button[data-action="print"]')!);
+    const slipModal = q('[data-testid="sale-slip-modal"]')!;
+    expect(slipModal).not.toBeNull();
+    const previewText = q('[data-testid="sale-slip-preview"]')!.textContent || "";
+    expect(previewText).toContain("মিষ্টি দই");
+    expect(previewText).toContain("৫০০.০০");
+    expect(previewText).not.toContain("৩২০");
+    expect(previewText).not.toContain("১৮০");
+    await click(q('[data-testid="paper-width-80"]')!);
+    expect(localStorage.getItem("dsp_receipt_paper_width")).toBe("80mm");
+    await click(q('[data-testid="slip-modal-print-btn"]')!);
+    expect((window as any).print).toHaveBeenCalled();
+    expect(document.getElementById("epos-print-mount")!.querySelector(".print-receipt-80mm")).not.toBeNull();
+    await click(q('[data-testid="sale-slip-modal"] .modal-close-btn')!);
+    expect(q('[data-testid="sale-slip-modal"]')).toBeNull();
+
     // 4. Stock & Summary: NO Admin profit bar / column, NO itemized MRP split, classic input works
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
     expect(q('[data-testid="monthly-admin-profit-box"]')).toBeNull();

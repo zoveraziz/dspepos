@@ -1646,12 +1646,27 @@ span.mobile-only {
 
   #epos-print-mount .print-receipt-container {
     page: receipt;
-    width: 78mm;
+    width: 54mm;
+    max-width: 58mm;
     margin: 0 auto;
-    padding: 2mm 0;
-    font-family: "Courier New", Courier, monospace;
+    padding: 2mm 1mm;
+    font-family: var(--font-bengali), "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 12px;
+    line-height: 1.35;
+    color: #000;
+  }
+
+  #epos-print-mount .print-receipt-container.print-receipt-80mm {
+    width: 76mm;
+    max-width: 80mm;
     font-size: 13px;
-    line-height: 1.2;
+  }
+
+  #epos-print-mount .print-receipt-container .flex-between {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
   }
 
   #epos-print-mount .print-report-container {
@@ -1682,7 +1697,6 @@ span.mobile-only {
      the extra margin ate into the already-narrow receipt width, misaligning or clipping it.
      Named pages let each container size its own print page independently (Chrome/Edge). */
   @page receipt {
-    size: 80mm auto;
     margin: 0;
   }
 
@@ -4573,4 +4587,132 @@ span.mobile-only {
 
 [data-theme="light"] .text-rose-400 {
   color: #be123c !important;
+}
+
+/* =========================================================================
+   RECEIPT PREVIEW MODAL (58mm / 80mm POS Slip + RawBT + WhatsApp)
+   ========================================================================= */
+.receipt-paper-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  padding: 0.25rem;
+  margin: 0.75rem auto 0.85rem;
+}
+
+.receipt-paper-btn {
+  padding: 0.35rem 0.75rem;
+  border-radius: 7px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.receipt-paper-btn-active {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.receipt-paper-preview {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px dashed #94a3b8;
+  border-radius: 10px;
+  padding: 1.05rem 1rem;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 280px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.receipt-paper-preview-80 {
+  max-width: 340px;
+}
+
+.receipt-paper-shop {
+  text-align: center;
+  font-weight: 800;
+  font-size: 1.08rem;
+  color: #0f172a;
+}
+
+.receipt-paper-sub {
+  text-align: center;
+  font-size: 0.82rem;
+  color: #475569;
+  margin-top: 0.1rem;
+}
+
+.receipt-paper-divider {
+  border-top: 1px dashed #94a3b8;
+  margin: 0.55rem 0;
+}
+
+.receipt-paper-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.12rem 0;
+  color: #1e293b;
+}
+
+.receipt-paper-total {
+  text-align: center;
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #047857;
+  padding: 0.25rem 0;
+}
+
+.receipt-paper-footer {
+  text-align: center;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.receipt-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.55rem;
+  margin-top: 1rem;
+}
+
+.receipt-rawbt-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.7rem 1rem;
+  border-radius: 10px;
+  border: 1px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+  font-weight: 700;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+[data-theme="light"] .receipt-rawbt-btn {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.receipt-modal-note {
+  margin-top: 0.7rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-align: center;
 }

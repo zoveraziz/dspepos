@@ -5,7 +5,7 @@ import { shouldReloadForBuild } from "@/lib/auto-update";
 import { useEffect, useRef, useState } from "react";
 import { dbManager } from "@/lib/db/db-client";
 import { syncEngine } from "@/lib/sync/sync-engine";
-import { printBridge } from "@/lib/print/print-bridge";
+import { printBridge, ReceiptPaperWidth } from "@/lib/print/print-bridge";
 import { initPWA } from "@/lib/pwa/pwa-client";
 import { TransactionRecord, DailySummaryRow, DueRecord, ExpenseRecord } from "@/lib/db/types";
 import {
@@ -164,6 +164,8 @@ export default function ShowroomApp() {
   const [dueSlipPhone, setDueSlipPhone] = useState("");
   const [dueSlipSaving, setDueSlipSaving] = useState(false);
   const dueSlip = dueSlipId ? dueEntries.find((d) => d.id === dueSlipId) || null : null;
+  const [previewSaleSlip, setPreviewSaleSlip] = useState<TransactionRecord | null>(null);
+  const [receiptPaperWidth, setReceiptPaperWidth] = useState<ReceiptPaperWidth>("58mm");
 
   // Server-Verified Super Admin Lock (protects Apps Script URL & Setup Code; memory-only, auto-locks)
   const [superAdminUnlocked, setSuperAdminUnlocked] = useState<boolean>(false);
@@ -407,6 +409,13 @@ export default function ShowroomApp() {
         }
       };
       window.addEventListener("dsp-auth-config-updated", handleAuthConfigUpdated);
+
+      try {
+        const savedPaperWidth = localStorage.getItem("dsp_receipt_paper_width");
+        if (savedPaperWidth === "58mm" || savedPaperWidth === "80mm") {
+          setReceiptPaperWidth(savedPaperWidth);
+        }
+      } catch {}
 
       // Load saved Modular Feature Flags & subscribe to live remote updates from Google Sheet
       try {
@@ -1702,7 +1711,12 @@ export default function ShowroomApp() {
       }, 2000);
 
       if (autoPrintCheckboxRef.current?.checked) {
-        await printBridge.printSlip(record, { shopName, subtitle: shopSubtitle, phone: shopPhone });
+        if (printBridge.isHardwareConnected()) {
+          await printBridge.printSlip(record, { shopName, subtitle: shopSubtitle, phone: shopPhone, paperWidth: receiptPaperWidth });
+        } else {
+          setPreviewSaleSlip(record);
+          await printBridge.printSlip(record, { shopName, subtitle: shopSubtitle, phone: shopPhone, paperWidth: receiptPaperWidth });
+        }
       }
 
       syncEngine.triggerSync();
@@ -2170,7 +2184,12 @@ export default function ShowroomApp() {
     const record = todaySalesCacheRef.current.find((r) => r.id === recordId);
 
     if (action === "print" && record) {
-      await printBridge.printSlip(record, { shopName, subtitle: shopSubtitle, phone: shopPhone });
+      if (printBridge.isHardwareConnected()) {
+        await printBridge.printSlip(record, { shopName, subtitle: shopSubtitle, phone: shopPhone, paperWidth: receiptPaperWidth });
+        showToast(uiLang === "en" ? "✓ Receipt sent to thermal printer!" : "✓ থার্মাল প্রিন্টারে রসিদ পাঠানো হয়েছে!", "success");
+      } else {
+        setPreviewSaleSlip(record);
+      }
     } else if (action === "edit-meta" && record && !isDueNote(record.notes)) {
       const existing = parseSaleMeta(record.notes);
       const effectiveFlags = {
@@ -6337,6 +6356,160 @@ export default function ShowroomApp() {
           </div>
         </div>
       )}
+
+      {/* Sale Receipt Preview + 58mm / 80mm / RawBT / WhatsApp Print Modal */}
+      {previewSaleSlip && (() => {
+        const isDueSlip = isDueNote(previewSaleSlip.notes);
+        const slipMeta = isDueSlip ? { productName: "", costPrice: null, quantity: 1 } : parseSaleMeta(previewSaleSlip.notes);
+        const slipProductText = isDueSlip
+          ? `${dueNameFromNote(previewSaleSlip.notes)} (${uiLang === "en" ? "Due" : "বাকি"})`
+          : slipMeta.productName
+            ? `${slipMeta.productName}${slipMeta.quantity > 1 ? ` (×${formatDigitString(slipMeta.quantity, digitMode)})` : ""}`
+            : "";
+        const handleSelectPaperWidth = (width: ReceiptPaperWidth) => {
+          setReceiptPaperWidth(width);
+          try {
+            localStorage.setItem("dsp_receipt_paper_width", width);
+          } catch {}
+        };
+        return (
+          <div className="modal-backdrop" data-testid="sale-slip-modal">
+            <div className="modal-card" style={{ maxWidth: "430px" }}>
+              <div className="modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                  <div style={{ fontSize: "1.6rem" }}>🧾</div>
+                  <div>
+                    <h3 style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--text-main)", margin: 0 }}>
+                      {uiLang === "en" ? "Sales Receipt" : "বিক্রয় রসিদ"}
+                    </h3>
+                    <p style={{ fontSize: "0.8rem", color: "var(--text-muted)", margin: 0 }}>
+                      {uiLang === "en" ? "Print via PC, Mobile or Android POS" : "পিসি, মোবাইল বা অ্যান্ড্রয়েড POS মেশিনে প্রিন্ট করুন"}
+                    </p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setPreviewSaleSlip(null)} className="modal-close-btn">
+                  ✕
+                </button>
+              </div>
+
+              <div style={{ textAlign: "center" }}>
+                <div className="receipt-paper-toggle" role="group" aria-label={uiLang === "en" ? "Paper width" : "পেপারের মাপ"}>
+                  <button
+                    type="button"
+                    data-testid="paper-width-58"
+                    onClick={() => handleSelectPaperWidth("58mm")}
+                    className={`receipt-paper-btn ${receiptPaperWidth === "58mm" ? "receipt-paper-btn-active" : ""}`}
+                  >
+                    {uiLang === "en" ? "58mm (POS)" : "৫৮ মিমি (POS)"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="paper-width-80"
+                    onClick={() => handleSelectPaperWidth("80mm")}
+                    className={`receipt-paper-btn ${receiptPaperWidth === "80mm" ? "receipt-paper-btn-active" : ""}`}
+                  >
+                    {uiLang === "en" ? "80mm (Wide)" : "৮০ মিমি"}
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className={`receipt-paper-preview ${receiptPaperWidth === "80mm" ? "receipt-paper-preview-80" : ""}`}
+                data-testid="sale-slip-preview"
+              >
+                <div className="receipt-paper-shop">{shopName || "ডিজিটাল সার্ভিস পয়েন্ট"}</div>
+                <div className="receipt-paper-sub">{shopSubtitle || (uiLang === "en" ? "Sales Receipt" : "সেলস রসিদ")}</div>
+                {shopPhone && <div className="receipt-paper-sub">{formatDigitString(shopPhone, digitMode)}</div>}
+                <div className="receipt-paper-divider" />
+                <div className="receipt-paper-row">
+                  <span>{uiLang === "en" ? "Customer No:" : "কাস্টমার নং:"}</span>
+                  <b>#{formatDigitString(previewSaleSlip.serial_no, digitMode)}</b>
+                </div>
+                <div className="receipt-paper-row">
+                  <span>{uiLang === "en" ? "Date:" : "তারিখ:"}</span>
+                  <span>{formatLedgerDate(previewSaleSlip.date, digitMode)}</span>
+                </div>
+                <div className="receipt-paper-row">
+                  <span>{uiLang === "en" ? "Time:" : "সময়:"}</span>
+                  <span>{formatDigitString(previewSaleSlip.time, digitMode)}</span>
+                </div>
+                {slipProductText && (
+                  <div className="receipt-paper-row">
+                    <span>{isDueSlip ? (uiLang === "en" ? "Customer:" : "ক্রেতা:") : (uiLang === "en" ? "Product:" : "পণ্য:")}</span>
+                    <b>{slipProductText}</b>
+                  </div>
+                )}
+                <div className="receipt-paper-divider" />
+                <div className="receipt-paper-total">{formatCurrency(previewSaleSlip.amount, digitMode, { decimals: 2 })}</div>
+                <div className="receipt-paper-divider" />
+                <div className="receipt-paper-footer">
+                  {uiLang === "en" ? "Thank you, please come again!" : "ধন্যবাদ, আবার আসবেন!"}
+                </div>
+              </div>
+
+              <div className="receipt-modal-actions">
+                <button
+                  type="button"
+                  data-testid="slip-modal-print-btn"
+                  onClick={async () => {
+                    await printBridge.printSlip(previewSaleSlip, {
+                      shopName,
+                      subtitle: shopSubtitle,
+                      phone: shopPhone,
+                      paperWidth: receiptPaperWidth,
+                    });
+                  }}
+                  className="btn-primary w-full justify-center py-2.5 text-base cursor-pointer"
+                >
+                  🖨️ {uiLang === "en" ? "Print Now" : "প্রিন্ট করুন"}
+                </button>
+                <button
+                  type="button"
+                  data-testid="slip-modal-rawbt-btn"
+                  onClick={() => {
+                    printBridge.printViaRawBT(previewSaleSlip, {
+                      shopName,
+                      subtitle: shopSubtitle,
+                      phone: shopPhone,
+                      paperWidth: receiptPaperWidth,
+                    });
+                    showToast(
+                      uiLang === "en"
+                        ? "Sent to RawBT! Keep the RawBT app active on your POS machine."
+                        : "RawBT-তে প্রিন্ট পাঠানো হয়েছে! (মেশিনে RawBT অ্যাপ চালু রাখুন)",
+                      "info"
+                    );
+                  }}
+                  className="receipt-rawbt-btn"
+                >
+                  ⚡ {uiLang === "en" ? "Android POS Print (RawBT)" : "অ্যান্ড্রয়েড POS প্রিন্ট (RawBT)"}
+                </button>
+                <button
+                  type="button"
+                  data-testid="slip-modal-wa-btn"
+                  onClick={() => {
+                    const txt = printBridge.buildWhatsAppSlipText(previewSaleSlip, {
+                      shopName,
+                      subtitle: shopSubtitle,
+                      phone: shopPhone,
+                      paperWidth: receiptPaperWidth,
+                    });
+                    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(txt)}`, "_blank");
+                  }}
+                  className="btn-secondary w-full justify-center py-2.5 cursor-pointer"
+                >
+                  💬 {uiLang === "en" ? "Send Receipt on WhatsApp" : "হোয়াটসঅ্যাপে রসিদ পাঠান"}
+                </button>
+              </div>
+              <p className="receipt-modal-note">
+                {uiLang === "en"
+                  ? "Use 'Print Now' on PC/Chrome, or 'Android POS Print (RawBT)' for 1-tap 58mm thermal printing on Android POS devices."
+                  : "পিসি বা Chrome-এ 'প্রিন্ট করুন' চাপুন; অ্যান্ড্রয়েড POS মেশিনে ১ ক্লিকে ৫৮মিমি প্রিন্টের জন্য RawBT অ্যাপ ব্যবহার করুন।"}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       <datalist id="dsp-product-catalog-list">
         {productCatalog.map((item) => (

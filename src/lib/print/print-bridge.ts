@@ -3,10 +3,13 @@ import { TransactionRecord, DailySummaryRow } from "../db/types";
 import { escapeHtml } from "../sanitize";
 import { parseSaleMeta } from "../sale-meta";
 
+export type ReceiptPaperWidth = "58mm" | "80mm";
+
 export interface ReceiptProfile {
   shopName?: string;
   subtitle?: string;
   phone?: string;
+  paperWidth?: ReceiptPaperWidth;
 }
 
 class PrintBridge {
@@ -32,55 +35,113 @@ class PrintBridge {
     return this.serialPort !== null;
   }
 
-  async printSlip(record: TransactionRecord, profile?: ReceiptProfile): Promise<void> {
+  buildSlipEscPosBytes(record: TransactionRecord, profile?: ReceiptProfile): Uint8Array {
     const sName = profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট";
     const sSub = profile?.subtitle || "DSP ePOS সেলস রসিদ";
     const sPhone = profile?.phone ? `মোবাইল: ${profile.phone}` : "";
     const meta = parseSaleMeta(record.notes);
+    const colWidth = profile?.paperWidth === "80mm" ? 42 : 32;
 
-    // 1. Direct Thermal Hardware Printer
+    const encoder = new ESCPOSEncoder();
+    encoder
+      .init()
+      .alignCenter()
+      .bold(true)
+      .doubleSize(true)
+      .text(sName)
+      .doubleSize(false)
+      .bold(false)
+      .text(sSub);
+
+    if (sPhone) {
+      encoder.text(sPhone);
+    }
+
+    encoder
+      .line("=")
+      .alignLeft()
+      .twoColumn(`কাস্টমার নং: #${record.serial_no}`, record.time, colWidth)
+      .twoColumn("তারিখ:", record.date, colWidth);
+
+    if (meta.productName) {
+      const qtySuffix = meta.quantity > 1 ? ` (×${meta.quantity})` : "";
+      encoder.twoColumn("পণ্য:", `${meta.productName}${qtySuffix}`, colWidth);
+    }
+
+    encoder
+      .line("-")
+      .bold(true)
+      .doubleSize(true)
+      .alignCenter()
+      .text(`৳${record.amount.toFixed(2)}`)
+      .doubleSize(false)
+      .bold(false)
+      .line("=")
+      .text("ধন্যবাদ, আবার আসবেন!")
+      .feed(3)
+      .cut();
+
+    return encoder.encode();
+  }
+
+  buildRawBTUrl(record: TransactionRecord, profile?: ReceiptProfile): string {
+    const bytes = this.buildSlipEscPosBytes(record, profile);
+    let base64 = "";
+    if (typeof btoa === "function") {
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      base64 = btoa(binary);
+    } else if (typeof Buffer !== "undefined") {
+      base64 = Buffer.from(bytes).toString("base64");
+    }
+    return `rawbt:base64,${base64}`;
+  }
+
+  printViaRawBT(record: TransactionRecord, profile?: ReceiptProfile): string {
+    const url = this.buildRawBTUrl(record, profile);
+    if (typeof document !== "undefined") {
+      const link = document.createElement("a");
+      link.href = url;
+      link.rel = "noopener";
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+    return url;
+  }
+
+  buildWhatsAppSlipText(record: TransactionRecord, profile?: ReceiptProfile): string {
+    const sName = profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট";
+    const sSub = profile?.subtitle ? `${profile.subtitle}\n` : "";
+    const sPhone = profile?.phone ? `📞 ${profile.phone}\n` : "";
+    const meta = parseSaleMeta(record.notes);
+    const qtySuffix = meta.quantity > 1 ? ` (×${meta.quantity})` : "";
+    const productLine = meta.productName ? `🏷️ পণ্য: ${meta.productName}${qtySuffix}\n` : "";
+
+    return (
+      `🧾 *${sName}*\n` +
+      sSub +
+      sPhone +
+      `----------------\n` +
+      `কাস্টমার নং: #${record.serial_no}\n` +
+      `📅 তারিখ: ${record.date}\n` +
+      `🕒 সময়: ${record.time}\n` +
+      productLine +
+      `----------------\n` +
+      `💰 *মোট বিল: ৳${record.amount.toFixed(2)}*\n` +
+      `----------------\n` +
+      `ধন্যবাদ, আবার আসবেন!`
+    );
+  }
+
+  async printSlip(record: TransactionRecord, profile?: ReceiptProfile): Promise<void> {
+    // 1. Direct Thermal Hardware Printer (PC Web Serial)
     if (this.serialPort) {
       try {
-        const encoder = new ESCPOSEncoder();
-        encoder
-          .init()
-          .alignCenter()
-          .bold(true)
-          .doubleSize(true)
-          .text(sName)
-          .doubleSize(false)
-          .bold(false)
-          .text(sSub);
-
-        if (sPhone) {
-          encoder.text(sPhone);
-        }
-
-        encoder
-          .line("=")
-          .alignLeft()
-          .twoColumn(`কাস্টমার নং: #${record.serial_no}`, record.time)
-          .twoColumn("তারিখ:", record.date);
-
-        if (meta.productName) {
-          const qtySuffix = meta.quantity > 1 ? ` (×${meta.quantity})` : "";
-          encoder.twoColumn("পণ্য:", `${meta.productName}${qtySuffix}`);
-        }
-
-        encoder
-          .line("-")
-          .bold(true)
-          .doubleSize(true)
-          .alignCenter()
-          .text(`৳${record.amount.toFixed(2)}`)
-          .doubleSize(false)
-          .bold(false)
-          .line("=")
-          .text("ধন্যবাদ, আবার আসবেন!")
-          .feed(3)
-          .cut();
-
-        const rawData = encoder.encode();
+        const rawData = this.buildSlipEscPosBytes(record, profile);
         const writer = this.serialPort.writable.getWriter();
         await writer.write(rawData);
         writer.releaseLock();
@@ -96,7 +157,15 @@ class PrintBridge {
 
   private printViaCSS(record: TransactionRecord, profile?: ReceiptProfile) {
     if (typeof document === "undefined") return;
-    profile = profile ? { shopName: escapeHtml(profile.shopName), subtitle: escapeHtml(profile.subtitle), phone: escapeHtml(profile.phone) } : profile;
+    const widthCls = profile?.paperWidth === "80mm" ? "print-receipt-80mm" : "print-receipt-58mm";
+    profile = profile
+      ? {
+          shopName: escapeHtml(profile.shopName),
+          subtitle: escapeHtml(profile.subtitle),
+          phone: escapeHtml(profile.phone),
+          paperWidth: profile.paperWidth,
+        }
+      : profile;
 
     const sName = profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট";
     const sSub = profile?.subtitle || "DSP ePOS সেলস রসিদ";
@@ -115,7 +184,7 @@ class PrintBridge {
     }
 
     mount.innerHTML = `
-      <div class="print-receipt-container">
+      <div class="print-receipt-container ${widthCls}">
         <div class="text-center font-bold text-xl">${sName}</div>
         <div class="text-center text-xs">${sSub}</div>
         ${sPhone}
