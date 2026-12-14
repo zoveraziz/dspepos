@@ -151,4 +151,80 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
 
     await act(async () => { root.unmount(); });
   });
+
+  it("Itemized Purchase + Moving Weighted Average auto-fills Counter & post-sale ✏️ cost price across multiple purchase batches", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    localStorage.removeItem("dsp_feature_flags");
+
+    // 1. Admin enables purchase_itemized from সিঙ্ক
+    sessionStorage.setItem("dsp_session_role", "admin");
+    let root = await mount();
+    await click(byText("button.tab-btn", "সিঙ্ক")!);
+    await click(q('[data-testid="toggle-purchase-itemized"]')!);
+    expect(q('[data-testid="toggle-purchase-itemized"]')!.getAttribute("data-feature-state")).toBe("ON");
+    await act(async () => { root.unmount(); });
+
+    // 2. Manager opens মাল ক্রয় এন্ট্রি and enters 3 batches of বোম্বে চিপস: 10@10, 10@8, 10@13 (avg = 10.3333...)
+    sessionStorage.setItem("dsp_session_role", "manager");
+    root = await mount();
+    await click(byText("button.tab-btn", "মাল ক্রয়")!);
+
+    const batches: [string, string, string][] = [
+      ["10", "10", "100"],
+      ["10", "8", "80"],
+      ["10", "13", "130"],
+    ];
+    for (const [qty, unit, expectedTotal] of batches) {
+      const prodEl = q<HTMLInputElement>('[data-testid="purchase-product-name-input"]')!;
+      const qtyEl = q<HTMLInputElement>('[data-testid="purchase-qty-input"]')!;
+      const unitEl = q<HTMLInputElement>('[data-testid="purchase-unit-cost-input"]')!;
+      const totalEl = document.querySelector<HTMLInputElement>('main input[type="number"][required]')!;
+      await setValue(prodEl, "বোম্বে চিপস");
+      await setValue(qtyEl, qty);
+      await setValue(unitEl, unit);
+      expect(totalEl.value).toBe(expectedTotal);
+      await submit(totalEl.closest("form")!);
+    }
+
+    // 3. Manager opens সেল কাউন্টার, types বোম্বে চিপস → cost auto-fills 10.33; sets qty 3 → cost auto-updates to 31
+    await click(byText("button.tab-btn", "কাউন্টার")!);
+    const saleProd = q<HTMLInputElement>('[data-testid="sale-product-name-input"]')!;
+    const saleQty = q<HTMLInputElement>('[data-testid="sale-qty-input"]')!;
+    const saleCost = q<HTMLInputElement>('[data-testid="sale-cost-price-input"]')!;
+    const saleAmt = q<HTMLInputElement>("input.pos-amount-input")!;
+
+    await setValue(saleProd, "বোম্বে চিপস");
+    expect(saleCost.value).toBe("10.33");
+    await setValue(saleQty, "3");
+    expect(saleCost.value).toBe("31");
+    await setValue(saleAmt, "45");
+    await submit(saleAmt.closest("form")!);
+
+    // Manager sees ZERO profit figures anywhere
+    expect(q('[data-testid="counter-admin-today-profit"]')).toBeNull();
+    expect(q('[data-testid="sale-row-profit"]')).toBeNull();
+    expect(document.body.textContent).toContain("বোম্বে চিপস");
+    expect(document.body.textContent).toContain("×3");
+
+    // 4. Rush sale (15 taka, blank fields), then Manager adds বোম্বে চিপস in ✏️ modal → auto-fills cost
+    await setValue(q<HTMLInputElement>("input.pos-amount-input")!, "15");
+    await submit(q<HTMLInputElement>("input.pos-amount-input")!.closest("form")!);
+    const editBtn = q<HTMLElement>('button[data-action="edit-meta"]')!;
+    expect(editBtn).not.toBeNull();
+    await click(editBtn);
+    await setValue(q<HTMLInputElement>('[data-testid="edit-meta-product-input"]')!, "বোম্বে চিপস");
+    expect(q<HTMLInputElement>('[data-testid="edit-meta-cost-input"]')!.value).toBe("10.33");
+    await submit(q('[data-testid="sale-meta-modal"] form')!);
+    await act(async () => { root.unmount(); });
+
+    // 5. Admin logs in → sees exact Profit (45 - 31 = 14) + (15 - 10.33 = 4.67) = 18.67
+    sessionStorage.setItem("dsp_session_role", "admin");
+    root = await mount();
+    expect(q('[data-testid="counter-admin-today-profit"]')!.textContent).toContain(formatCurrency(18.67, "en", { decimals: 2 }));
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="monthly-admin-profit-box"]')!.textContent).toContain(formatCurrency(18.67, "en", { decimals: 2 }));
+
+    await act(async () => { root.unmount(); });
+  });
 });

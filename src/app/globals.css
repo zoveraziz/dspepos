@@ -3809,6 +3809,29 @@ span.mobile-only {
   }
 }
 
+.pos-meta-input-qty {
+  max-width: 100%;
+}
+
+@media (min-width: 640px) {
+  .pos-meta-input-qty {
+    max-width: 92px;
+    text-align: center;
+  }
+}
+
+.purchase-itemized-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.85rem;
+}
+
+@media (min-width: 640px) {
+  .purchase-itemized-grid {
+    grid-template-columns: 1.5fr 1fr 1fr;
+  }
+}
+
 [data-theme="light"] .pos-meta-input {
   background-color: #ffffff;
   border-color: #cbd5e1;

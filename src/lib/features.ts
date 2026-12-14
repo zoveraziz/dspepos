@@ -6,6 +6,7 @@ export interface FeatureFlags {
   addon_multi_counter: boolean;
   counter_product_name: boolean;
   counter_cost_price: boolean;
+  purchase_itemized: boolean;
   [key: string]: boolean;
 }
 
@@ -23,6 +24,7 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   addon_multi_counter: false,
   counter_product_name: false,
   counter_cost_price: false,
+  purchase_itemized: false,
 };
 
 /**
@@ -113,6 +115,16 @@ export const COUNTER_OPTION_DEFINITIONS: FeatureDefinition[] = [
     labelEn: "Cost Price on Counter",
     descBn: "বাই-ডিফল্ট OFF — ON করলে ক্রয়মূল্য লেখা যাবে এবং শুধু অ্যাডমিন লাভ দেখতে পারবেন",
     descEn: "Default OFF — turn ON to record purchase cost on sales; profit stays Admin-only",
+    category: "core",
+    defaultOn: false,
+  },
+  {
+    key: "purchase_itemized",
+    icon: "📦",
+    labelBn: "পণ্যভিত্তিক মাল ক্রয় (অটো ক্রয়মূল্য)",
+    labelEn: "Itemized Purchase & Auto Cost",
+    descBn: "বাই-ডিফল্ট OFF — ON করলে মাল ক্রয়ে পণ্য, পিস ও দর দিয়ে সেলে অটো গড় ক্রয়মূল্য বসবে",
+    descEn: "Default OFF — turn ON for itemized purchase entry & auto weighted-average cost on counter",
     category: "core",
     defaultOn: false,
   },

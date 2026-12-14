@@ -63,7 +63,8 @@ class PrintBridge {
           .twoColumn("তারিখ:", record.date);
 
         if (meta.productName) {
-          encoder.twoColumn("পণ্য:", meta.productName);
+          const qtySuffix = meta.quantity > 1 ? ` (×${meta.quantity})` : "";
+          encoder.twoColumn("পণ্য:", `${meta.productName}${qtySuffix}`);
         }
 
         encoder
@@ -101,8 +102,9 @@ class PrintBridge {
     const sSub = profile?.subtitle || "DSP ePOS সেলস রসিদ";
     const sPhone = profile?.phone ? `<div class="text-center text-xs text-slate-600">${profile.phone}</div>` : "";
     const meta = parseSaleMeta(record.notes);
+    const qtySuffix = meta.quantity > 1 ? ` (×${meta.quantity})` : "";
     const productLine = meta.productName
-      ? `<div class="flex-between"><span>পণ্য:</span><span class="font-bold">${escapeHtml(meta.productName)}</span></div>`
+      ? `<div class="flex-between"><span>পণ্য:</span><span class="font-bold">${escapeHtml(meta.productName)}${qtySuffix}</span></div>`
       : "";
 
     let mount = document.getElementById("epos-print-mount");

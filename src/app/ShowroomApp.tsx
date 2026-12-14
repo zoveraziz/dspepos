@@ -16,7 +16,18 @@ import {
   normalizeFeatureFlags,
   showHomeExtraCards,
 } from "@/lib/features";
-import { parseSaleMeta, saleProfit, canEditSaleMeta, parseCostPrice } from "@/lib/sale-meta";
+import {
+  parseSaleMeta,
+  saleProfit,
+  canEditSaleMeta,
+  parseCostPrice,
+  parseQuantity,
+  buildPurchaseNote,
+  parsePurchaseMeta,
+  buildProductCatalog,
+  lookupAutoCost,
+  ProductCatalogEntry,
+} from "@/lib/sale-meta";
 import {
   UiLang,
   DigitMode,
@@ -154,13 +165,16 @@ export default function ShowroomApp() {
   const [featureSavedNotice, setFeatureSavedNotice] = useState<string>("");
   const [counterOptionSavedNotice, setCounterOptionSavedNotice] = useState<string>("");
 
-  // Quick Counter optional Product Name / Cost Price + post-sale "✏️" modal + Admin-only Profit
+  // Quick Counter optional Product Name / Cost Price + post-sale "✏️" modal + Admin-only Profit + Catalog
   const [editingSaleMeta, setEditingSaleMeta] = useState<TransactionRecord | null>(null);
   const [editMetaProduct, setEditMetaProduct] = useState<string>("");
+  const [editMetaQty, setEditMetaQty] = useState<string>("1");
   const [editMetaCost, setEditMetaCost] = useState<string>("");
   const [isSavingSaleMeta, setIsSavingSaleMeta] = useState<boolean>(false);
   const [todayAdminProfit, setTodayAdminProfit] = useState<{ total: number; count: number }>({ total: 0, count: 0 });
   const [monthlyAdminProfit, setMonthlyAdminProfit] = useState<{ total: number; count: number; showCol: boolean }>({ total: 0, count: 0, showCol: false });
+  const [productCatalog, setProductCatalog] = useState<ProductCatalogEntry[]>([]);
+  const productCatalogRef = useRef<ProductCatalogEntry[]>([]);
 
   // Dynamic Hostname & Domain Detection (Adapts automatically when custom domain is connected)
   const [currentOrigin, setCurrentOrigin] = useState("https://dspepos.vercel.app");
@@ -216,10 +230,15 @@ export default function ShowroomApp() {
   // Quick Counter Inputs & Controls
   const saleAmountInputRef = useRef<HTMLInputElement>(null);
   const saleProductNameInputRef = useRef<HTMLInputElement>(null);
+  const saleQtyInputRef = useRef<HTMLInputElement>(null);
   const saleCostPriceInputRef = useRef<HTMLInputElement>(null);
+  const saleCostManualRef = useRef<boolean>(false);
   const autoPrintCheckboxRef = useRef<HTMLInputElement>(null);
   const purchaseAmountInputRef = useRef<HTMLInputElement>(null);
   const purchaseNotesInputRef = useRef<HTMLInputElement>(null);
+  const purchaseProductNameInputRef = useRef<HTMLInputElement>(null);
+  const purchaseQtyInputRef = useRef<HTMLInputElement>(null);
+  const purchaseUnitCostInputRef = useRef<HTMLInputElement>(null);
 
   // Live Summary Badge Display Refs (Direct DOM updates)
   const liveTodaySaleRef = useRef<HTMLDivElement>(null);
@@ -755,6 +774,7 @@ export default function ShowroomApp() {
       // ---- read everything ----
       const sales = await dbManager.getTodaySales();
       const purchases = await dbManager.getTodayPurchases();
+      const allTx = await dbManager.getAllActiveTransactions();
       const dues = await dbManager.getDueEntries();
       let expenseRows = await dbManager.getExpenseEntries();
       // শুরুর স্টক MRP comes from the Sheet-synced entries (same on every phone). A value that was saved the
@@ -795,6 +815,10 @@ export default function ShowroomApp() {
       setOpeningStock(stockValue);
       setDueEntries(dues);
       setExpenseEntries(expenseRows);
+
+      const catalog = buildProductCatalog(allTx);
+      productCatalogRef.current = catalog;
+      setProductCatalog(catalog);
 
       todaySalesCacheRef.current = sales;
       renderTodaySales(sales);
@@ -891,17 +915,22 @@ export default function ShowroomApp() {
       const serialDisplay = formatDigitString(s.serial_no, curDigits);
       const timeDisplay = formatDigitString(s.time, curDigits);
       const due = isDueNote(s.notes);
-      const meta = due ? { productName: "", costPrice: null } : parseSaleMeta(s.notes);
+      const meta = due ? { productName: "", costPrice: null, quantity: 1 } : parseSaleMeta(s.notes);
+      const effectiveFlags = {
+        counter_product_name: Boolean(flagsCur.counter_product_name || flagsCur.purchase_itemized),
+        counter_cost_price: Boolean(flagsCur.counter_cost_price || flagsCur.purchase_itemized),
+      };
 
       let descHtml = "";
       if (due) {
         descHtml = `📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})`;
       } else {
+        const qtyBadge = meta.quantity > 1 ? ` <span class="sale-chip-cost">×${formatDigitString(meta.quantity, curDigits)}</span>` : "";
         const mainTitle = meta.productName
-          ? `🏷️ ${escapeHtml(meta.productName)}`
-          : `${tCur.customerPrefix} #${serialDisplay}`;
+          ? `🏷️ ${escapeHtml(meta.productName)}${qtyBadge}`
+          : `${tCur.customerPrefix} #${serialDisplay}${qtyBadge}`;
         const chips: string[] = [];
-        if (meta.costPrice !== null && (roleCur === "admin" || (roleCur === "manager" && flagsCur.counter_cost_price))) {
+        if (meta.costPrice !== null && (roleCur === "admin" || (roleCur === "manager" && effectiveFlags.counter_cost_price))) {
           chips.push(`<span class="sale-chip-cost">${curLang === "en" ? "Cost" : "ক্রয়"}: ${formatCurrency(meta.costPrice, curDigits, { decimals: 2 })}</span>`);
         }
         if (roleCur === "admin" && meta.costPrice !== null) {
@@ -916,7 +945,7 @@ export default function ShowroomApp() {
       }
 
       const amountDisplay = formatCurrency(s.amount, curDigits, { decimals: 2 });
-      const perms = due ? { canOpen: false } : canEditSaleMeta(roleCur, meta, flagsCur);
+      const perms = due ? { canOpen: false } : canEditSaleMeta(roleCur, meta, effectiveFlags);
 
       tr.innerHTML = `
         <td class="font-bold text-amber-400">#${serialDisplay}</td>
@@ -1249,7 +1278,22 @@ export default function ShowroomApp() {
       const tr = document.createElement("tr");
       const timeDisplay = formatDigitString(p.time, curDigits);
       const amountDisplay = formatCurrency(p.amount, curDigits, { decimals: 2 });
-      const notesDisplay = escapeHtml(p.notes || tCur.defaultPurchaseNote);
+      const pm = parsePurchaseMeta(p.notes, p.amount);
+      let notesDisplay = "";
+      if (pm.productName) {
+        const chips: string[] = [];
+        if (pm.qty !== null && pm.unitCost !== null) {
+          chips.push(`<span class="sale-chip-cost">${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"} × ${formatCurrency(pm.unitCost, curDigits, { decimals: 2 })}</span>`);
+        } else if (pm.qty !== null) {
+          chips.push(`<span class="sale-chip-cost">${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}</span>`);
+        }
+        if (pm.supplier) {
+          chips.push(`<span class="sale-chip-cost">🏢 ${escapeHtml(pm.supplier)}</span>`);
+        }
+        notesDisplay = `🏷️ ${escapeHtml(pm.productName)}${chips.length ? `<div class="sale-meta-chips">${chips.join("")}</div>` : ""}`;
+      } else {
+        notesDisplay = escapeHtml(p.notes || tCur.defaultPurchaseNote);
+      }
 
       tr.innerHTML = `
         <td class="text-slate-300">${timeDisplay}</td>
@@ -1342,12 +1386,14 @@ export default function ShowroomApp() {
       return;
     }
 
-    const productName = featureFlagsRef.current.counter_product_name
-      ? (saleProductNameInputRef.current?.value || "")
-      : "";
-    const costPrice = featureFlagsRef.current.counter_cost_price
-      ? parseCostPrice(saleCostPriceInputRef.current?.value)
-      : null;
+    const allowProduct = Boolean(featureFlagsRef.current.counter_product_name || featureFlagsRef.current.purchase_itemized);
+    const allowCost = Boolean(featureFlagsRef.current.counter_cost_price || featureFlagsRef.current.purchase_itemized);
+    const productName = allowProduct ? (saleProductNameInputRef.current?.value || "") : "";
+    const qty = allowProduct ? (parseQuantity(saleQtyInputRef.current?.value) ?? 1) : 1;
+    let costPrice = allowCost ? parseCostPrice(saleCostPriceInputRef.current?.value) : null;
+    if (costPrice === null && productName) {
+      costPrice = lookupAutoCost(productCatalogRef.current, productName, qty);
+    }
 
     isSavingSaleRef.current = true;
     try {
@@ -1355,14 +1401,16 @@ export default function ShowroomApp() {
         val,
         userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার",
         undefined,
-        { productName, costPrice }
+        { productName, costPrice, quantity: qty }
       );
       lastAddedSaleIdRef.current = record.id;
       playCashChime();
 
       saleAmountInputRef.current.value = "";
       if (saleProductNameInputRef.current) saleProductNameInputRef.current.value = "";
+      if (saleQtyInputRef.current) saleQtyInputRef.current.value = "1";
       if (saleCostPriceInputRef.current) saleCostPriceInputRef.current.value = "";
+      saleCostManualRef.current = false;
       saleAmountInputRef.current.focus();
 
       await refreshAllData();
@@ -1731,6 +1779,23 @@ export default function ShowroomApp() {
     printBridge.printDueReceipt(info, { shopName, subtitle: shopSubtitle, phone: shopPhone });
   };
 
+  const autoFillCounterCost = (force = false) => {
+    const prod = saleProductNameInputRef.current?.value || "";
+    const qty = parseQuantity(saleQtyInputRef.current?.value) ?? 1;
+    const auto = lookupAutoCost(productCatalogRef.current, prod, qty);
+    if (auto !== null && saleCostPriceInputRef.current && (force || !saleCostManualRef.current)) {
+      saleCostPriceInputRef.current.value = String(auto);
+    }
+  };
+
+  const syncPurchaseTotalFromUnit = () => {
+    const q = parseQuantity(purchaseQtyInputRef.current?.value);
+    const u = parseCostPrice(purchaseUnitCostInputRef.current?.value);
+    if (q && u && purchaseAmountInputRef.current) {
+      purchaseAmountInputRef.current.value = String(Math.round((q * u + Number.EPSILON) * 100) / 100);
+    }
+  };
+
   // Handle Quick Purchase Entry (Requires Manager or Admin login)
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1741,8 +1806,16 @@ export default function ShowroomApp() {
     if (!purchaseAmountInputRef.current) return;
     if (isSavingPurchaseRef.current) return;
 
-    const amt = parseFloat(purchaseAmountInputRef.current.value);
-    const notes = purchaseNotesInputRef.current?.value || "";
+    const isItemized = Boolean(featureFlagsRef.current.purchase_itemized);
+    const prodName = isItemized ? (purchaseProductNameInputRef.current?.value || "") : "";
+    const qty = isItemized ? parseQuantity(purchaseQtyInputRef.current?.value) : null;
+    const unitCost = isItemized ? parseCostPrice(purchaseUnitCostInputRef.current?.value) : null;
+    const supplierText = purchaseNotesInputRef.current?.value || "";
+
+    let amt = parseFloat(purchaseAmountInputRef.current.value);
+    if ((!amt || amt <= 0) && isItemized && qty && unitCost) {
+      amt = Math.round((qty * unitCost + Number.EPSILON) * 100) / 100;
+    }
 
     if (!amt || amt <= 0) {
       purchaseAmountInputRef.current.focus();
@@ -1753,15 +1826,24 @@ export default function ShowroomApp() {
       return;
     }
 
+    const derivedUnitCost =
+      unitCost !== null ? unitCost : qty && qty > 0 ? Math.round((amt / qty + Number.EPSILON) * 100) / 100 : null;
+    const finalNotes = isItemized
+      ? buildPurchaseNote(supplierText, prodName, qty, derivedUnitCost)
+      : supplierText;
+
     isSavingPurchaseRef.current = true;
     try {
       await dbManager.addPurchase(
         amt,
-        notes,
+        finalNotes,
         userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার"
       );
       if (purchaseAmountInputRef.current) purchaseAmountInputRef.current.value = "";
       if (purchaseNotesInputRef.current) purchaseNotesInputRef.current.value = "";
+      if (purchaseProductNameInputRef.current) purchaseProductNameInputRef.current.value = "";
+      if (purchaseQtyInputRef.current) purchaseQtyInputRef.current.value = "";
+      if (purchaseUnitCostInputRef.current) purchaseUnitCostInputRef.current.value = "";
 
       await refreshAllData();
       syncEngine.triggerSync();
@@ -1798,9 +1880,14 @@ export default function ShowroomApp() {
       await printBridge.printSlip(record, { shopName, subtitle: shopSubtitle, phone: shopPhone });
     } else if (action === "edit-meta" && record && !isDueNote(record.notes)) {
       const existing = parseSaleMeta(record.notes);
-      const perms = canEditSaleMeta(userRoleRef.current, existing, featureFlagsRef.current);
+      const effectiveFlags = {
+        counter_product_name: Boolean(featureFlagsRef.current.counter_product_name || featureFlagsRef.current.purchase_itemized),
+        counter_cost_price: Boolean(featureFlagsRef.current.counter_cost_price || featureFlagsRef.current.purchase_itemized),
+      };
+      const perms = canEditSaleMeta(userRoleRef.current, existing, effectiveFlags);
       if (!perms.canOpen) return;
       setEditMetaProduct(existing.productName);
+      setEditMetaQty(String(existing.quantity || 1));
       setEditMetaCost(existing.costPrice !== null ? String(existing.costPrice) : "");
       setEditingSaleMeta(record);
     } else if (action === "delete") {
@@ -2095,7 +2182,11 @@ export default function ShowroomApp() {
       const role: "admin" | "manager" = userRoleRef.current === "admin" ? "admin" : "manager";
       const updated = await dbManager.updateSaleMeta(
         editingSaleMeta.id,
-        { productName: editMetaProduct, costPrice: parseCostPrice(editMetaCost) },
+        {
+          productName: editMetaProduct,
+          costPrice: parseCostPrice(editMetaCost),
+          quantity: parseQuantity(editMetaQty) ?? 1,
+        },
         role
       );
       setEditingSaleMeta(null);
@@ -2800,22 +2891,44 @@ export default function ShowroomApp() {
                       autoComplete="off"
                     />
                   </div>
-                  {(featureFlags.counter_product_name || featureFlags.counter_cost_price) && (
+                  {(featureFlags.counter_product_name || featureFlags.counter_cost_price || featureFlags.purchase_itemized) && (
                     <div className="pos-meta-inputs">
-                      {featureFlags.counter_product_name && (
+                      {(featureFlags.counter_product_name || featureFlags.purchase_itemized) && (
                         <input
                           ref={saleProductNameInputRef}
                           data-testid="sale-product-name-input"
                           type="text"
                           maxLength={80}
+                          list="dsp-product-catalog-list"
                           disabled={userRole === "guest"}
                           readOnly={userRole === "guest"}
+                          onChange={() => {
+                            saleCostManualRef.current = false;
+                            autoFillCounterCost(true);
+                          }}
                           placeholder={uiLang === "en" ? "Product name (optional)" : "পণ্যের নাম (ঐচ্ছিক)"}
                           className="pos-meta-input"
                           autoComplete="off"
                         />
                       )}
-                      {featureFlags.counter_cost_price && (
+                      {(featureFlags.purchase_itemized || featureFlags.counter_product_name) && (
+                        <input
+                          ref={saleQtyInputRef}
+                          data-testid="sale-qty-input"
+                          type="number"
+                          step="any"
+                          min="1"
+                          defaultValue="1"
+                          disabled={userRole === "guest"}
+                          readOnly={userRole === "guest"}
+                          onChange={() => autoFillCounterCost(true)}
+                          placeholder={uiLang === "en" ? "Qty" : "পিস"}
+                          title={uiLang === "en" ? "Quantity (pieces)" : "পরিমাণ (পিস)"}
+                          className="pos-meta-input pos-meta-input-qty"
+                          autoComplete="off"
+                        />
+                      )}
+                      {(featureFlags.counter_cost_price || featureFlags.purchase_itemized) && (
                         <input
                           ref={saleCostPriceInputRef}
                           data-testid="sale-cost-price-input"
@@ -2824,6 +2937,9 @@ export default function ShowroomApp() {
                           min="0"
                           disabled={userRole === "guest"}
                           readOnly={userRole === "guest"}
+                          onChange={() => {
+                            saleCostManualRef.current = true;
+                          }}
                           placeholder={uiLang === "en" ? "Cost price ৳ (optional)" : "ক্রয়মূল্য ৳ (ঐচ্ছিক)"}
                           className="pos-meta-input pos-meta-input-cost"
                           autoComplete="off"
@@ -3306,6 +3422,58 @@ export default function ShowroomApp() {
               )}
 
               <form onSubmit={handlePurchaseSubmit} className="space-y-4">
+                {featureFlags.purchase_itemized && (
+                  <div className="purchase-itemized-grid">
+                    <div className="form-group">
+                      <label>{uiLang === "en" ? "Product Name" : "পণ্যের নাম"}</label>
+                      <input
+                        ref={purchaseProductNameInputRef}
+                        data-testid="purchase-product-name-input"
+                        type="text"
+                        maxLength={80}
+                        list="dsp-product-catalog-list"
+                        disabled={userRole === "guest"}
+                        readOnly={userRole === "guest"}
+                        placeholder={uiLang === "en" ? "e.g. Bombay Chips" : "যেমন: বোম্বে চিপস"}
+                        className="form-input"
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>{uiLang === "en" ? "Quantity (Pieces)" : "পরিমাণ (কত পিস)"}</label>
+                      <input
+                        ref={purchaseQtyInputRef}
+                        data-testid="purchase-qty-input"
+                        type="number"
+                        step="any"
+                        min="0"
+                        disabled={userRole === "guest"}
+                        readOnly={userRole === "guest"}
+                        onChange={syncPurchaseTotalFromUnit}
+                        placeholder={uiLang === "en" ? "e.g. 10" : "যেমন: ১০"}
+                        className="form-input"
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>{uiLang === "en" ? "Unit Cost Price (৳)" : "প্রতি পিসের ক্রয়মূল্য (৳)"}</label>
+                      <input
+                        ref={purchaseUnitCostInputRef}
+                        data-testid="purchase-unit-cost-input"
+                        type="number"
+                        step="any"
+                        min="0"
+                        disabled={userRole === "guest"}
+                        readOnly={userRole === "guest"}
+                        onChange={syncPurchaseTotalFromUnit}
+                        placeholder={uiLang === "en" ? "e.g. 10" : "যেমন: ১০"}
+                        className="form-input text-amber-300 font-bold"
+                        autoComplete="off"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="form-group">
                   <label>{t.purchaseAmountLabel}</label>
                   <input
@@ -3322,12 +3490,12 @@ export default function ShowroomApp() {
                 </div>
 
                 <div className="form-group">
-                  <label>{t.purchaseNotesLabel}</label>
+                  <label>{featureFlags.purchase_itemized ? (uiLang === "en" ? "Company / Supplier Name (Optional)" : "কোম্পানি বা সাপ্লায়ারের নাম (ঐচ্ছিক)") : t.purchaseNotesLabel}</label>
                   <input
                     ref={purchaseNotesInputRef}
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
-                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : t.purchaseNotesPlaceholder}
+                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (featureFlags.purchase_itemized ? (uiLang === "en" ? "e.g. Bombay Sweets Co." : "যেমন: বোম্বে সুইটস কোম্পানি") : t.purchaseNotesPlaceholder)}
                     className="form-input"
                   />
                 </div>
@@ -4227,7 +4395,13 @@ export default function ShowroomApp() {
                         type="button"
                         disabled={isSaving}
                         onClick={() => handleToggleAdminCounterOption(feat.key)}
-                        data-testid={feat.key === "counter_product_name" ? "toggle-counter-product-name" : "toggle-counter-cost-price"}
+                        data-testid={
+                          feat.key === "counter_product_name"
+                            ? "toggle-counter-product-name"
+                            : feat.key === "counter_cost_price"
+                            ? "toggle-counter-cost-price"
+                            : "toggle-purchase-itemized"
+                        }
                         data-feature-state={isEnabled ? "ON" : "OFF"}
                         className="cursor-pointer"
                         style={{
@@ -5017,7 +5191,11 @@ export default function ShowroomApp() {
       {/* SALE PRODUCT NAME & COST PRICE MODAL (Post-sale fill-once for Manager; always editable for Admin) */}
       {editingSaleMeta && (() => {
         const existing = parseSaleMeta(editingSaleMeta.notes);
-        const perms = canEditSaleMeta(userRole, existing, featureFlags);
+        const effectiveFlags = {
+          counter_product_name: Boolean(featureFlags.counter_product_name || featureFlags.purchase_itemized),
+          counter_cost_price: Boolean(featureFlags.counter_cost_price || featureFlags.purchase_itemized),
+        };
+        const perms = canEditSaleMeta(userRole, existing, effectiveFlags);
         const liveCost = parseCostPrice(editMetaCost);
         const liveProfit = saleProfit(editingSaleMeta.amount, liveCost);
         return (
@@ -5040,7 +5218,7 @@ export default function ShowroomApp() {
               </div>
 
               <form onSubmit={handleSaveSaleMeta} className="space-y-3" style={{ marginTop: "0.95rem" }}>
-                {(featureFlags.counter_product_name || existing.productName) && (
+                {(effectiveFlags.counter_product_name || existing.productName) && (
                   <div className="form-group">
                     <label>{uiLang === "en" ? "Product Name" : "পণ্যের নাম"}</label>
                     {perms.canEditProduct ? (
@@ -5048,8 +5226,17 @@ export default function ShowroomApp() {
                         data-testid="edit-meta-product-input"
                         type="text"
                         maxLength={80}
+                        list="dsp-product-catalog-list"
                         value={editMetaProduct}
-                        onChange={(e) => setEditMetaProduct(e.target.value)}
+                        onChange={(e) => {
+                          const nextProd = e.target.value;
+                          setEditMetaProduct(nextProd);
+                          if (perms.canEditCost) {
+                            const nextQty = parseQuantity(editMetaQty) ?? 1;
+                            const auto = lookupAutoCost(productCatalog, nextProd, nextQty);
+                            if (auto !== null) setEditMetaCost(String(auto));
+                          }
+                        }}
                         placeholder={uiLang === "en" ? "e.g. Roshmalai 1kg" : "যেমন: রসমালাই ১ কেজি"}
                         className="form-input"
                         autoComplete="off"
@@ -5065,7 +5252,31 @@ export default function ShowroomApp() {
                   </div>
                 )}
 
-                {(featureFlags.counter_cost_price || existing.costPrice !== null) && (
+                {(featureFlags.purchase_itemized || existing.quantity > 1) && (
+                  <div className="form-group">
+                    <label>{uiLang === "en" ? "Quantity (Pieces)" : "পরিমাণ (পিস)"}</label>
+                    <input
+                      data-testid="edit-meta-qty-input"
+                      type="number"
+                      step="any"
+                      min="1"
+                      value={editMetaQty}
+                      onChange={(e) => {
+                        const nextQtyStr = e.target.value;
+                        setEditMetaQty(nextQtyStr);
+                        if (perms.canEditCost) {
+                          const nextQty = parseQuantity(nextQtyStr) ?? 1;
+                          const auto = lookupAutoCost(productCatalog, editMetaProduct, nextQty);
+                          if (auto !== null) setEditMetaCost(String(auto));
+                        }
+                      }}
+                      className="form-input"
+                      autoComplete="off"
+                    />
+                  </div>
+                )}
+
+                {(effectiveFlags.counter_cost_price || existing.costPrice !== null) && (
                   <div className="form-group">
                     <label>{uiLang === "en" ? "Cost Price (৳)" : "পণ্যের ক্রয়মূল্য (৳)"}</label>
                     {perms.canEditCost ? (
@@ -5406,6 +5617,12 @@ export default function ShowroomApp() {
           </div>
         </div>
       )}
+
+      <datalist id="dsp-product-catalog-list">
+        {productCatalog.map((item) => (
+          <option key={item.key} value={item.name} />
+        ))}
+      </datalist>
     </div>
   );
 }

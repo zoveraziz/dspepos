@@ -3,7 +3,7 @@ import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
 import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId, buildReceivables, recvIdOfPayment, recvPaymentId } from "../expense";
 import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
-import { buildSaleNote, parseSaleMeta, saleProfit, cleanProductName, parseCostPrice } from "../sale-meta";
+import { buildSaleNote, parseSaleMeta, saleProfit, cleanProductName, parseCostPrice, parseQuantity } from "../sale-meta";
 
 class DatabaseManager {
   private worker: Worker | null = null;
@@ -385,7 +385,7 @@ class DatabaseManager {
     amount: number,
     operator: string = "ম্যানেজার",
     dueCustomer?: string,
-    saleMeta?: { productName?: string; costPrice?: number | null }
+    saleMeta?: { productName?: string; costPrice?: number | null; quantity?: number | null }
   ): Promise<TransactionRecord> {
     return this.serialize(async () => this._addSaleUnsafe(amount, operator, dueCustomer, saleMeta));
   }
@@ -394,7 +394,7 @@ class DatabaseManager {
     amount: number,
     operator: string = "ম্যানেজার",
     dueCustomer?: string,
-    saleMeta?: { productName?: string; costPrice?: number | null }
+    saleMeta?: { productName?: string; costPrice?: number | null; quantity?: number | null }
   ): Promise<TransactionRecord> {
     const today = this.getTodayDateString();
     const todaySales = await this.getTodaySales();
@@ -413,7 +413,7 @@ class DatabaseManager {
       serial_no: nextSerial,
       notes: dueCustomer
         ? makeDueNote(dueCustomer)
-        : buildSaleNote(nextSerial, saleMeta?.productName, saleMeta?.costPrice),
+        : buildSaleNote(nextSerial, saleMeta?.productName, saleMeta?.costPrice, saleMeta?.quantity),
       operator: operator || "ম্যানেজার",
       created_at: nowIso,
       updated_at: nowIso,
@@ -472,7 +472,7 @@ class DatabaseManager {
   // (once set, locked for Manager); Admin can edit any field anytime.
   async updateSaleMeta(
     saleId: string,
-    update: { productName?: string; costPrice?: number | null },
+    update: { productName?: string; costPrice?: number | null; quantity?: number | null },
     role: "admin" | "manager"
   ): Promise<TransactionRecord | null> {
     return this.serialize(async () => {
@@ -493,7 +493,13 @@ class DatabaseManager {
           ? (update.costPrice !== undefined ? parseCostPrice(update.costPrice) : current.costPrice)
           : (current.costPrice !== null ? current.costPrice : parseCostPrice(update.costPrice));
 
-      const nextNotes = buildSaleNote(existing.serial_no, nextProduct, nextCost);
+      const parsedQty = parseQuantity(update.quantity);
+      const nextQty =
+        role === "admin"
+          ? (update.quantity !== undefined ? (parsedQty ?? 1) : current.quantity)
+          : (current.quantity > 1 ? current.quantity : (parsedQty ?? current.quantity));
+
+      const nextNotes = buildSaleNote(existing.serial_no, nextProduct, nextCost, nextQty);
       const nowIso = this.nextTimestamp();
       const updatedRecord: TransactionRecord = {
         ...existing,
@@ -1006,6 +1012,13 @@ class DatabaseManager {
         params: [mutationId, id, JSON.stringify({ id, updated_at: now })],
       },
     ]);
+  }
+
+  async getAllActiveTransactions(): Promise<TransactionRecord[]> {
+    const all = await this.query<TransactionRecord>(
+      "SELECT * FROM transactions WHERE is_deleted = 0 ORDER BY date ASC, created_at ASC"
+    );
+    return all.filter((r) => !r.is_deleted);
   }
 
   // Google Sheets Style Combined Daily/Monthly Table:
