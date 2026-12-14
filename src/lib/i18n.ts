@@ -80,7 +80,7 @@ export const translations = {
     
     // KPI Cards
     kpiSales: "আজকের বিক্রি",
-    kpiPurchase: "আজকের পণ্য ক্রয়",
+    kpiPurchase: "আজকের ক্রয়",
     kpiCustomers: "আজকের কাস্টমার",
     kpiSpeed: "বর্তমান অবশিষ্ট স্টক",
 

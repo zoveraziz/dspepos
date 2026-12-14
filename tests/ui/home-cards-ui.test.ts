@@ -56,9 +56,9 @@ describe("homepage & Cash Summary 2-row cards", () => {
     expect(row1Cards.length).toBe(3);
     expect(row1Cards[0].textContent).toContain("আজকের বিক্রি");
     expect(row1Cards[0].textContent).toContain(money(1000));
-    expect(row1Cards[1].textContent).toContain("আজকের পণ্য ক্রয়");
+    expect(row1Cards[1].textContent).toContain("আজকের ক্রয়");
     expect(row1Cards[1].textContent).toContain(money(400));
-    expect(row1Cards[2].textContent).toContain("আজকের মোট খরচ");
+    expect(row1Cards[2].textContent).toContain("আজকের খরচ");
     expect(row1Cards[2].textContent).toContain(money(150));
 
     const row2 = document.querySelector('[data-testid="today-cash-boxes"]')!;
