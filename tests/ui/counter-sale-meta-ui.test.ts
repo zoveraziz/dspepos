@@ -11,7 +11,7 @@ import { act } from "react";
 import ShowroomApp from "@/app/ShowroomApp";
 import { dbManager } from "@/lib/db/db-client";
 import { printBridge } from "@/lib/print/print-bridge";
-import { formatCurrency } from "@/lib/i18n";
+import { formatCurrency, formatDigitString } from "@/lib/i18n";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -120,22 +120,22 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     // 4. Admin logs in → sees আজকের মোট লাভ (150), sees ✏️ even though filled, corrects cost 350 → 300
     sessionStorage.setItem("dsp_session_role", "admin");
     root = await mount();
-    expect(q('[data-testid="counter-admin-today-profit"]')!.textContent).toContain(formatCurrency(150, "en"));
-    expect(q('[data-testid="sale-row-profit"]')!.textContent).toContain(formatCurrency(150, "en"));
+    expect(q('[data-testid="counter-admin-today-profit"]')!.textContent).toContain(formatCurrency(150, "bn"));
+    expect(q('[data-testid="sale-row-profit"]')!.textContent).toContain(formatCurrency(150, "bn"));
 
     const editBtnAdmin = q<HTMLElement>('button[data-action="edit-meta"]')!;
     expect(editBtnAdmin).not.toBeNull();
     await click(editBtnAdmin);
-    expect(q('[data-testid="edit-meta-profit-preview"]')!.textContent).toContain(formatCurrency(150, "en"));
+    expect(q('[data-testid="edit-meta-profit-preview"]')!.textContent).toContain(formatCurrency(150, "bn"));
     await setValue(q<HTMLInputElement>('[data-testid="edit-meta-cost-input"]')!, "300");
-    expect(q('[data-testid="edit-meta-profit-preview"]')!.textContent).toContain(formatCurrency(200, "en"));
+    expect(q('[data-testid="edit-meta-profit-preview"]')!.textContent).toContain(formatCurrency(200, "bn"));
     await submit(q('[data-testid="sale-meta-modal"] form')!);
 
-    expect(q('[data-testid="counter-admin-today-profit"]')!.textContent).toContain(formatCurrency(200, "en"));
+    expect(q('[data-testid="counter-admin-today-profit"]')!.textContent).toContain(formatCurrency(200, "bn"));
 
     // Admin opens স্টক ও সামারি হিসাব → sees Admin-only profit box (200) and লাভ (টাকা ৳) column
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    expect(q('[data-testid="monthly-admin-profit-box"]')!.textContent).toContain(formatCurrency(200, "en"));
+    expect(q('[data-testid="monthly-admin-profit-box"]')!.textContent).toContain(formatCurrency(200, "bn"));
     const heads = Array.from(document.querySelectorAll("table.data-table thead th")).map((h) => (h.textContent || "").trim());
     expect(heads[heads.length - 1]).toBe("লাভ (টাকা ৳)");
 
@@ -165,12 +165,12 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     expect(q('[data-testid="toggle-purchase-itemized"]')!.getAttribute("data-feature-state")).toBe("ON");
     await act(async () => { root.unmount(); });
 
-    // 2. Manager opens মাল ক্রয় এন্ট্রি:
+    // 2. Manager opens পণ্য ক্রয়:
     //    First checks 48 pcs, total cost 480 => unit cost auto-fills "10", unit sale 15 => total sale auto-fills "720"
     //    Then enters the 3 batches of বোম্বে চিপস: 10 pcs @ total 100 (10/pc), 10 @ 80 (8/pc), 10 @ 130 (13/pc) (avg = 10.3333...)
     sessionStorage.setItem("dsp_session_role", "manager");
     root = await mount();
-    await click(byText("button.tab-btn", "মাল ক্রয়")!);
+    await click(byText("button.tab-btn", "পণ্য ক্রয়")!);
 
     // Verify wholesale 48-piece auto calculation on another item ("কেক")
     await setValue(q<HTMLInputElement>('[data-testid="purchase-product-name-input"]')!, "কেক");
@@ -199,11 +199,11 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
       "অ্যাকশন",
     ]);
     const cakeRowText = byText('[data-testid="purchases-table"] tbody tr', "কেক")!.textContent || "";
-    expect(cakeRowText).toContain("48");
-    expect(cakeRowText).toContain("10");
-    expect(cakeRowText).toContain("480");
-    expect(cakeRowText).toContain("15");
-    expect(cakeRowText).toContain("720");
+    expect(cakeRowText).toContain(formatDigitString(48, "bn"));
+    expect(cakeRowText).toContain(formatDigitString(10, "bn"));
+    expect(cakeRowText).toContain(formatDigitString(480, "bn"));
+    expect(cakeRowText).toContain(formatDigitString(15, "bn"));
+    expect(cakeRowText).toContain(formatDigitString(720, "bn"));
 
     const batches: [string, string, string, string][] = [
       ["10", "100", "10", "150"],
@@ -252,9 +252,9 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     expect(mgrSalesHeaders[4]).toContain("মোট ক্রয়");
     const chipsSaleRowText = q('[data-testid="today-sales-table"] tbody tr')!.textContent || "";
     expect(chipsSaleRowText).toContain("বোম্বে চিপস");
-    expect(chipsSaleRowText).toContain("3 পিস");
-    expect(chipsSaleRowText).toContain("31");
-    expect(chipsSaleRowText).toContain("45");
+    expect(chipsSaleRowText).toContain(`${formatDigitString(3, "bn")} পিস`);
+    expect(chipsSaleRowText).toContain(formatDigitString(31, "bn"));
+    expect(chipsSaleRowText).toContain(formatDigitString(45, "bn"));
 
     // 4. Rush sale (15 taka, blank fields), then Manager adds বোম্বে চিপস in ✏️ modal → auto-fills cost
     await setValue(q<HTMLInputElement>("input.pos-amount-input")!, "15");
@@ -275,11 +275,11 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     expect(adminSalesHeaders[6]).toContain("লাভ (৳)");
     const salesFooterText = q('[data-testid="today-sales-table"] tfoot')!.textContent || "";
     expect(salesFooterText).toContain("সর্বমোট");
-    expect(salesFooterText).toContain("4 পিস");
-    expect(salesFooterText).toContain("18.67");
-    expect(q('[data-testid="counter-admin-today-profit"]')!.textContent).toContain(formatCurrency(18.67, "en", { decimals: 2 }));
+    expect(salesFooterText).toContain(`${formatDigitString(4, "bn")} পিস`);
+    expect(salesFooterText).toContain(formatDigitString("18.67", "bn"));
+    expect(q('[data-testid="counter-admin-today-profit"]')!.textContent).toContain(formatCurrency(18.67, "bn", { decimals: 2 }));
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    expect(q('[data-testid="monthly-admin-profit-box"]')!.textContent).toContain(formatCurrency(18.67, "en", { decimals: 2 }));
+    expect(q('[data-testid="monthly-admin-profit-box"]')!.textContent).toContain(formatCurrency(18.67, "bn", { decimals: 2 }));
 
     await act(async () => { root.unmount(); });
   });
@@ -299,8 +299,8 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
 
     // 2. Opens স্টক ও সামারি হিসাব → Box 1 shows MRP, Cost, and 📋 স্টক বিবরণ button
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("0");
-    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("0");
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain(formatDigitString(0, "bn"));
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain(formatDigitString(0, "bn"));
     await click(q('[data-testid="opening-stock-details-btn"]')!);
     expect(q('[data-testid="opening-stock-modal"]')).not.toBeNull();
 
@@ -327,17 +327,17 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     const osTableText = q('[data-testid="opening-stock-table"]')!.textContent || "";
     expect(osTableText).toContain("বোম্বে চিপস");
     expect(osTableText).toContain("কেক");
-    expect(osTableText).toContain("30 পিস");
-    expect(osTableText).toContain("320");
-    expect(osTableText).toContain("500");
+    expect(osTableText).toContain(`${formatDigitString(30, "bn")} পিস`);
+    expect(osTableText).toContain(formatDigitString(320, "bn"));
+    expect(osTableText).toContain(formatDigitString(500, "bn"));
 
     // Close modal & check Box 1 MRP = 500, Cost = 320
     await click(q('[data-testid="opening-stock-modal"] .modal-close-btn')!);
-    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("500");
-    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("320");
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain(formatDigitString(500, "bn"));
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain(formatDigitString(320, "bn"));
 
     // 5. Add a new purchase of বোম্বে চিপস: 10 pcs @ total 130 (13/pc), unit sale 15 => combined avg = (200+130)/(20+10) = 11/pc
-    await click(byText("button.tab-btn", "মাল ক্রয়")!);
+    await click(byText("button.tab-btn", "পণ্য ক্রয়")!);
     await setValue(q<HTMLInputElement>('[data-testid="purchase-product-name-input"]')!, "বোম্বে চিপস");
     await setValue(q<HTMLInputElement>('[data-testid="purchase-qty-input"]')!, "10");
     await setValue(document.querySelector<HTMLInputElement>('main input[type="number"][required]')!, "130");
@@ -349,7 +349,7 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     sessionStorage.setItem("dsp_session_role", "manager");
     root = await mount();
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain("500");
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain(formatDigitString(500, "bn"));
     expect(q('[data-testid="opening-stock-details-btn"]')).toBeNull();
     expect(q('[data-testid="opening-stock-cost-value"]')).toBeNull();
     const mainInteractive = document.querySelectorAll("main button, main input, main select, main textarea");
@@ -366,11 +366,11 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
 
     // Manager re-opens স্টক ও সামারি হিসাব → sees ONLY MRP across all 5 boxes (500, 150, 650, 45, 605), ZERO cost values & ZERO clickables
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain("500");
-    expect(q('[data-testid="monthly-purchase-mrp-value"]')!.textContent).toContain("150");
-    expect(q('[data-testid="monthly-total-stock-mrp-value"]')!.textContent).toContain("650");
-    expect(q('[data-testid="monthly-sale-mrp-value"]')!.textContent).toContain("45");
-    expect(q('[data-testid="monthly-remaining-mrp-value"]')!.textContent).toContain("605");
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain(formatDigitString(500, "bn"));
+    expect(q('[data-testid="monthly-purchase-mrp-value"]')!.textContent).toContain(formatDigitString(150, "bn"));
+    expect(q('[data-testid="monthly-total-stock-mrp-value"]')!.textContent).toContain(formatDigitString(650, "bn"));
+    expect(q('[data-testid="monthly-sale-mrp-value"]')!.textContent).toContain(formatDigitString(45, "bn"));
+    expect(q('[data-testid="monthly-remaining-mrp-value"]')!.textContent).toContain(formatDigitString(605, "bn"));
     expect(q('[data-testid="monthly-purchase-cost-value"]')).toBeNull();
     expect(q('[data-testid="monthly-total-stock-cost-value"]')).toBeNull();
     expect(q('[data-testid="monthly-sale-cost-value"]')).toBeNull();
@@ -383,24 +383,24 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     root = await mount();
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
     expect(q('[data-testid="monthly-kpi-grid"]')!.textContent).toContain("মাসের সর্বমোট পণ্য ক্রয়");
-    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("500");
-    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("320");
-    expect(q('[data-testid="monthly-purchase-mrp-value"]')!.textContent).toContain("150");
-    expect(q('[data-testid="monthly-purchase-cost-value"]')!.textContent).toContain("130");
-    expect(q('[data-testid="monthly-total-stock-mrp-value"]')!.textContent).toContain("650");
-    expect(q('[data-testid="monthly-total-stock-cost-value"]')!.textContent).toContain("450");
-    expect(q('[data-testid="monthly-sale-mrp-value"]')!.textContent).toContain("45");
-    expect(q('[data-testid="monthly-sale-cost-value"]')!.textContent).toContain("33");
-    expect(q('[data-testid="monthly-remaining-mrp-value"]')!.textContent).toContain("605");
-    expect(q('[data-testid="monthly-remaining-cost-value"]')!.textContent).toContain("417");
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain(formatDigitString(500, "bn"));
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain(formatDigitString(320, "bn"));
+    expect(q('[data-testid="monthly-purchase-mrp-value"]')!.textContent).toContain(formatDigitString(150, "bn"));
+    expect(q('[data-testid="monthly-purchase-cost-value"]')!.textContent).toContain(formatDigitString(130, "bn"));
+    expect(q('[data-testid="monthly-total-stock-mrp-value"]')!.textContent).toContain(formatDigitString(650, "bn"));
+    expect(q('[data-testid="monthly-total-stock-cost-value"]')!.textContent).toContain(formatDigitString(450, "bn"));
+    expect(q('[data-testid="monthly-sale-mrp-value"]')!.textContent).toContain(formatDigitString(45, "bn"));
+    expect(q('[data-testid="monthly-sale-cost-value"]')!.textContent).toContain(formatDigitString(33, "bn"));
+    expect(q('[data-testid="monthly-remaining-mrp-value"]')!.textContent).toContain(formatDigitString(605, "bn"));
+    expect(q('[data-testid="monthly-remaining-cost-value"]')!.textContent).toContain(formatDigitString(417, "bn"));
 
     await click(q('[data-testid="opening-stock-details-btn"]')!);
     const deleteBtns = document.querySelectorAll<HTMLElement>('[data-testid="opening-stock-table"] button[data-action="delete-os-item"]');
     expect(deleteBtns.length).toBe(2);
     await click(deleteBtns[1]); // delete কেক
     await click(q('[data-testid="opening-stock-modal"] .modal-close-btn')!);
-    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("300");
-    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("200");
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain(formatDigitString(300, "bn"));
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain(formatDigitString(200, "bn"));
 
     await act(async () => { root.unmount(); });
   }, 15000);

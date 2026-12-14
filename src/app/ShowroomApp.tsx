@@ -14,7 +14,6 @@ import {
   FEATURE_DEFINITIONS,
   COUNTER_OPTION_DEFINITIONS,
   normalizeFeatureFlags,
-  showHomeExtraCards,
 } from "@/lib/features";
 import {
   parseSaleMeta,
@@ -79,9 +78,9 @@ export default function ShowroomApp() {
     toastTimersRef.current.push(timer);
   };
 
-  // Language & Digit Mode State
+  // Language & Digit Mode State (Unified: Bangla = Bengali digits, English = English digits)
   const [uiLang, setUiLang] = useState<UiLang>("bn");
-  const [digitMode, setDigitMode] = useState<DigitMode>("en");
+  const digitMode: DigitMode = uiLang === "en" ? "en" : "bn";
   const uiLangRef = useRef<UiLang>(uiLang);
   const digitModeRef = useRef<DigitMode>(digitMode);
   uiLangRef.current = uiLang;
@@ -94,8 +93,10 @@ export default function ShowroomApp() {
   const [shopPhone, setShopPhone] = useState<string>("");
   const [profileSavedMsg, setProfileSavedMsg] = useState<boolean>(false);
   const [isPrefMenuOpen, setIsPrefMenuOpen] = useState<boolean>(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState<boolean>(false);
   const [isPrinterConnected, setIsPrinterConnected] = useState<boolean>(false);
   const prefMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const shopNameInputRef = useRef<HTMLInputElement>(null);
   const shopSubtitleInputRef = useRef<HTMLInputElement>(null);
   const shopPhoneInputRef = useRef<HTMLInputElement>(null);
@@ -281,11 +282,10 @@ export default function ShowroomApp() {
   const purchaseUnitSaleInputRef = useRef<HTMLInputElement>(null);
   const purchaseTotalSaleInputRef = useRef<HTMLInputElement>(null);
 
-  // Live Summary Badge Display Refs (Direct DOM updates)
-  const liveTodaySaleRef = useRef<HTMLDivElement>(null);
-  const liveTodayPurchaseRef = useRef<HTMLDivElement>(null);
+  // Live Summary Badge Display Refs & State
+  const [todaySalesKpi, setTodaySalesKpi] = useState<number>(0);
+  const [todayPurchaseKpi, setTodayPurchaseKpi] = useState<number>(0);
   const liveCustomerCountRef = useRef<HTMLDivElement>(null);
-  const liveNetCashRef = useRef<HTMLDivElement>(null);
   const tableTotalSaleRef = useRef<HTMLSpanElement>(null);
 
   // Monthly Overview Badge Display Refs
@@ -311,10 +311,10 @@ export default function ShowroomApp() {
   const todaySalesCacheRef = useRef<TransactionRecord[]>([]);
   const todayPurchasesCacheRef = useRef<TransactionRecord[]>([]);
 
-  // Multi-Theme Engine (4 International Themes: Neon Dark, Fintech Obsidian, Square Daylight, Royal Gold)
-  const [theme, setTheme] = useState<"dark" | "obsidian" | "light" | "royal">("dark");
+  // Dual Theme Engine (Strict 2-mode: Dark Mode & Light Mode)
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
 
-  const applyAppTheme = (next: "dark" | "obsidian" | "light" | "royal") => {
+  const applyAppTheme = (next: "dark" | "light") => {
     setTheme(next);
     document.documentElement.setAttribute("data-theme", next);
     if (next === "light") {
@@ -324,35 +324,25 @@ export default function ShowroomApp() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      const colorMap = { dark: "#0a0f1d", obsidian: "#090b10", light: "#ffffff", royal: "#070b17" };
-      metaTheme.setAttribute("content", colorMap[next]);
+      metaTheme.setAttribute("content", next === "light" ? "#ffffff" : "#0b1120");
     }
     try {
       localStorage.setItem("dsp_epos_theme", next);
-      if (next !== "light") {
-        localStorage.setItem("dsp_last_dark_theme", next);
-      }
+      localStorage.removeItem("dsp_last_dark_theme");
     } catch {}
   };
 
   useEffect(() => {
     try {
       const rawTheme = localStorage.getItem("dsp_epos_theme");
-      const saved: "dark" | "obsidian" | "light" | "royal" =
-        rawTheme === "obsidian" || rawTheme === "light" || rawTheme === "royal" || rawTheme === "dark"
-          ? rawTheme
-          : "dark";
+      const saved: "dark" | "light" = rawTheme === "light" ? "light" : "dark";
       applyAppTheme(saved);
 
-      const savedDigit = localStorage.getItem("dsp_digit_mode");
-      if (savedDigit === "bn" || savedDigit === "en") {
-        setDigitMode(savedDigit);
-        digitModeRef.current = savedDigit;
-      }
       const savedLang = localStorage.getItem("dsp_ui_lang");
       if (savedLang === "bn" || savedLang === "en") {
         setUiLang(savedLang);
         uiLangRef.current = savedLang;
+        digitModeRef.current = savedLang === "en" ? "en" : "bn";
       }
 
       const savedName = localStorage.getItem("dsp_shop_name");
@@ -451,18 +441,7 @@ export default function ShowroomApp() {
   }, []);
 
   const toggleTheme = () => {
-    if (theme === "light") {
-      let lastDark: "dark" | "obsidian" | "royal" = "dark";
-      try {
-        const stored = localStorage.getItem("dsp_last_dark_theme");
-        if (stored === "obsidian" || stored === "royal" || stored === "dark") {
-          lastDark = stored;
-        }
-      } catch {}
-      applyAppTheme(lastDark);
-    } else {
-      applyAppTheme("light");
-    }
+    applyAppTheme(theme === "light" ? "dark" : "light");
   };
 
   // PWA App Install Handler
@@ -483,19 +462,11 @@ export default function ShowroomApp() {
     }
   };
 
-  const toggleDigitMode = () => {
-    const next = digitMode === "en" ? "bn" : "en";
-    setDigitMode(next);
-    digitModeRef.current = next;
-    try {
-      localStorage.setItem("dsp_digit_mode", next);
-    } catch {}
-  };
-
   const toggleUiLang = () => {
     const next = uiLang === "bn" ? "en" : "bn";
     setUiLang(next);
     uiLangRef.current = next;
+    digitModeRef.current = next === "en" ? "en" : "bn";
     try {
       localStorage.setItem("dsp_ui_lang", next);
     } catch {}
@@ -579,6 +550,8 @@ export default function ShowroomApp() {
   };
 
   const handleTabClick = (tab: "counter" | "due" | "expense" | "cash" | "monthly" | "purchase" | "sync") => {
+    setIsMoreMenuOpen(false);
+    setIsPrefMenuOpen(false);
     if (tab === "counter" || tab === "purchase" || tab === "due" || tab === "expense" || tab === "cash") {
       setActiveTab(tab);
       return;
@@ -609,18 +582,24 @@ export default function ShowroomApp() {
   }, [featureFlags]);
 
   useEffect(() => {
+    uiLangRef.current = uiLang;
+    digitModeRef.current = uiLang === "en" ? "en" : "bn";
     refreshAllData();
     applyMonthlyFilterAndRender();
-  }, [digitMode, uiLang]);
+  }, [uiLang]);
 
-  // Click-outside listener for Preferences dropdown menu
+  // Click-outside listener for Header & Secondary Nav dropdown menus
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (prefMenuRef.current && !prefMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (prefMenuRef.current && !prefMenuRef.current.contains(target)) {
         setIsPrefMenuOpen(false);
       }
+      if (moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setIsMoreMenuOpen(false);
+      }
     };
-    if (isPrefMenuOpen) {
+    if (isPrefMenuOpen || isMoreMenuOpen) {
       document.addEventListener("mousedown", handleClickOutside);
       document.addEventListener("touchstart", handleClickOutside);
     }
@@ -628,7 +607,7 @@ export default function ShowroomApp() {
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("touchstart", handleClickOutside);
     };
-  }, [isPrefMenuOpen]);
+  }, [isPrefMenuOpen, isMoreMenuOpen]);
 
   useEffect(() => {
     // Unregister stale service workers in dev
@@ -890,12 +869,11 @@ export default function ShowroomApp() {
       const curDigits = digitModeRef.current;
       const curLang = uiLangRef.current;
 
-      if (liveTodaySaleRef.current) liveTodaySaleRef.current.textContent = formatCurrency(todaySalesTotal, curDigits);
+      setTodaySalesKpi(Math.round((todaySalesTotal + Number.EPSILON) * 100) / 100);
+      setTodayPurchaseKpi(Math.round((todayPurchaseTotal + Number.EPSILON) * 100) / 100);
       if (tableTotalSaleRef.current) tableTotalSaleRef.current.textContent = formatCurrency(todaySalesTotal, curDigits);
-      if (liveTodayPurchaseRef.current) liveTodayPurchaseRef.current.textContent = formatCurrency(todayPurchaseTotal, curDigits);
       if (liveCustomerCountRef.current) liveCustomerCountRef.current.textContent = formatCustomerCount(sales.length, curDigits, curLang);
 
-      const currentRemainingStock = summaries.length > 0 ? summaries[0].remaining_stock : stockValue;
       setDailySales(summaries.map((r) => ({ date: r.date, total: r.total_sale })));
       // each day's খরচ for the ledger's last column (a day with only expenses gets its own row; stock carries over)
       const expenseByDay = new Map<string, number>();
@@ -913,7 +891,6 @@ export default function ShowroomApp() {
       summaries.forEach((r) => {
         r.total_expense = Math.round(((expenseByDay.get(r.date) || 0) + Number.EPSILON) * 100) / 100;
       });
-      if (liveNetCashRef.current) liveNetCashRef.current.textContent = formatCurrency(currentRemainingStock, curDigits);
       renderMonthlySummaries(summaries);
     } catch (e) {
       console.error("[ePOS] Failed to refresh data:", e);
@@ -959,7 +936,7 @@ export default function ShowroomApp() {
     if (sales.length === 0) {
       todaySalesTableBodyRef.current.innerHTML = `
         <tr>
-          <td colspan="${colCount}" class="text-center py-10">
+          <td colspan="${colCount}" class="text-center py-10 mobile-empty-cell">
             <div class="empty-state-box">
               <div class="empty-state-icon">☀️</div>
               <div class="empty-state-title">${tCur.emptySalesTitle}</div>
@@ -1014,7 +991,7 @@ export default function ShowroomApp() {
       sumAmount += s.amount || 0;
 
       const actionsHtml = `
-        <td class="text-right">
+        <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
           ${perms.canOpen ? `
             <button data-action="edit-meta" data-id="${s.id}" class="btn-table-action mr-1.5" title="${curLang === "en" ? "Add/Edit product & cost" : "পণ্যের নাম ও ক্রয়মূল্য লিখুন"}">
               ✏️
@@ -1024,7 +1001,7 @@ export default function ShowroomApp() {
             🖨️ ${tCur.printSlipBtn}
           </button>
           ${canDelete ? `
-            <button data-action="delete" data-id="${s.id}" class="btn-table-danger" title="মুছুন">
+            <button data-action="delete" data-id="${s.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">
               🗑️
             </button>
           ` : ""}
@@ -1032,27 +1009,28 @@ export default function ShowroomApp() {
       `;
 
       if (isEnhanced) {
+        const productColTitle = showProductCol ? (curLang === "en" ? "Product" : "পণ্যের নাম") : tCur.colDesc;
         let productCellHtml = "";
         if (due) {
-          productCellHtml = `<td class="font-medium text-white">📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})</td>`;
+          productCellHtml = `<td class="font-medium text-white" data-label="${escapeHtml(productColTitle)}">📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})</td>`;
         } else if (meta.productName) {
           const qtyInline = !showQtyCol && meta.quantity > 1
             ? ` <span class="sale-chip-cost">×${formatDigitString(meta.quantity, curDigits)}</span>`
             : "";
-          productCellHtml = `<td class="font-medium text-white">🏷️ ${escapeHtml(meta.productName)}${qtyInline}</td>`;
+          productCellHtml = `<td class="font-medium text-white" data-label="${escapeHtml(productColTitle)}">🏷️ ${escapeHtml(meta.productName)}${qtyInline}</td>`;
         } else {
           const qtyInline = !showQtyCol && meta.quantity > 1
             ? ` <span class="sale-chip-cost">×${formatDigitString(meta.quantity, curDigits)}</span>`
             : "";
-          productCellHtml = `<td class="text-slate-400">${tCur.customerPrefix} #${serialDisplay}${qtyInline}</td>`;
+          productCellHtml = `<td class="text-slate-400" data-label="${escapeHtml(productColTitle)}">${tCur.customerPrefix} #${serialDisplay}${qtyInline}</td>`;
         }
 
         const qtyCellHtml = showQtyCol
-          ? `<td class="font-semibold text-slate-200">${due ? "—" : `${formatDigitString(meta.quantity, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}`}</td>`
+          ? `<td class="font-semibold text-slate-200" data-label="${curLang === "en" ? "Qty (pcs)" : "পরিমাণ (পিস)"}">${due ? "—" : `${formatDigitString(meta.quantity, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}`}</td>`
           : "";
 
         const costCellHtml = showCostCol
-          ? `<td class="font-bold text-amber-300">${!due && meta.costPrice !== null ? formatCurrency(meta.costPrice, curDigits, { decimals: 2 }) : "—"}</td>`
+          ? `<td class="font-bold text-amber-300" data-label="${curLang === "en" ? "Total Cost (৳)" : "মোট ক্রয় (৳)"}">${!due && meta.costPrice !== null ? formatCurrency(meta.costPrice, curDigits, { decimals: 2 }) : "—"}</td>`
           : "";
 
         let profitCellHtml = "";
@@ -1061,54 +1039,35 @@ export default function ShowroomApp() {
           if (p !== null) {
             const sign = p >= 0 ? "+" : "";
             const cls = p >= 0 ? "text-emerald-400" : "text-rose-400";
-            profitCellHtml = `<td class="font-bold ${cls}" data-testid="sale-row-profit">${sign}${formatCurrency(p, curDigits, { decimals: 2 })}</td>`;
+            profitCellHtml = `<td class="font-bold ${cls}" data-label="${curLang === "en" ? "Profit (৳)" : "লাভ (৳)"}" data-testid="sale-row-profit">${sign}${formatCurrency(p, curDigits, { decimals: 2 })}</td>`;
           } else {
-            profitCellHtml = `<td class="text-slate-500">—</td>`;
+            profitCellHtml = `<td class="text-slate-500" data-label="${curLang === "en" ? "Profit (৳)" : "লাভ (৳)"}">—</td>`;
           }
         }
 
         tr.innerHTML = `
-          <td class="font-bold text-amber-400">#${serialDisplay}</td>
-          <td class="text-slate-300">
+          <td class="font-bold text-amber-400" data-label="${escapeHtml(tCur.colSerial)}">#${serialDisplay}</td>
+          <td class="text-slate-300" data-label="${curLang === "en" ? "Date & Time" : "তারিখ ও সময়"}">
             <div class="font-semibold text-slate-200">${dateDisplay}</div>
             <div class="text-xs text-slate-400">${timeDisplay}</div>
           </td>
           ${productCellHtml}
           ${qtyCellHtml}
           ${costCellHtml}
-          <td class="amount-sale">${amountDisplay}</td>
+          <td class="amount-sale" data-label="${escapeHtml(tCur.colSaleAmount)}">${amountDisplay}</td>
           ${profitCellHtml}
           ${actionsHtml}
         `;
       } else {
-        let descHtml = "";
-        if (due) {
-          descHtml = `📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})`;
-        } else {
-          const qtyBadge = meta.quantity > 1 ? ` <span class="sale-chip-cost">×${formatDigitString(meta.quantity, curDigits)}</span>` : "";
-          const mainTitle = meta.productName
-            ? `🏷️ ${escapeHtml(meta.productName)}${qtyBadge}`
-            : `${tCur.customerPrefix} #${serialDisplay}${qtyBadge}`;
-          const chips: string[] = [];
-          if (meta.costPrice !== null && roleCur === "admin") {
-            chips.push(`<span class="sale-chip-cost">${curLang === "en" ? "Cost" : "ক্রয়"}: ${formatCurrency(meta.costPrice, curDigits, { decimals: 2 })}</span>`);
-          }
-          if (roleCur === "admin" && meta.costPrice !== null) {
-            const p = saleProfit(s.amount, meta.costPrice);
-            if (p !== null) {
-              const sign = p >= 0 ? "+" : "";
-              const cls = p >= 0 ? "sale-chip-profit-pos" : "sale-chip-profit-neg";
-              chips.push(`<span class="${cls}" data-testid="sale-row-profit">${curLang === "en" ? "Profit" : "লাভ"}: ${sign}${formatCurrency(p, curDigits, { decimals: 2 })}</span>`);
-            }
-          }
-          descHtml = chips.length > 0 ? `${mainTitle}<div class="sale-meta-chips">${chips.join("")}</div>` : mainTitle;
-        }
+        const descHtml = due
+          ? `📒 ${escapeHtml(dueNameFromNote(s.notes))} (${curLang === "en" ? "Due" : "বাকি"})`
+          : `${tCur.customerPrefix} #${serialDisplay}`;
 
         tr.innerHTML = `
-          <td class="font-bold text-amber-400">#${serialDisplay}</td>
-          <td class="text-slate-300">${timeDisplay}</td>
-          <td class="font-medium text-white">${descHtml}</td>
-          <td class="amount-sale">${amountDisplay}</td>
+          <td class="font-bold text-amber-400" data-label="${escapeHtml(tCur.colSerial)}">#${serialDisplay}</td>
+          <td class="text-slate-300" data-label="${escapeHtml(tCur.colTime)}">${timeDisplay}</td>
+          <td class="font-medium text-white" data-label="${escapeHtml(tCur.colDesc)}">${descHtml}</td>
+          <td class="amount-sale" data-label="${escapeHtml(tCur.colSaleAmount)}">${amountDisplay}</td>
           ${actionsHtml}
         `;
       }
@@ -1413,7 +1372,7 @@ export default function ShowroomApp() {
 
     let csv = curLang === "en"
       ? "Date,Opening Stock (BDT),Purchases (BDT),Total Stock (BDT),Sales (BDT),Remaining Stock (BDT),Customer Count,Expenses (BDT)\r\n"
-      : "তারিখ,শুরুর স্টক (টাকা),মাল ক্রয় (টাকা),মোট স্টক (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা,খরচ (টাকা)\r\n";
+      : "তারিখ,শুরুর স্টক (টাকা),পণ্য ক্রয় (টাকা),মোট স্টক (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা,খরচ (টাকা)\r\n";
 
     rows.forEach((r) => {
       totalPurch += r.total_purchase;
@@ -1497,11 +1456,11 @@ export default function ShowroomApp() {
     if (purchases.length === 0) {
       purchasesTableBodyRef.current.innerHTML = `
         <tr>
-          <td colspan="${isItemized ? 9 : 4}" class="text-center py-10">
+          <td colspan="${isItemized ? 9 : 5}" class="text-center py-10 mobile-empty-cell">
             <div class="empty-state-box">
               <div class="empty-state-icon">📦</div>
               <div class="empty-state-title">${tCur.noPurchasesToday}</div>
-              <p class="empty-state-desc">${curLang === "en" ? "Enter daily stock purchase above to maintain accurate inventory records." : "দোকানের নতুন মালামাল ক্রয়ের টাকা ও চালান ওপরে এন্ট্রি করুন, এটি স্বয়ংক্রিয়ভাবে স্টক শিটে যুক্ত হবে।"}</p>
+              <p class="empty-state-desc">${curLang === "en" ? "Enter daily stock purchase above to maintain accurate inventory records." : "দোকানের নতুন পণ্য ক্রয়ের টাকা ও চালান ওপরে এন্ট্রি করুন, এটি স্বয়ংক্রিয়ভাবে স্টক শিটে যুক্ত হবে।"}</p>
             </div>
           </td>
         </tr>
@@ -1519,14 +1478,19 @@ export default function ShowroomApp() {
     let sumSale = 0;
     let hasSaleTotal = false;
 
-    purchases.forEach((p) => {
+    const orderedPurchases = [...purchases].reverse();
+    orderedPurchases.forEach((p, idx) => {
       const tr = document.createElement("tr");
+      const serialNum = orderedPurchases.length - idx;
+      const serialDisplay = formatDigitString(serialNum, curDigits);
+      const dateDisplay = formatLedgerDate(p.date, curDigits);
       const timeDisplay = formatDigitString(p.time, curDigits);
       const amountDisplay = formatCurrency(p.amount, curDigits, { decimals: 2 });
       const pm = parsePurchaseMeta(p.notes, p.amount);
 
+      sumCost += p.amount || 0;
+
       if (isItemized) {
-        const dateDisplay = formatLedgerDate(p.date, curDigits);
         const productDisplay = pm.productName
           ? `🏷️ ${escapeHtml(pm.productName)}`
           : escapeHtml(p.notes || tCur.defaultPurchaseNote);
@@ -1537,58 +1501,45 @@ export default function ShowroomApp() {
         const supplierDisplay = pm.supplier ? escapeHtml(pm.supplier) : "—";
 
         sumQty += pm.qty || 0;
-        sumCost += p.amount || 0;
         if (pm.totalSalePrice !== null) {
           sumSale += pm.totalSalePrice;
           hasSaleTotal = true;
         }
 
         tr.innerHTML = `
-          <td class="text-slate-300">
+          <td class="text-slate-300" data-label="${curLang === "en" ? "Date & Time" : "তারিখ ও সময়"}">
             <div class="font-semibold text-slate-200">${dateDisplay}</div>
             <div class="text-xs text-slate-400">${timeDisplay}</div>
           </td>
-          <td class="font-medium text-white">${productDisplay}</td>
-          <td class="font-semibold text-slate-200">${qtyDisplay}</td>
-          <td class="font-bold text-amber-300">${unitCostDisplay}</td>
-          <td class="amount-purchase">${amountDisplay}</td>
-          <td class="font-bold text-emerald-300">${unitSaleDisplay}</td>
-          <td class="font-bold text-emerald-400">${totalSaleDisplay}</td>
-          <td class="text-slate-300">${supplierDisplay}</td>
-          <td class="text-right">
+          <td class="font-medium text-white" data-label="${curLang === "en" ? "Product" : "পণ্যের নাম"}">${productDisplay}</td>
+          <td class="font-semibold text-slate-200" data-label="${curLang === "en" ? "Qty (pcs)" : "পরিমাণ (পিস)"}">${qtyDisplay}</td>
+          <td class="font-bold text-amber-300" data-label="${curLang === "en" ? "Unit Cost (৳)" : "প্রতি পিস ক্রয় (৳)"}">${unitCostDisplay}</td>
+          <td class="amount-purchase" data-label="${curLang === "en" ? "Total Cost (৳)" : "মোট ক্রয় (৳)"}">${amountDisplay}</td>
+          <td class="font-bold text-emerald-300" data-label="${curLang === "en" ? "Unit Sale (৳)" : "প্রতি পিস বিক্রয় (৳)"}">${unitSaleDisplay}</td>
+          <td class="font-bold text-emerald-400" data-label="${curLang === "en" ? "Total Sale (৳)" : "মোট বিক্রয় (৳)"}">${totalSaleDisplay}</td>
+          <td class="text-slate-300" data-label="${curLang === "en" ? "Company" : "কোম্পানির নাম"}">${supplierDisplay}</td>
+          <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
             ${canDelete ? `
-              <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="মুছুন">🗑️</button>
+              <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
             ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
           </td>
         `;
       } else {
-        let notesDisplay = "";
-        if (pm.productName) {
-          const chips: string[] = [];
-          if (pm.qty !== null && pm.unitCost !== null) {
-            chips.push(`<span class="sale-chip-cost">${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"} × ${formatCurrency(pm.unitCost, curDigits, { decimals: 2 })}</span>`);
-          } else if (pm.qty !== null) {
-            chips.push(`<span class="sale-chip-cost">${formatDigitString(pm.qty, curDigits)} ${curLang === "en" ? "pcs" : "পিস"}</span>`);
-          }
-          if (pm.unitSalePrice !== null) {
-            const saleTotalTxt = pm.totalSalePrice !== null ? ` (${curLang === "en" ? "Total" : "মোট"} ${formatCurrency(pm.totalSalePrice, curDigits, { decimals: 2 })})` : "";
-            chips.push(`<span class="sale-chip-profit-pos">${curLang === "en" ? "Sale" : "বিক্রয়"}: ${formatCurrency(pm.unitSalePrice, curDigits, { decimals: 2 })}/${curLang === "en" ? "pc" : "পিস"}${saleTotalTxt}</span>`);
-          }
-          if (pm.supplier) {
-            chips.push(`<span class="sale-chip-cost">🏢 ${escapeHtml(pm.supplier)}</span>`);
-          }
-          notesDisplay = `🏷️ ${escapeHtml(pm.productName)}${chips.length ? `<div class="sale-meta-chips">${chips.join("")}</div>` : ""}`;
-        } else {
-          notesDisplay = escapeHtml(p.notes || tCur.defaultPurchaseNote);
-        }
+        const cleanDesc = pm.productName
+          ? escapeHtml(pm.supplier || tCur.defaultPurchaseNote)
+          : escapeHtml(p.notes || tCur.defaultPurchaseNote);
 
         tr.innerHTML = `
-          <td class="text-slate-300">${timeDisplay}</td>
-          <td class="font-medium text-white">${notesDisplay}</td>
-          <td class="amount-purchase">${amountDisplay}</td>
-          <td class="text-right">
+          <td class="font-bold text-blue-400" data-label="${escapeHtml(tCur.colSerial)}">#${serialDisplay}</td>
+          <td class="text-slate-300" data-label="${curLang === "en" ? "Date & Time" : "তারিখ ও সময়"}">
+            <div class="font-semibold text-slate-200">${dateDisplay}</div>
+            <div class="text-xs text-slate-400">${timeDisplay}</div>
+          </td>
+          <td class="font-medium text-white" data-label="${escapeHtml(tCur.colDesc)}">${cleanDesc}</td>
+          <td class="amount-purchase" data-label="${curLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}">${amountDisplay}</td>
+          <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
             ${canDelete ? `
-              <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="মুছুন">🗑️</button>
+              <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
             ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
           </td>
         `;
@@ -2160,7 +2111,7 @@ export default function ShowroomApp() {
 
       await refreshAllData();
       syncEngine.triggerSync();
-      showToast("আজকের মাল ক্রয় সফলভাবে যুক্ত হয়েছে!", "success");
+      showToast("আজকের পণ্য ক্রয় সফলভাবে যুক্ত হয়েছে!", "success");
     } catch (err: any) {
       showToast("ক্রয় সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
     } finally {
@@ -2229,15 +2180,15 @@ export default function ShowroomApp() {
 
     if (action === "delete") {
       if (userRoleRef.current !== "admin") {
-        showToast(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "মাল ক্রয় মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে।", "error");
+        showToast(uiLang === "en" ? "Delete is restricted to Admin. Please unlock Admin mode." : "পণ্য ক্রয় মোছার অনুমতি কেবল অ্যাডমিন/মালিকের রয়েছে।", "error");
         return;
       }
       const pRecord = todayPurchasesCacheRef.current.find((r) => r.id === recordId);
       const amtDisplay = pRecord ? formatCurrency(pRecord.amount, digitModeRef.current, { decimals: 2 }) : "";
       const noteText = pRecord?.notes || translations[uiLang].defaultPurchaseNote;
       const summary = pRecord
-        ? (uiLang === "en" ? `Purchase: ${noteText} (${amtDisplay})` : `মাল ক্রয় এন্ট্রি: ${noteText} (${amtDisplay})`)
-        : (uiLang === "en" ? "Selected purchase entry" : "নির্বাচিত মাল ক্রয়ের এন্ট্রি");
+        ? (uiLang === "en" ? `Purchase: ${noteText} (${amtDisplay})` : `পণ্য ক্রয় এন্ট্রি: ${noteText} (${amtDisplay})`)
+        : (uiLang === "en" ? "Selected purchase entry" : "নির্বাচিত পণ্য ক্রয়ের এন্ট্রি");
       setDeletePinInput("");
       setDeletePinError("");
       setPendingDeleteAction({ type: "purchase", recordId, summary });
@@ -2282,6 +2233,8 @@ export default function ShowroomApp() {
         }
         todaySalesCacheRef.current = [];
         todayPurchasesCacheRef.current = [];
+        setTodaySalesKpi(0);
+        setTodayPurchaseKpi(0);
         setOpeningStock(0);
         setOpeningStockCost(0);
         setOpeningStockItems([]);
@@ -2592,7 +2545,7 @@ export default function ShowroomApp() {
       type: "clear_all",
       summary: uiLang === "en"
         ? "ALL sales, purchases, expenses & Google Sheet data (Full System Reset). The Due Ledger and the Cash Summary (opening cash, receivables, cash taken out) are kept."
-        : "সমস্ত বিক্রি, মাল ক্রয়, খরচ ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট)। বাকি খাতা ও ক্যাশ সামারী (শুরুর ক্যাশ, পাওনা, বের হওয়া টাকা) মুছবে না — সুরক্ষিত থাকবে।",
+        : "সমস্ত বিক্রি, পণ্য ক্রয়, খরচ ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট)। বাকি খাতা ও ক্যাশ সামারী (শুরুর ক্যাশ, পাওনা, বের হওয়া টাকা) মুছবে না — সুরক্ষিত থাকবে।",
     });
   };
 
@@ -2692,10 +2645,6 @@ export default function ShowroomApp() {
       )}
     </div>
   );
-  // basic cards: sales, purchase, expense, today's cash; the extra ones (cash box, opening stock, remaining stock, baki) only when shown
-  const showExtraCards = showHomeExtraCards();
-  const kpiCount = showExtraCards ? 7 + (dueOn ? 1 : 0) : 4;
-
   return (
     <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100">
       <div className="toast-stack" role="status" aria-live="polite">
@@ -2720,260 +2669,8 @@ export default function ShowroomApp() {
             </div>
           </div>
 
-          {/* Dedicated Two Separate Role Tabs (Manager & Admin) + Logout */}
-          <div className="header-role-tabs">
-            <button
-              type="button"
-              onClick={() => {
-                if (userRole !== "manager") {
-                  openLoginModal("manager");
-                }
-              }}
-              className={`header-role-tab ${userRole === "manager" ? "active-manager" : ""}`}
-              title={userRole === "manager" ? (uiLang === "en" ? "Manager Logged In" : "ম্যানেজার লগইন করা আছে") : (uiLang === "en" ? "Click to login as Manager" : "ম্যানেজার পাসওয়ার্ড দিয়ে লগইন করুন")}
-            >
-              <span>👤</span>
-              <span>{uiLang === "en" ? "Manager" : "ম্যানেজার"}</span>
-              {userRole === "manager" && <span style={{ fontSize: "10px" }}>✓</span>}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (userRole !== "admin") {
-                  openLoginModal("admin");
-                }
-              }}
-              className={`header-role-tab ${userRole === "admin" ? "active-admin" : ""}`}
-              title={userRole === "admin" ? (uiLang === "en" ? "Admin Logged In" : "অ্যাডমিন লগইন করা আছে") : (uiLang === "en" ? "Click to login as Admin" : "অ্যাডমিন পাসওয়ার্ড দিয়ে লগইন করুন")}
-            >
-              <span>👑</span>
-              <span>{uiLang === "en" ? "Admin" : "অ্যাডমিন"}</span>
-              {userRole === "admin" && <span style={{ fontSize: "10px" }}>✓</span>}
-            </button>
-            {userRole !== "guest" ? (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="header-role-logout"
-                title={uiLang === "en" ? "Logout and lock all entry fields" : "লগআউট করুন ও সব হিসাবের ঘর লক করুন"}
-              >
-                <span>🚪</span>
-                <span>{uiLang === "en" ? "Logout" : "লগআউট"}</span>
-              </button>
-            ) : (
-              <span className="header-role-status-locked" title={uiLang === "en" ? "Not logged in — entries locked" : "লগইন করা নেই — সব ঘর লক"}>
-                🔒 {uiLang === "en" ? "Locked" : "লক"}
-              </span>
-            )}
-          </div>
-
+          {/* Right Controls: Sync Pill + Unified Menu Dropdown (Account, 2 Themes, Language, Digits, Device) */}
           <div className="header-actions">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="btn-theme-toggle cursor-pointer"
-              title="মোড পরিবর্তন করুন (লাইট / ডার্ক)"
-            >
-              {theme !== "light" ? (
-                <span>☀️ <span className="theme-toggle-text">{t.lightMode}</span></span>
-              ) : (
-                <span>🌙 <span className="theme-toggle-text">{t.darkMode}</span></span>
-              )}
-            </button>
-
-            {/* Preferences Dropdown: Language, Numbers & Device Settings */}
-            <div ref={prefMenuRef} className="pref-dropdown-container">
-              <button
-                type="button"
-                onClick={() => setIsPrefMenuOpen(!isPrefMenuOpen)}
-                className="btn-header-pill cursor-pointer"
-                style={{
-                  borderColor: isPrefMenuOpen ? "#3b82f6" : undefined,
-                  background: isPrefMenuOpen ? "rgba(59, 130, 246, 0.15)" : undefined,
-                  color: isPrefMenuOpen ? "#60a5fa" : undefined,
-                }}
-                title={uiLang === "en" ? "Language, Numbers & Device Settings" : "ভাষা, সংখ্যা ও ডিভাইস সেটিংস"}
-              >
-                <span>🌐 {uiLang === "bn" ? "বাং" : "EN"}<span className="desktop-only"> ({digitMode === "en" ? "123" : "১২৩"})</span> ▾</span>
-              </button>
-
-              {isPrefMenuOpen && (
-                <div className="pref-dropdown-menu">
-                  <div className="pref-dropdown-header">
-                    <span>⚙️ {uiLang === "en" ? "Display & Device Settings" : "ডিসপ্লে ও ডিভাইস সেটিংস"}</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsPrefMenuOpen(false)}
-                      className="pref-close-btn"
-                    >
-                      ✕
-                    </button>
-                  </div>
-
-                  {/* Theme Picker (4 International Themes) */}
-                  <div className="pref-item">
-                    <span className="pref-item-label">🎨 {uiLang === "en" ? "App Theme" : "অ্যাপের থিম পছন্দ করুন"}</span>
-                    <div className="pref-theme-grid">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          applyAppTheme("dark");
-                          setIsPrefMenuOpen(false);
-                        }}
-                        className={`pref-theme-card ${theme === "dark" ? "active" : ""}`}
-                      >
-                        <span className="theme-dot" style={{ background: "linear-gradient(135deg, #10b981, #3b82f6)" }}></span>
-                        <span>{uiLang === "en" ? "DSP Neon" : "নিওন ডার্ক"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          applyAppTheme("obsidian");
-                          setIsPrefMenuOpen(false);
-                        }}
-                        className={`pref-theme-card ${theme === "obsidian" ? "active" : ""}`}
-                      >
-                        <span className="theme-dot" style={{ background: "#090b10", borderColor: "#10b981" }}></span>
-                        <span>{uiLang === "en" ? "Fintech Pro" : "ফিনটেক প্রো"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          applyAppTheme("light");
-                          setIsPrefMenuOpen(false);
-                        }}
-                        className={`pref-theme-card ${theme === "light" ? "active" : ""}`}
-                      >
-                        <span className="theme-dot" style={{ background: "#ffffff", borderColor: "#0f172a" }}></span>
-                        <span>{uiLang === "en" ? "Daylight" : "ডে-লাইট"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          applyAppTheme("royal");
-                          setIsPrefMenuOpen(false);
-                        }}
-                        className={`pref-theme-card ${theme === "royal" ? "active" : ""}`}
-                      >
-                        <span className="theme-dot" style={{ background: "linear-gradient(135deg, #070b17, #eab308)" }}></span>
-                        <span>{uiLang === "en" ? "Royal Gold" : "রয়্যাল গোল্ড"}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* UI Language */}
-                  <div className="pref-item">
-                    <span className="pref-item-label">🌐 {uiLang === "en" ? "App Language" : "অ্যাপের ভাষা"}</span>
-                    <div className="pref-pill-group">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUiLang("bn");
-                          try {
-                            localStorage.setItem("dsp_ui_lang", "bn");
-                          } catch {}
-                          uiLangRef.current = "bn";
-                          setIsPrefMenuOpen(false);
-                        }}
-                        className={`pref-pill-option ${uiLang === "bn" ? "active" : ""}`}
-                      >
-                        বাংলা
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUiLang("en");
-                          try {
-                            localStorage.setItem("dsp_ui_lang", "en");
-                          } catch {}
-                          uiLangRef.current = "en";
-                          setIsPrefMenuOpen(false);
-                        }}
-                        className={`pref-pill-option ${uiLang === "en" ? "active" : ""}`}
-                      >
-                        English
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Digit Mode */}
-                  <div className="pref-item">
-                    <span className="pref-item-label">🔢 {uiLang === "en" ? "Number Format" : "সংখ্যার ফরম্যাট"}</span>
-                    <div className="pref-pill-group">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDigitMode("bn");
-                          try {
-                            localStorage.setItem("dsp_digit_mode", "bn");
-                          } catch {}
-                          digitModeRef.current = "bn";
-                          setIsPrefMenuOpen(false);
-                        }}
-                        className={`pref-pill-option ${digitMode === "bn" ? "active" : ""}`}
-                      >
-                        ১২৩৪৫ (বাংলা)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDigitMode("en");
-                          try {
-                            localStorage.setItem("dsp_digit_mode", "en");
-                          } catch {}
-                          digitModeRef.current = "en";
-                          setIsPrefMenuOpen(false);
-                        }}
-                        className={`pref-pill-option ${digitMode === "en" ? "active" : ""}`}
-                      >
-                        12345 (English)
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Hardware Printer */}
-                  <div className="pref-item" style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "0.5rem" }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleConnectPrinter();
-                        setIsPrefMenuOpen(false);
-                      }}
-                      className="pref-printer-btn"
-                      style={isPrinterConnected ? { borderColor: "#10b981", color: "#34d399", background: "rgba(16,185,129,0.15)" } : undefined}
-                    >
-                      <span>{isPrinterConnected ? "🟢" : "🔌"}</span>
-                      <span>
-                        {isPrinterConnected
-                          ? (uiLang === "en" ? "Printer Connected" : "প্রিন্টার সংযুক্ত আছে")
-                          : (uiLang === "en" ? "Connect Hardware Printer" : "ক্যাশ কাউন্টারে প্রিন্টার যুক্ত করুন")}
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* PWA App Install on Mobile / POS */}
-                  <div className="pref-item" style={{ borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "0.5rem" }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsPrefMenuOpen(false);
-                        handleInstallClick();
-                      }}
-                      className="pref-printer-btn"
-                      style={{ borderColor: "#3b82f6", color: "#60a5fa", background: "rgba(59,130,246,0.12)" }}
-                    >
-                      <span>📲</span>
-                      <span>
-                        {isStandaloneApp
-                          ? (uiLang === "en" ? "✓ App Installed" : "✓ অ্যাপ ইনস্টলড")
-                          : (uiLang === "en" ? "Install App on Phone/POS" : "মোবাইল/মেশিনে অ্যাপ ইনস্টল")}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
             <div
               ref={syncPillRef}
               className="sync-status-pill cursor-pointer"
@@ -2988,181 +2685,321 @@ export default function ShowroomApp() {
                   : (uiLang === "en" ? "⚙️ Set Sheet" : "⚙️ শিট সেট")}
               </span>
             </div>
+
+            <div ref={prefMenuRef} className="pref-dropdown-container">
+              <button
+                type="button"
+                data-testid="header-menu-btn"
+                onClick={() => setIsPrefMenuOpen(!isPrefMenuOpen)}
+                className="btn-header-pill cursor-pointer"
+                style={{
+                  borderColor: isPrefMenuOpen ? "#3b82f6" : undefined,
+                  background: isPrefMenuOpen ? "rgba(59, 130, 246, 0.14)" : undefined,
+                  color: isPrefMenuOpen ? "#60a5fa" : undefined,
+                }}
+                title={uiLang === "en" ? "Account, Theme & App Settings" : "অ্যাকাউন্ট, থিম ও সেটিংস মেনু"}
+              >
+                <span>
+                  {userRole === "admin" ? "👑" : userRole === "manager" ? "👤" : "🔒"}{" "}
+                  {userRole === "admin"
+                    ? (uiLang === "en" ? "Admin" : "অ্যাডমিন")
+                    : userRole === "manager"
+                      ? (uiLang === "en" ? "Manager" : "ম্যানেজার")
+                      : (uiLang === "en" ? "Menu" : "মেনু")}{" "}
+                  ▾
+                </span>
+              </button>
+
+              {isPrefMenuOpen && (
+                <div className="pref-dropdown-menu" data-testid="header-menu-dropdown">
+                  <div className="pref-dropdown-header">
+                    <span>⚙️ {uiLang === "en" ? "Account & Settings" : "অ্যাকাউন্ট ও সেটিংস"}</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsPrefMenuOpen(false)}
+                      className="pref-close-btn"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  {/* Account / Role Login & Logout */}
+                  <div className="pref-item">
+                    <span className="pref-item-label">🔐 {uiLang === "en" ? "Account & Role" : "লগইন ও অ্যাকাউন্ট"}</span>
+                    <div className="header-menu-role-row">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPrefMenuOpen(false);
+                          if (userRole !== "manager") openLoginModal("manager");
+                        }}
+                        className={`header-role-tab ${userRole === "manager" ? "active-manager" : ""}`}
+                      >
+                        <span>👤</span>
+                        <span>{uiLang === "en" ? "Manager" : "ম্যানেজার"}</span>
+                        {userRole === "manager" && <span style={{ fontSize: "10px" }}>✓</span>}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPrefMenuOpen(false);
+                          if (userRole !== "admin") openLoginModal("admin");
+                        }}
+                        className={`header-role-tab ${userRole === "admin" ? "active-admin" : ""}`}
+                      >
+                        <span>👑</span>
+                        <span>{uiLang === "en" ? "Admin" : "অ্যাডমিন"}</span>
+                        {userRole === "admin" && <span style={{ fontSize: "10px" }}>✓</span>}
+                      </button>
+                    </div>
+                    {userRole !== "guest" ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPrefMenuOpen(false);
+                          handleLogout();
+                        }}
+                        className="header-role-logout w-full justify-center"
+                      >
+                        <span>🚪</span>
+                        <span>{uiLang === "en" ? "Logout" : "লগআউট"}</span>
+                      </button>
+                    ) : (
+                      <span className="header-role-status-locked w-full justify-center">
+                        🔒 {uiLang === "en" ? "Locked — login to enter data" : "লক — এন্ট্রি করতে লগইন করুন"}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Theme Mode (Strictly 2 Formal Modes: Dark & Light) */}
+                  <div className="pref-item">
+                    <span className="pref-item-label">🎨 {uiLang === "en" ? "Theme Mode" : "থিম মোড"}</span>
+                    <div className="pref-pill-group">
+                      <button
+                        type="button"
+                        data-testid="theme-opt-dark"
+                        onClick={() => {
+                          applyAppTheme("dark");
+                          setIsPrefMenuOpen(false);
+                        }}
+                        className={`pref-pill-option ${theme !== "light" ? "active" : ""}`}
+                      >
+                        🌙 {uiLang === "en" ? "Dark" : "ডার্ক মোড"}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="theme-opt-light"
+                        onClick={() => {
+                          applyAppTheme("light");
+                          setIsPrefMenuOpen(false);
+                        }}
+                        className={`pref-pill-option ${theme === "light" ? "active" : ""}`}
+                      >
+                        ☀️ {uiLang === "en" ? "Light" : "লাইট মোড"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* UI Language (Unified: Bangla switches all text & numbers to বাংলা, English switches all to English) */}
+                  <div className="pref-item">
+                    <span className="pref-item-label">🌐 {uiLang === "en" ? "Language" : "ভাষা"}</span>
+                    <div className="pref-pill-group">
+                      <button
+                        type="button"
+                        data-testid="lang-opt-bn"
+                        onClick={() => {
+                          setUiLang("bn");
+                          try {
+                            localStorage.setItem("dsp_ui_lang", "bn");
+                          } catch {}
+                          uiLangRef.current = "bn";
+                          digitModeRef.current = "bn";
+                          setIsPrefMenuOpen(false);
+                        }}
+                        className={`pref-pill-option ${uiLang === "bn" ? "active" : ""}`}
+                      >
+                        বাংলা
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="lang-opt-en"
+                        onClick={() => {
+                          setUiLang("en");
+                          try {
+                            localStorage.setItem("dsp_ui_lang", "en");
+                          } catch {}
+                          uiLangRef.current = "en";
+                          digitModeRef.current = "en";
+                          setIsPrefMenuOpen(false);
+                        }}
+                        className={`pref-pill-option ${uiLang === "en" ? "active" : ""}`}
+                      >
+                        English
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Hardware Printer */}
+                  <div className="pref-item" style={{ borderTop: "1px solid var(--border-color)", paddingTop: "0.6rem" }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleConnectPrinter();
+                        setIsPrefMenuOpen(false);
+                      }}
+                      className="pref-printer-btn"
+                      style={isPrinterConnected ? { borderColor: "#10b981", color: "#34d399", background: "rgba(16,185,129,0.12)" } : undefined}
+                    >
+                      <span>{isPrinterConnected ? "🟢" : "🔌"}</span>
+                      <span>
+                        {isPrinterConnected
+                          ? (uiLang === "en" ? "Printer Connected" : "প্রিন্টার সংযুক্ত আছে")
+                          : (uiLang === "en" ? "Connect Hardware Printer" : "ক্যাশ কাউন্টারে প্রিন্টার যুক্ত করুন")}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* PWA App Install on Mobile / POS */}
+                  <div className="pref-item">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsPrefMenuOpen(false);
+                        handleInstallClick();
+                      }}
+                      className="pref-printer-btn"
+                      style={{ borderColor: "#3b82f6", color: "#60a5fa", background: "rgba(59,130,246,0.1)" }}
+                    >
+                      <span>📲</span>
+                      <span>
+                        {isStandaloneApp
+                          ? (uiLang === "en" ? "✓ App Installed" : "✓ অ্যাপ ইনস্টলড")
+                          : (uiLang === "en" ? "Install App on Phone/POS" : "মোবাইল/মেশিনে অ্যাপ ইনস্টল")}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
 
-      {/* TOP LIVE KPI DASHBOARD CARDS */}
-      <div className="kpi-section">
-        <div className={`kpi-grid${kpiCount === 3 || kpiCount > 4 ? ` kpi-grid-${kpiCount}` : ""}`}>
-          <div className="kpi-card kpi-card-emerald">
-            <div className="kpi-label">{t.kpiSales}</div>
-            <div ref={liveTodaySaleRef} className="kpi-value kpi-value-emerald">
-              {formatCurrency(0, digitMode)}
-            </div>
-          </div>
+      {/* NAVIGATION TABS: 3 Primary Tabs (Counter, Expense, Purchase) + Secondary Dropdown */}
+      {(() => {
+        const secondaryMeta: Record<string, { icon: string; labelBn: string; labelEn: string }> = {
+          cash: { icon: "👛", labelBn: "ক্যাশ", labelEn: "Cash" },
+          monthly: { icon: "📊", labelBn: t.tabMonthlyShort, labelEn: t.tabMonthlyShort },
+          sync: { icon: "⚙️", labelBn: t.tabSyncShort, labelEn: t.tabSyncShort },
+          due: { icon: "📒", labelBn: "বাকি", labelEn: "Due" },
+        };
+        const activeSec = secondaryMeta[activeTab];
+        const isSecondaryTab = Boolean(activeSec);
+        return (
+          <nav className="tab-nav">
+            <div className="tab-nav-inner">
+              <button
+                type="button"
+                onClick={() => handleTabClick("counter")}
+                className={`tab-btn ${activeTab === "counter" ? "tab-btn-active" : ""}`}
+              >
+                <span className="tab-icon">⚡</span>
+                <span className="desktop-only">{t.tabCounter}</span>
+                <span className="mobile-only">{t.tabCounterShort}</span>
+              </button>
+              {featureFlags.addon_expense && (
+                <button
+                  type="button"
+                  onClick={() => handleTabClick("expense")}
+                  className={`tab-btn ${activeTab === "expense" ? "tab-btn-active" : ""}`}
+                >
+                  <span className="tab-icon">💸</span>
+                  <span className="desktop-only">{uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</span>
+                  <span className="mobile-only">{uiLang === "en" ? "Expense" : "খরচ"}</span>
+                </button>
+              )}
+              {featureFlags.purchase_tab && (
+                <button
+                  type="button"
+                  onClick={() => handleTabClick("purchase")}
+                  className={`tab-btn ${activeTab === "purchase" ? "tab-btn-active" : ""}`}
+                >
+                  <span className="tab-icon">📦</span>
+                  <span className="desktop-only">{t.tabPurchase}</span>
+                  <span className="mobile-only">{t.tabPurchaseShort}</span>
+                </button>
+              )}
 
-          <div className="kpi-card kpi-card-blue">
-            <div className="kpi-label">{t.kpiPurchase}</div>
-            <div ref={liveTodayPurchaseRef} className="kpi-value kpi-value-blue">
-              {formatCurrency(0, digitMode)}
-            </div>
-          </div>
+              <div ref={moreMenuRef} className="tab-more-wrap">
+                <button
+                  type="button"
+                  data-testid="nav-more-btn"
+                  onClick={() => setIsMoreMenuOpen((v) => !v)}
+                  className={`tab-more-trigger ${isSecondaryTab ? "tab-btn-active" : ""}`}
+                >
+                  <span className="tab-icon">{activeSec ? activeSec.icon : "📂"}</span>
+                  <span>
+                    {activeSec
+                      ? (uiLang === "en" ? activeSec.labelEn : activeSec.labelBn)
+                      : (uiLang === "en" ? "More" : "আরও")}{" "}
+                    ▾
+                  </span>
+                </button>
 
-          {/* Daily Expense: today's total expense (always shown) */}
-          {featureFlags.addon_expense && (
-            <div className="kpi-card kpi-card-orange" data-testid="kpi-today-expense">
-              <div className="kpi-label">{uiLang === "en" ? "Today's Expense" : "আজকের মোট খরচ"}</div>
-              <div className="kpi-value kpi-value-orange">{formatCurrency(todayExpenseTotal, digitMode)}</div>
-            </div>
-          )}
-
-          {/* আজকের ক্যাশ (+ আজকের হ্যান্ড ক্যাশ): always shown */}
-          {featureFlags.addon_expense && (
-            <div className="kpi-card kpi-card-teal" data-testid="kpi-today-cash">
-              <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
-              <div className="kpi-value kpi-value-teal">{formatCurrency(todayNet, digitMode)}</div>
-              <div className="kpi-sub kpi-sub-teal" data-testid="kpi-drawer-cash">
-                {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}: {formatCurrency(todayHandCash, digitMode)}
-              </div>
-            </div>
-          )}
-
-          {/* the other homepage cards are hidden for now (their numbers are still calculated): SHOW_HOME_EXTRA_CARDS */}
-          {showExtraCards && (
-            <>
-            {/* one box: শুরুর ক্যাশ with হ্যান্ড ক্যাশ (running balance) underneath — never reset at day end */}
-            <div className="kpi-card kpi-card-amber" data-testid="kpi-cash-box">
-              <div className="kpi-label">{uiLang === "en" ? "Shop Opening Cash" : "দোকান শুরুর ক্যাশ"}</div>
-              <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view">
-                {openingId || receivableTotal > 0 ? formatCurrency(totalOpening, digitMode) : (uiLang === "en" ? "not set" : "দেওয়া হয়নি")}
-              </div>
-              <div className="kpi-sub kpi-sub-teal" data-testid="kpi-hand-cash">
-                {uiLang === "en" ? "Opening Hand Cash" : "দোকান শুরুর হ্যান্ড ক্যাশ"}: {formatCurrency(openingHandCash, digitMode)}
-              </div>
-            </div>
-
-            {/* opening stock (MRP) — set in the monthly tab; remaining stock = opening + purchases − sales, never reset at day end */}
-            <div className="kpi-card kpi-card-blue" data-testid="kpi-opening-stock">
-              <div className="kpi-label">{uiLang === "en" ? "Opening Stock (MRP)" : "শুরুর স্টক MRP"}</div>
-              <div className="kpi-value kpi-value-blue">{formatCurrency(openingStock, digitMode)}</div>
-            </div>
-
-            <div className="kpi-card kpi-card-purple">
-              <div className="kpi-label">{t.kpiSpeed}</div>
-              <div ref={liveNetCashRef} className="kpi-value kpi-value-purple">
-                {formatCurrency(0, digitMode)}
-              </div>
-            </div>
-
-            {/* 5th card: today's credit (বাকি) sales — only for shops with the Due Ledger add-on */}
-            {featureFlags.addon_due_ledger && (() => {
-              const today = dbManager.getTodayDateString();
-              const todayDues = dueEntries.filter((d) => d.date === today);
-              const total = todayDues.reduce((sum, d) => sum + d.amount, 0);
-              // baki collected today (any due, old or new): payments stamped with today's date
-              const collected = dueEntries.reduce(
-                (sum, d) => sum + d.payments.filter((p) => p.at.startsWith(today)).reduce((x, p) => x + p.amount, 0),
-                0
-              );
-              return (
-                <div className="kpi-card kpi-card-rose" data-testid="kpi-today-due">
-                  <div className="kpi-label">{uiLang === "en" ? "Today's Credit Sales" : "আজকের বাকি বিক্রি"}</div>
-                  <div className="kpi-value kpi-value-rose">{formatCurrency(total, digitMode)}</div>
-                  <div className="kpi-sub kpi-sub-green" data-testid="kpi-today-collected">
-                    {uiLang === "en" ? "Collected today" : "আজ আদায়"}: {formatCurrency(collected, digitMode)}
-                  </div>
+                <div
+                  data-testid="nav-more-menu"
+                  data-open={isMoreMenuOpen ? "true" : "false"}
+                  aria-hidden={!isMoreMenuOpen}
+                  className={`tab-more-menu ${isMoreMenuOpen ? "tab-more-menu-open" : ""}`}
+                >
+                  {featureFlags.addon_expense && (
+                    <button
+                      type="button"
+                      onClick={() => handleTabClick("cash")}
+                      className={`tab-btn tab-more-item ${activeTab === "cash" ? "tab-btn-active" : ""}`}
+                    >
+                      <span className="tab-icon">👛</span>
+                      <span>{uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</span>
+                    </button>
+                  )}
+                  {featureFlags.monthly_tab && (
+                    <button
+                      type="button"
+                      onClick={() => handleTabClick("monthly")}
+                      className={`tab-btn tab-more-item ${activeTab === "monthly" ? "tab-btn-active" : ""}`}
+                      title={userRole === "guest" ? (uiLang === "en" ? "Locked (Manager or Admin password required)" : "লক করা (অ্যাডমিন বা ম্যানেজার পাসওয়ার্ড প্রয়োজন)") : ""}
+                    >
+                      <span className="tab-icon">📊</span>
+                      <span>{t.tabMonthly}</span>
+                      {userRole === "guest" && <span className="tab-lock-icon">🔒</span>}
+                    </button>
+                  )}
+                  {featureFlags.addon_due_ledger && (
+                    <button
+                      type="button"
+                      onClick={() => handleTabClick("due")}
+                      className={`tab-btn tab-more-item ${activeTab === "due" ? "tab-btn-active" : ""}`}
+                    >
+                      <span className="tab-icon">📒</span>
+                      <span>{uiLang === "en" ? "Due Ledger" : "বাকি খাতা"}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleTabClick("sync")}
+                    className={`tab-btn tab-more-item ${activeTab === "sync" ? "tab-btn-active" : ""}`}
+                    title={userRole === "guest" ? (uiLang === "en" ? "Locked (Manager or Admin password required)" : "লক করা (অ্যাডমিন বা ম্যানেজার পাসওয়ার্ড প্রয়োজন)") : ""}
+                  >
+                    <span className="tab-icon">⚙️</span>
+                    <span>{t.tabSync}</span>
+                    {userRole === "guest" && <span className="tab-lock-icon">🔒</span>}
+                  </button>
                 </div>
-              );
-            })()}
-
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* NAVIGATION TABS */}
-      <nav className="tab-nav">
-        <div className="tab-nav-inner">
-          <button
-            type="button"
-            onClick={() => handleTabClick("counter")}
-            className={`tab-btn ${activeTab === "counter" ? "tab-btn-active" : ""}`}
-          >
-            <span className="tab-icon">⚡</span>
-            <span className="desktop-only">{t.tabCounter}</span>
-            <span className="mobile-only">{t.tabCounterShort}</span>
-          </button>
-          {featureFlags.addon_due_ledger && (
-            <button
-              type="button"
-              onClick={() => handleTabClick("due")}
-              className={`tab-btn ${activeTab === "due" ? "tab-btn-active" : ""}`}
-            >
-              <span className="tab-icon">📒</span>
-              <span className="desktop-only">{uiLang === "en" ? "Due Ledger" : "বাকি খাতা"}</span>
-              <span className="mobile-only">{uiLang === "en" ? "Due" : "বাকি"}</span>
-            </button>
-          )}
-          {featureFlags.addon_expense && (
-            <button
-              type="button"
-              onClick={() => handleTabClick("expense")}
-              className={`tab-btn ${activeTab === "expense" ? "tab-btn-active" : ""}`}
-            >
-              <span className="tab-icon">💸</span>
-              <span className="desktop-only">{uiLang === "en" ? "Daily Expense" : "দৈনিক খরচ"}</span>
-              <span className="mobile-only">{uiLang === "en" ? "Expense" : "খরচ"}</span>
-            </button>
-          )}
-          {featureFlags.addon_expense && (
-            <button
-              type="button"
-              onClick={() => handleTabClick("cash")}
-              className={`tab-btn ${activeTab === "cash" ? "tab-btn-active" : ""}`}
-            >
-              <span className="tab-icon">👛</span>
-              <span className="desktop-only">{uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</span>
-              <span className="mobile-only">{uiLang === "en" ? "Cash" : "ক্যাশ"}</span>
-            </button>
-          )}
-          {featureFlags.purchase_tab && (
-            <button
-              type="button"
-              onClick={() => handleTabClick("purchase")}
-              className={`tab-btn ${activeTab === "purchase" ? "tab-btn-active" : ""}`}
-            >
-              <span className="tab-icon">📦</span>
-              <span className="desktop-only">{t.tabPurchase}</span>
-              <span className="mobile-only">{t.tabPurchaseShort}</span>
-            </button>
-          )}
-          {featureFlags.monthly_tab && (
-            <button
-              type="button"
-              onClick={() => handleTabClick("monthly")}
-              className={`tab-btn ${activeTab === "monthly" ? "tab-btn-active" : ""}`}
-              title={userRole === "guest" ? "লক করা (অ্যাডমিন বা ম্যানেজার পাসওয়ার্ড প্রয়োজন)" : ""}
-            >
-              <span className="tab-icon">📊</span>
-              <span className="desktop-only">{t.tabMonthly}</span>
-              <span className="mobile-only">{t.tabMonthlyShort}</span>
-              {userRole === "guest" && <span className="tab-lock-icon">🔒</span>}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => handleTabClick("sync")}
-            className={`tab-btn ${activeTab === "sync" ? "tab-btn-active" : ""}`}
-            title={userRole === "guest" ? "লক করা (অ্যাডমিন বা ম্যানেজার পাসওয়ার্ড প্রয়োজন)" : ""}
-          >
-            <span className="tab-icon">⚙️</span>
-            <span className="desktop-only">{t.tabSync}</span>
-            <span className="mobile-only">{t.tabSyncShort}</span>
-            {userRole === "guest" && <span className="tab-lock-icon">🔒</span>}
-          </button>
-        </div>
-      </nav>
+              </div>
+            </div>
+          </nav>
+        );
+      })()}
 
       {/* TAB CONTENT PANELS */}
       <main className="app-main-content">
@@ -3299,7 +3136,7 @@ export default function ShowroomApp() {
                     <div>
                       <h2 className="table-title">{t.tableSalesTitle}</h2>
                     </div>
-                    {userRole === "admin" && (salesShowCostCol || todayAdminProfit.count > 0) && (
+                    {userRole === "admin" && salesShowCostCol && (
                       <div className="admin-profit-pill" data-testid="counter-admin-today-profit">
                         <span>📈 {uiLang === "en" ? "Today's Profit (Admin)" : "আজকের মোট লাভ"}:</span>
                         <b>{formatCurrency(todayAdminProfit.total, digitMode, { decimals: 2 })}</b>
@@ -3308,7 +3145,7 @@ export default function ShowroomApp() {
                   </div>
 
                   <div className="table-wrapper">
-                    <table className="data-table" data-testid="today-sales-table" onClick={handleTableClick}>
+                    <table className="data-table mobile-card-table" data-testid="today-sales-table" onClick={handleTableClick}>
                       <thead>
                         {salesIsEnhanced ? (
                           <tr>
@@ -3337,12 +3174,18 @@ export default function ShowroomApp() {
                       {salesIsEnhanced && (
                         <tfoot>
                           <tr className="ledger-footer-total">
-                            <td colSpan={3} className="text-white font-bold">{t.grandTotalLabel}</td>
-                            {salesShowQtyCol && <td ref={salesGrandQtyRef} className="font-bold text-slate-200">—</td>}
-                            {salesShowCostCol && <td ref={salesGrandCostRef} className="font-bold text-amber-300">—</td>}
-                            <td ref={salesGrandAmountRef} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
-                            {salesShowProfitCol && <td ref={salesGrandProfitRef} className="font-bold text-slate-400">—</td>}
-                            <td />
+                            <td colSpan={3} className="text-white font-bold mobile-hide-empty">{t.grandTotalLabel}</td>
+                            {salesShowQtyCol && (
+                              <td ref={salesGrandQtyRef} data-label={uiLang === "en" ? "Total Qty" : "সর্বমোট পিস"} className="font-bold text-slate-200">—</td>
+                            )}
+                            {salesShowCostCol && (
+                              <td ref={salesGrandCostRef} data-label={uiLang === "en" ? "Total Cost (৳)" : "সর্বমোট ক্রয় (৳)"} className="font-bold text-amber-300">—</td>
+                            )}
+                            <td ref={salesGrandAmountRef} data-label={uiLang === "en" ? "Total Sale (৳)" : "সর্বমোট বিক্রি (৳)"} className="font-bold text-emerald-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                            {salesShowProfitCol && (
+                              <td ref={salesGrandProfitRef} data-label={uiLang === "en" ? "Total Profit (৳)" : "সর্বমোট লাভ (৳)"} className="font-bold text-slate-400">—</td>
+                            )}
+                            <td className="mobile-hide-empty" />
                           </tr>
                         </tfoot>
                       )}
@@ -3859,7 +3702,7 @@ export default function ShowroomApp() {
                     <span>
                       {uiLang === "en"
                         ? "Purchase entry locked — login via 'Manager' or 'Admin' tab above."
-                        : "মাল ক্রয়ের ঘর লক করা — এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
+                        : "পণ্য ক্রয়ের ঘর লক করা — এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
                     </span>
                   </div>
                 </div>
@@ -4021,7 +3864,7 @@ export default function ShowroomApp() {
                 <h3 className="table-title">{t.purchaseTableTitle}</h3>
               </div>
               <div className="table-wrapper">
-                <table className="data-table" data-testid="purchases-table" onClick={handlePurchaseTableClick}>
+                <table className="data-table mobile-card-table" data-testid="purchases-table" onClick={handlePurchaseTableClick}>
                   <thead>
                     {featureFlags.purchase_itemized ? (
                       <tr>
@@ -4037,7 +3880,8 @@ export default function ShowroomApp() {
                       </tr>
                     ) : (
                       <tr>
-                        <th>{t.colTime}</th>
+                        <th>{t.colSerial}</th>
+                        <th>{uiLang === "en" ? "Date & Time" : "তারিখ ও সময়"}</th>
                         <th>{t.colDesc}</th>
                         <th>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</th>
                         <th className="text-right">{t.colAction}</th>
@@ -4047,19 +3891,25 @@ export default function ShowroomApp() {
                   <tbody ref={purchasesTableBodyRef}>
                     {/* Rendered purchases */}
                   </tbody>
-                  {featureFlags.purchase_itemized && (
-                    <tfoot>
+                  <tfoot>
+                    {featureFlags.purchase_itemized ? (
                       <tr className="ledger-footer-total">
-                        <td colSpan={2} className="text-white font-bold">{t.grandTotalLabel}</td>
-                        <td ref={purchaseGrandQtyRef} className="font-bold text-slate-200">—</td>
-                        <td>—</td>
-                        <td ref={purchaseGrandCostRef} className="font-bold text-blue-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
-                        <td>—</td>
-                        <td ref={purchaseGrandSaleRef} className="font-bold text-emerald-400">—</td>
-                        <td colSpan={2}></td>
+                        <td colSpan={2} className="text-white font-bold mobile-hide-empty">{t.grandTotalLabel}</td>
+                        <td ref={purchaseGrandQtyRef} data-label={uiLang === "en" ? "Total Qty" : "সর্বমোট পিস"} className="font-bold text-slate-200">—</td>
+                        <td className="mobile-hide-empty">—</td>
+                        <td ref={purchaseGrandCostRef} data-label={uiLang === "en" ? "Total Cost (৳)" : "সর্বমোট ক্রয় (৳)"} className="font-bold text-blue-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                        <td className="mobile-hide-empty">—</td>
+                        <td ref={purchaseGrandSaleRef} data-label={uiLang === "en" ? "Total Sale (৳)" : "সর্বমোট বিক্রয় (৳)"} className="font-bold text-emerald-400">—</td>
+                        <td colSpan={2} className="mobile-hide-empty"></td>
                       </tr>
-                    </tfoot>
-                  )}
+                    ) : (
+                      <tr className="ledger-footer-total">
+                        <td colSpan={3} className="text-white font-bold mobile-hide-empty">{t.grandTotalLabel}</td>
+                        <td ref={purchaseGrandCostRef} data-label={uiLang === "en" ? "Total Purchase (৳)" : "সর্বমোট ক্রয় (৳)"} className="font-bold text-blue-400">{formatCurrency(0, digitMode, { decimals: 2 })}</td>
+                        <td className="mobile-hide-empty" />
+                      </tr>
+                    )}
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -4190,26 +4040,61 @@ export default function ShowroomApp() {
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
-              {/* today's two boxes + yesterday's closing / today's opening box */}
-              <div className="kpi-grid kpi-grid-3 mb-4" data-testid="today-cash-boxes">
-                <div className="kpi-card kpi-card-teal" data-testid="today-cash-box">
-                  <div className="kpi-label">1. {uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
-                  <div className="kpi-value kpi-value-teal" data-testid="today-cash-value">{formatCurrency(todayNet, digitMode)}</div>
-                  <div className="kpi-sub kpi-sub-teal" data-testid="today-cash-calc">
-                    {uiLang === "en" ? "Sales" : "আজকের বিক্রি"} {formatCurrency(todaySalesPart, digitMode)} − {uiLang === "en" ? "Expense" : "আজকের খরচ"} {formatCurrency(todayExpenseTotal, digitMode)}
-                  </div>
+              {/* Row 1: Today's Sales | Today's Purchases | Today's Total Expense */}
+              <div className="kpi-grid kpi-grid-3 mb-4" data-testid="cash-daily-overview-boxes">
+                <div className="kpi-card kpi-card-emerald" data-testid="kpi-today-sales">
+                  <div className="kpi-label">{t.kpiSales}</div>
+                  <div className="kpi-value kpi-value-emerald">{formatCurrency(todaySalesKpi, digitMode)}</div>
                 </div>
-                <div className="kpi-card kpi-card-amber" data-testid="today-hand-cash-box">
-                  <div className="kpi-label">2. {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}</div>
-                  <div className="kpi-value kpi-value-amber" data-testid="today-hand-cash-value">{formatCurrency(todayHandCash, digitMode)}</div>
-                  <div className="kpi-sub kpi-sub-teal" data-testid="today-hand-cash-calc">
-                    {uiLang === "en" ? "Today's cash" : "আজকের ক্যাশ"} {formatCurrency(todayNet, digitMode)} − {uiLang === "en" ? "taken out" : "আজ বের হয়েছে"} {formatCurrency(outToday, digitMode)}
-                    {returnedToday > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(returnedToday, digitMode)}</>}
+                <div className="kpi-card kpi-card-blue" data-testid="kpi-today-purchase">
+                  <div className="kpi-label">{t.kpiPurchase}</div>
+                  <div className="kpi-value kpi-value-blue">{formatCurrency(todayPurchaseKpi, digitMode)}</div>
+                </div>
+                <div className="kpi-card kpi-card-orange" data-testid="kpi-today-expense">
+                  <div className="kpi-label">{uiLang === "en" ? "Today's Expense" : "আজকের মোট খরচ"}</div>
+                  <div className="kpi-value kpi-value-orange">{formatCurrency(todayExpenseTotal, digitMode)}</div>
+                </div>
+              </div>
+
+              {/* Row 2: Merged (Today's Cash + Hand Cash) & Closing / Opening Cash */}
+              <div className="kpi-grid kpi-grid-2 mb-4" data-testid="today-cash-boxes">
+                <div className="kpi-card kpi-card-teal" data-testid="today-cash-box">
+                  <div className="kpi-label">
+                    1. {uiLang === "en" ? "Today's Cash & Hand Cash" : "আজকের ক্যাশ ও হ্যান্ড ক্যাশ"}
+                  </div>
+                  <div className="today-cash-merged-rows">
+                    <div className="today-cash-merged-item">
+                      <div className="today-cash-merged-head">
+                        <span className="today-cash-merged-label">
+                          {uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}:
+                        </span>
+                        <span className="closing-cash-val closing-cash-val-teal" data-testid="today-cash-value">
+                          {formatCurrency(todayNet, digitMode)}
+                        </span>
+                      </div>
+                      <div className="kpi-sub kpi-sub-teal" data-testid="today-cash-calc">
+                        {uiLang === "en" ? "Sales" : "আজকের বিক্রি"} {formatCurrency(todaySalesPart, digitMode)} − {uiLang === "en" ? "Expense" : "আজকের খরচ"} {formatCurrency(todayExpenseTotal, digitMode)}
+                      </div>
+                    </div>
+                    <div className="today-cash-merged-item">
+                      <div className="today-cash-merged-head">
+                        <span className="today-cash-merged-label">
+                          {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}:
+                        </span>
+                        <span className="closing-cash-val closing-cash-val-amber" data-testid="today-hand-cash-value">
+                          {formatCurrency(todayHandCash, digitMode)}
+                        </span>
+                      </div>
+                      <div className="kpi-sub kpi-sub-teal" data-testid="today-hand-cash-calc">
+                        {uiLang === "en" ? "Today's cash" : "আজকের ক্যাশ"} {formatCurrency(todayNet, digitMode)} − {uiLang === "en" ? "taken out" : "আজ বের হয়েছে"} {formatCurrency(outToday, digitMode)}
+                        {returnedToday > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(returnedToday, digitMode)}</>}
+                      </div>
+                    </div>
                   </div>
                 </div>
                 <div className="kpi-card kpi-card-purple" data-testid="closing-opening-cash-box">
                   <div className="kpi-label">
-                    3. {uiLang === "en" ? "Closing Cash / Opening Cash" : "ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ"}
+                    2. {uiLang === "en" ? "Closing Cash / Opening Cash" : "ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ"}
                   </div>
                   <div className="closing-cash-date" data-testid="closing-opening-date">
                     📅 {uiLang === "en" ? "Previous day closing" : "গতদিনের ক্লোজিং"} ({formatLedgerDate(prevDate, digitMode)})
@@ -4230,10 +4115,10 @@ export default function ShowroomApp() {
                   </div>
                 </div>
               </div>
-              <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1" data-testid="cash-move-totals">
-                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Out today" : "আজ বের হয়েছে"}: </span><b className="text-teal-300">{formatCurrency(outToday, digitMode)}</b></span>
-                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Received back today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
-                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive (all days)" : "এখনো পাওনা (সব দিনের)"}: </span><b className="text-amber-300">{formatCurrency(stillOutside, digitMode)}</b></span>
+              <div className="cash-summary-meta-strip" data-testid="cash-move-totals">
+                <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Out today" : "আজ বের হয়েছে"}: </span><b className="text-teal-300">{formatCurrency(outToday, digitMode)}</b></span>
+                <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Received back today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
+                <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive (all days)" : "এখনো পাওনা (সব দিনের)"}: </span><b className="text-amber-300">{formatCurrency(stillOutside, digitMode)}</b></span>
               </div>
               <form onSubmit={handleCashMoveSubmit} data-testid="cash-move-form" className="space-y-4">
                 <div className="form-group">
@@ -4481,9 +4366,9 @@ export default function ShowroomApp() {
             {/* 2. পাওনা ক্যাশ — same layout as ক্যাশ সামারী: name / amount form, then a table */}
             <div className="table-card p-6 border-2 border-amber-500/40">
               <h2 className="table-title mb-3">💰 {uiLang === "en" ? "2. Receivable Cash" : "২. পাওনা ক্যাশ"}</h2>
-              <div className="mb-4 flex flex-wrap gap-x-6 gap-y-1">
-                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Total receivable" : "মোট পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableTotal, digitMode)}</b></span>
-                <span><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive" : "এখনো পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableRemaining, digitMode)}</b></span>
+              <div className="cash-summary-meta-strip">
+                <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Total receivable" : "মোট পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableTotal, digitMode)}</b></span>
+                <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive" : "এখনো পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableRemaining, digitMode)}</b></span>
               </div>
               <form onSubmit={handleRecvSubmit} data-testid="recv-form" className="space-y-4">
                 <div className="form-group">
@@ -6265,7 +6150,7 @@ export default function ShowroomApp() {
                           : "মাসের হিসাব, সেটিংস ও ডিলিট পারমিশনসহ পূর্ণ অ্যাক্সেস পেতে অ্যাডমিন পাসওয়ার্ড দিন")
                       : (uiLang === "en"
                           ? "Enter Manager password to unlock Sales Counter & Purchase Entry"
-                          : "সেলস কাউন্টার ও মাল ক্রয় এন্ট্রি চালু করতে ম্যানেজার পাসওয়ার্ড দিন")}
+                          : "সেলস কাউন্টার ও পণ্য ক্রয় এন্ট্রি চালু করতে ম্যানেজার পাসওয়ার্ড দিন")}
                   </p>
                 </div>
               </div>

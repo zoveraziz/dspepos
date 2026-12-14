@@ -14,7 +14,7 @@ describe("buildDailyReport", () => {
   it("both add-ons OFF: classic summary only, no baki / cash / drawer sections", () => {
     const r = buildDailyReport(base);
     expect(r).toContain("আজকের মোট বিক্রি");
-    expect(r).toContain("আজকের মাল ক্রয়");
+    expect(r).toContain("আজকের পণ্য ক্রয়");
     expect(r).toContain("মোট কাস্টমার");
     expect(r).not.toContain("বাকি");
     expect(r).not.toContain("ড্রয়ার");
@@ -42,7 +42,7 @@ describe("buildDailyReport", () => {
     expect(r).toContain("আজকের হ্যান্ড ক্যাশ:* ৳70,000"); // 80000 − 10000
     expect(r).toContain("এখনো পাওনা (সব দিনের): ৳15,000"); // 10000 today + 5000 yesterday
     expect(r).not.toContain("আগের দিনের"); // old-day details stay out of today's lines
-    expect(r).toContain("আজকের মাল ক্রয়:* ৳7,000"); // purchase never touches cash
+    expect(r).toContain("আজকের পণ্য ক্রয়:* ৳7,000"); // purchase never touches cash
   });
 
   it("baki ON + expense ON: credit not in cash, collection is", () => {

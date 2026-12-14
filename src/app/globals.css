@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import url('https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap');
 
 :root, [data-theme="dark"] {
   --bg-primary: #0a0f1d;
@@ -45,50 +44,6 @@
   --table-footer-bg: #f8fafc;
 }
 
-[data-theme="obsidian"] {
-  --bg-primary: #090b10;
-  --bg-surface: #0e1118;
-  --bg-card: #121620;
-  --border-color: #232938;
-  --text-main: #f8fafc;
-  --text-muted: #8b95a7;
-  --accent-emerald: #10b981;
-  --accent-amber: #f59e0b;
-  --accent-blue: #3b82f6;
-  --accent-red: #ef4444;
-  --kpi-bg: #0b0e14;
-  --hero-card-bg: linear-gradient(145deg, #121722 0%, #0d111a 100%);
-  --hero-card-border: rgba(16, 185, 129, 0.48);
-  --input-bg: #07090e;
-  --input-border: #2a3347;
-  --input-text: #34d399;
-  --scrollbar-track: #090b10;
-  --scrollbar-thumb: #2a3347;
-  --table-footer-bg: #0b0e14;
-}
-
-[data-theme="royal"] {
-  --bg-primary: #070b17;
-  --bg-surface: #0c1224;
-  --bg-card: #111930;
-  --border-color: #25304d;
-  --text-main: #f8fafc;
-  --text-muted: #94a3b8;
-  --accent-emerald: #eab308;
-  --accent-amber: #facc15;
-  --accent-blue: #60a5fa;
-  --accent-red: #ef4444;
-  --kpi-bg: #090e1c;
-  --hero-card-bg: linear-gradient(145deg, #111933 0%, #0a1022 100%);
-  --hero-card-border: rgba(234, 179, 8, 0.5);
-  --input-bg: #060913;
-  --input-border: #2d3a5c;
-  --input-text: #fde047;
-  --scrollbar-track: #070b17;
-  --scrollbar-thumb: #ca8a04;
-  --table-footer-bg: #070b17;
-}
-
 * {
   box-sizing: border-box;
   margin: 0;
@@ -105,10 +60,17 @@ html, body {
 body {
   background-color: var(--bg-primary);
   color: var(--text-main);
-  font-family: "Hind Siliguri", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  font-family: var(--font-bengali), var(--font-latin), "Noto Sans Bengali", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   min-height: 100vh;
   user-select: none;
+}
+
+input, button, select, textarea {
+  font-family: inherit;
 }
 
 /* =========================================================================
@@ -650,12 +612,11 @@ span.mobile-only {
   .pref-dropdown-menu {
     position: absolute;
     top: calc(100% + 8px);
-    left: -20px;
-    right: auto;
-    width: 280px;
-    max-width: calc(100vw - 20px);
+    left: auto;
+    right: 0;
+    width: 286px;
+    max-width: calc(100vw - 24px);
     z-index: 110;
-    box-shadow: 0 20px 45px -8px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.15) !important;
   }
 }
 
@@ -894,6 +855,12 @@ span.mobile-only {
 }
 .kpi-value-teal { color: #2dd4bf; }
 
+/* 2-column row on Cash Summary (merged Today's Cash/Hand Cash + Closing/Opening Cash) */
+.kpi-grid.kpi-grid-2 { grid-template-columns: 1fr; }
+@media (min-width: 768px) {
+  .kpi-grid.kpi-grid-2 { grid-template-columns: repeat(2, 1fr); }
+}
+
 /* mobile: 2 columns; an odd last card spans the full row */
 /* only the 3 basic cards: mobile 2 + a full-width one, desktop 3 in a row */
 .kpi-grid-3 > :last-child { grid-column: span 2; }
@@ -941,9 +908,11 @@ span.mobile-only {
 .tab-nav {
   background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-color);
-  padding: 0 1.25rem 0.65rem 1.25rem;
+  padding: 0.25rem 1.25rem 0.6rem 1.25rem;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: visible;
+  position: relative;
+  z-index: 40;
 }
 
 .tab-nav-inner {
@@ -953,10 +922,9 @@ span.mobile-only {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 0.5rem;
-  overflow-x: auto;
+  gap: 0.55rem;
+  overflow: visible;
   scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
 }
 
 @media (min-width: 1200px) {
@@ -1010,8 +978,8 @@ span.mobile-only {
 
 @media (max-width: 768px) {
   .tab-nav {
-    padding: 0.35rem 0.5rem 0.4rem 0.5rem !important;
-    overflow: hidden !important;
+    padding: 0.45rem 0.6rem !important;
+    overflow: visible !important;
     width: 100% !important;
     box-sizing: border-box !important;
   }
@@ -1020,10 +988,10 @@ span.mobile-only {
     grid-template-columns: none !important;
     grid-auto-flow: column !important;
     grid-auto-columns: 1fr !important;
-    gap: 0.25rem !important;
+    gap: 0.35rem !important;
     width: 100% !important;
     max-width: 100% !important;
-    overflow: hidden !important;
+    overflow: visible !important;
     padding: 0 !important;
     box-sizing: border-box !important;
   }
@@ -1485,17 +1453,19 @@ span.mobile-only {
 .amount-sale {
   color: #34d399 !important;
   font-weight: 700 !important;
-  font-size: 0.95rem !important;
-  font-family: "Hind Siliguri", "Inter", -apple-system, sans-serif;
+  font-size: 1.12rem !important;
+  font-family: var(--font-bengali), var(--font-latin), -apple-system, sans-serif;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.015em;
 }
 
 .amount-purchase {
   color: #60a5fa !important;
   font-weight: 700 !important;
-  font-size: 0.95rem !important;
-  font-family: "Hind Siliguri", "Inter", -apple-system, sans-serif;
+  font-size: 1.12rem !important;
+  font-family: var(--font-bengali), var(--font-latin), -apple-system, sans-serif;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.015em;
 }
 
 [data-theme="light"] .amount-sale {
@@ -1778,9 +1748,7 @@ span.mobile-only {
   color: #64748b !important;
 }
 
-[data-theme="light"] .bg-slate-950,
-[data-theme="obsidian"] .bg-slate-950,
-[data-theme="royal"] .bg-slate-950 {
+[data-theme="light"] .bg-slate-950 {
   background-color: var(--bg-primary) !important;
 }
 
@@ -3137,47 +3105,7 @@ span.mobile-only {
   border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
-/* 1. Fintech Obsidian Pro (Stripe / Shopify Calm Authority) */
-[data-theme="obsidian"] .brand-badge {
-  background: linear-gradient(135deg, #10b981, #059669);
-  color: #022c22;
-}
-
-[data-theme="obsidian"] .kpi-card-emerald,
-[data-theme="obsidian"] .kpi-card-blue,
-[data-theme="obsidian"] .kpi-card-amber,
-[data-theme="obsidian"] .kpi-card-purple,
-[data-theme="obsidian"] .kpi-card-rose,
-[data-theme="obsidian"] .kpi-card-orange,
-[data-theme="obsidian"] .kpi-card-teal {
-  border-left: 1px solid #232938 !important;
-  background-color: #121620;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
-}
-
-[data-theme="obsidian"] .kpi-value-emerald { color: #34d399; }
-[data-theme="obsidian"] .kpi-value-blue { color: #e2e8f0; }
-[data-theme="obsidian"] .kpi-value-amber { color: #e2e8f0; }
-[data-theme="obsidian"] .kpi-value-purple { color: #94a3b8; }
-[data-theme="obsidian"] .kpi-value-rose { color: #fda4af; }
-
-[data-theme="obsidian"] .tab-btn-active {
-  color: #34d399 !important;
-  border-bottom-color: #10b981 !important;
-  background: rgba(16, 185, 129, 0.1) !important;
-}
-
-[data-theme="obsidian"] .pos-submit-button {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-  color: #022c22;
-}
-
-[data-theme="obsidian"] .pref-dropdown-menu {
-  background: #0e1118 !important;
-  border-color: #232938 !important;
-}
-
-/* 2. Square Daylight Pro (Crisp Retail White) */
+/* Square Daylight Pro (Crisp Retail White) */
 [data-theme="light"] .brand-badge {
   background: #0f172a;
   color: #ffffff;
@@ -3198,70 +3126,6 @@ span.mobile-only {
 [data-theme="light"] .kpi-value-blue { color: #0f172a; }
 [data-theme="light"] .kpi-value-amber { color: #0f172a; }
 [data-theme="light"] .kpi-value-purple { color: #2563eb; }
-
-/* 3. Royal Showroom Gold (Luxury Boutique) */
-[data-theme="royal"] .brand-badge {
-  background: linear-gradient(135deg, #facc15, #ca8a04);
-  color: #0f172a;
-}
-
-[data-theme="royal"] .kpi-card-emerald,
-[data-theme="royal"] .kpi-card-blue,
-[data-theme="royal"] .kpi-card-amber,
-[data-theme="royal"] .kpi-card-purple,
-[data-theme="royal"] .kpi-card-rose,
-[data-theme="royal"] .kpi-card-orange,
-[data-theme="royal"] .kpi-card-teal {
-  border-left: 1px solid #25304d !important;
-  background-color: #111930;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-}
-
-[data-theme="royal"] .kpi-value-emerald { color: #facc15; }
-[data-theme="royal"] .kpi-value-blue { color: #f8fafc; }
-[data-theme="royal"] .kpi-value-amber { color: #e2e8f0; }
-[data-theme="royal"] .kpi-value-purple { color: #34d399; }
-
-[data-theme="royal"] .tab-btn-active {
-  color: #facc15 !important;
-  border-bottom-color: #eab308 !important;
-  background: rgba(234, 179, 8, 0.12) !important;
-}
-
-[data-theme="royal"] .pos-submit-button {
-  background: linear-gradient(135deg, #facc15 0%, #ca8a04 100%);
-  color: #0f172a;
-  box-shadow: 0 4px 14px rgba(234, 179, 8, 0.35);
-}
-
-[data-theme="royal"] .pos-submit-button:hover {
-  background: linear-gradient(135deg, #fde047 0%, #eab308 100%);
-  box-shadow: 0 6px 20px rgba(234, 179, 8, 0.45);
-}
-
-[data-theme="royal"] .pos-currency-symbol,
-[data-theme="royal"] .amount-sale,
-[data-theme="royal"] .table-header-total-amount {
-  color: #facc15 !important;
-}
-
-[data-theme="royal"] .pref-dropdown-menu {
-  background: #0c1224 !important;
-  border-color: #25304d !important;
-}
-
-@media (max-width: 768px) {
-  [data-theme="obsidian"] .tab-btn-active {
-    background: rgba(16, 185, 129, 0.18) !important;
-    border: 1px solid rgba(16, 185, 129, 0.45) !important;
-    color: #34d399 !important;
-  }
-  [data-theme="royal"] .tab-btn-active {
-    background: rgba(234, 179, 8, 0.18) !important;
-    border: 1px solid rgba(234, 179, 8, 0.5) !important;
-    color: #facc15 !important;
-  }
-}
 
 /* =========================================================================
    DEDICATED HEADER ROLE TABS (MANAGER / ADMIN + LOGOUT)
@@ -4116,4 +3980,480 @@ span.mobile-only {
 .form-input-readonly {
   opacity: 0.82;
   cursor: default;
+}
+
+.today-cash-merged-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+}
+
+.today-cash-merged-item {
+  padding: 0.48rem 0.65rem;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.today-cash-merged-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.today-cash-merged-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+[data-theme="light"] .today-cash-merged-item {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+/* =========================================================================
+   UNIFIED HEADER DROPDOWN + 3-TAB SECONDARY NAV DROPDOWN + FORMAL FLAT UI
+   ========================================================================= */
+.header-menu-role-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+
+.tab-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.tab-more-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.72rem 1.05rem;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-weight: 600;
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 2.5px solid transparent;
+  transition: all 150ms ease;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  border-radius: 8px 8px 0 0;
+}
+
+.tab-more-trigger:hover {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+[data-theme="light"] .tab-more-trigger:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.tab-more-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 235px;
+  padding: 0.45rem;
+  background: #111827;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  flex-direction: column;
+  gap: 0.3rem;
+  z-index: 90;
+}
+
+.tab-more-menu.tab-more-menu-open {
+  display: flex;
+}
+
+[data-theme="light"] .tab-more-menu {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.tab-more-menu .tab-btn.tab-more-item {
+  width: 100% !important;
+  flex-direction: row !important;
+  justify-content: flex-start !important;
+  align-items: center !important;
+  text-align: left !important;
+  gap: 0.6rem !important;
+  padding: 0.62rem 0.8rem !important;
+  border-radius: 8px !important;
+  border: 1px solid transparent !important;
+  border-bottom: none !important;
+  font-size: 0.86rem !important;
+  background: transparent !important;
+}
+
+.tab-more-menu .tab-btn.tab-more-item:hover {
+  background: rgba(255, 255, 255, 0.06) !important;
+}
+
+[data-theme="light"] .tab-more-menu .tab-btn.tab-more-item:hover {
+  background: #f1f5f9 !important;
+}
+
+.tab-more-menu .tab-btn.tab-more-item.tab-btn-active {
+  background: rgba(245, 158, 11, 0.12) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+  color: #fbbf24 !important;
+}
+
+[data-theme="light"] .tab-more-menu .tab-btn.tab-more-item.tab-btn-active {
+  background: #fef3c7 !important;
+  border-color: #f59e0b !important;
+  color: #b45309 !important;
+}
+
+@media (max-width: 768px) {
+  .tab-more-wrap {
+    width: 100%;
+    min-width: 0;
+  }
+  .tab-more-trigger {
+    min-width: 0 !important;
+    padding: 0.45rem 0.25rem !important;
+    font-size: 0.72rem !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0.15rem !important;
+    border-radius: 8px !important;
+    width: 100% !important;
+    border-bottom: none !important;
+    background: rgba(0, 0, 0, 0.25) !important;
+  }
+  [data-theme="light"] .tab-more-trigger {
+    background: #f1f5f9 !important;
+    color: #475569 !important;
+  }
+  .tab-more-trigger.tab-btn-active {
+    background: rgba(245, 158, 11, 0.18) !important;
+    border: 1px solid rgba(245, 158, 11, 0.45) !important;
+    color: #fbbf24 !important;
+  }
+  [data-theme="light"] .tab-more-trigger.tab-btn-active {
+    background: #fef3c7 !important;
+    border: 1px solid #f59e0b !important;
+    color: #b45309 !important;
+  }
+}
+
+/* Formal Flat Border-Only Enterprise Aesthetics (Zero colorful box-shadows or neon glows) */
+.app-header,
+.kpi-card,
+.kpi-card-emerald,
+.kpi-card-blue,
+.kpi-card-amber,
+.kpi-card-purple,
+.kpi-card-rose,
+.kpi-card-orange,
+.kpi-card-teal,
+.monthly-kpi-card,
+.monthly-kpi-card-indigo,
+.monthly-kpi-card-blue,
+.monthly-kpi-card-purple,
+.monthly-kpi-card-emerald,
+.monthly-kpi-card-amber,
+.pos-hero-card,
+.purchase-card,
+.table-card,
+.sync-card,
+.modal-card,
+.pref-dropdown-menu,
+.tab-more-menu,
+.pos-submit-button,
+.purchase-submit-btn,
+.btn-primary,
+.btn-secondary,
+.opening-stock-card,
+.shop-profile-box,
+.login-lock-banner,
+.module-control-row,
+.pos-input-wrapper,
+.pos-input-wrapper:focus-within {
+  box-shadow: none !important;
+}
+
+.pos-hero-card::before {
+  display: none !important;
+}
+
+.cash-summary-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.25rem;
+  margin: 0.85rem 0 1.2rem;
+}
+
+.cash-summary-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+}
+
+/* Tabular Numbers + Mobile Card-Table Layout for Sales & Purchase Tables */
+.data-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+  .mobile-card-table {
+    display: block;
+    width: 100%;
+  }
+  .mobile-card-table thead {
+    display: none;
+  }
+  .mobile-card-table tbody,
+  .mobile-card-table tfoot {
+    display: block;
+    width: 100%;
+  }
+  .mobile-card-table tbody tr {
+    display: block;
+    padding: 0.72rem 0.9rem;
+    margin-bottom: 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-primary);
+  }
+  [data-theme="light"] .mobile-card-table tbody tr {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+  }
+  .mobile-card-table tbody td:not(.mobile-empty-cell),
+  .mobile-card-table tfoot td:not(.mobile-hide-empty) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.42rem 0 !important;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.2);
+    text-align: right !important;
+    width: 100%;
+  }
+  .mobile-card-table tbody td:last-child,
+  .mobile-card-table tfoot td:last-child {
+    border-bottom: none;
+  }
+  .mobile-card-table tbody td:not(.mobile-empty-cell)::before,
+  .mobile-card-table tfoot td:not(.mobile-hide-empty)::before {
+    content: attr(data-label);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-align: left;
+    flex-shrink: 0;
+  }
+  .mobile-card-table tbody tr:has(td.mobile-empty-cell) {
+    border: none;
+    background: transparent;
+    padding: 0.25rem 0;
+  }
+  .mobile-card-table tbody td.mobile-empty-cell {
+    display: block;
+    width: 100%;
+    text-align: center !important;
+    border-bottom: none;
+  }
+  .mobile-card-table tfoot tr {
+    display: block;
+    padding: 0.72rem 0.9rem;
+    margin-top: 0.5rem;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-surface);
+  }
+  [data-theme="light"] .mobile-card-table tfoot tr {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+  }
+  .mobile-card-table tfoot td.mobile-hide-empty {
+    display: none !important;
+  }
+}
+
+.kpi-card,
+.kpi-card-emerald,
+.kpi-card-blue,
+.kpi-card-amber,
+.kpi-card-purple,
+.kpi-card-rose,
+.kpi-card-orange,
+.kpi-card-teal,
+.monthly-kpi-card,
+.monthly-kpi-card-indigo,
+.monthly-kpi-card-blue,
+.monthly-kpi-card-purple,
+.monthly-kpi-card-emerald,
+.monthly-kpi-card-amber,
+.pos-hero-card,
+.purchase-card,
+.table-card,
+.sync-card,
+.opening-stock-card {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-color) !important;
+}
+
+[data-theme="light"] .pos-hero-card,
+[data-theme="light"] .purchase-card,
+[data-theme="light"] .table-card,
+[data-theme="light"] .sync-card,
+[data-theme="light"] .kpi-card,
+[data-theme="light"] .monthly-kpi-card,
+[data-theme="light"] .opening-stock-card {
+  background: #ffffff !important;
+  border-color: #e2e8f0 !important;
+}
+
+.pos-submit-button,
+.purchase-submit-btn,
+.btn-primary {
+  background: #059669 !important;
+  border: 1px solid #10b981 !important;
+}
+
+.pos-submit-button:hover,
+.purchase-submit-btn:hover,
+.btn-primary:hover {
+  background: #047857 !important;
+}
+
+/* Generous Breathing Room Between Sections, Cards, Forms & Table Rows */
+.app-main-content {
+  padding: 1.5rem 1rem 3rem !important;
+}
+
+@media (min-width: 768px) {
+  .app-main-content {
+    padding: 2rem 1.5rem 3.5rem !important;
+  }
+}
+
+.app-main-content > .space-y-6 > :not(:first-child) {
+  margin-top: 1.65rem !important;
+}
+
+.pos-hero-card,
+.purchase-card,
+.sync-card {
+  padding: 1.35rem 1.4rem !important;
+}
+
+.table-card {
+  padding: 1.25rem 1.35rem !important;
+}
+
+.table-header {
+  padding-bottom: 0.9rem !important;
+  margin-bottom: 0.75rem !important;
+}
+
+.kpi-grid,
+.monthly-kpi-grid {
+  gap: 1.1rem !important;
+}
+
+.kpi-card,
+.monthly-kpi-card {
+  padding: 1.15rem 1.25rem !important;
+}
+
+.cash-section-divider {
+  margin: 2.6rem 0 1.45rem !important;
+}
+
+.data-table th,
+.data-table td {
+  padding-top: 0.82rem !important;
+  padding-bottom: 0.82rem !important;
+}
+
+@media (max-width: 640px) {
+  .pos-hero-card,
+  .purchase-card,
+  .sync-card,
+  .table-card {
+    padding: 1.05rem !important;
+  }
+}
+
+/* Crisp Bengali & Numeric Readability Across All Tables */
+.data-table {
+  font-size: 1rem;
+  font-family: var(--font-bengali), var(--font-latin), "Noto Sans Bengali", "Inter", -apple-system, sans-serif;
+}
+
+.data-table th {
+  font-size: 0.94rem !important;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.data-table td {
+  font-size: 1.02rem !important;
+  line-height: 1.5;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table td .text-xs,
+.data-table td .text-sm,
+.data-table td small {
+  font-size: 0.92rem !important;
+  line-height: 1.4;
+  font-weight: 500;
+}
+
+.ledger-cell-date {
+  font-size: 1.02rem !important;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.ledger-cell-opening,
+.ledger-cell-purchase,
+.ledger-cell-total-stock,
+.ledger-cell-sale,
+.ledger-cell-stock-pos,
+.ledger-cell-stock-neg {
+  font-size: 1.08rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.015em;
+}
+
+.ledger-cell-cust {
+  font-size: 1.02rem !important;
+  font-weight: 600;
+}
+
+.ledger-footer-total td,
+.data-table tfoot td {
+  font-size: 1.1rem !important;
+  font-weight: 800 !important;
+}
+
+@media (max-width: 768px) {
+  .mobile-card-table tbody td {
+    font-size: 1.02rem !important;
+  }
+  .mobile-card-table tbody td:not(.mobile-empty-cell)::before,
+  .mobile-card-table tfoot td:not(.mobile-hide-empty)::before {
+    font-size: 0.9rem !important;
+  }
 }

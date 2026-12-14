@@ -122,7 +122,7 @@ export function buildPurchaseNote(
   const uSale = parseCostPrice(unitSalePrice);
   const tSale = parseCostPrice(totalSalePrice) ?? (q && uSale ? round2(q * uSale) : null);
   if (!prod && q === null && u === null && uSale === null) {
-    return sup || "DSP মাল ক্রয়";
+    return sup || "DSP পণ্য ক্রয়";
   }
   const parts: string[] = [];
   if (prod) parts.push(`${PRODUCT_PREFIX} ${prod}`);

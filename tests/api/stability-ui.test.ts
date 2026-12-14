@@ -25,7 +25,7 @@ const SHEET_ID = "e".repeat(44);
 const originalFetch = globalThis.fetch;
 const wait = (ms = 60) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const q = <T extends Element>(sel: string) => document.querySelector(sel) as T | null;
-const money = (n: number) => formatCurrency(n, "en");
+const money = (n: number) => formatCurrency(n, "bn");
 
 beforeEach(async () => {
   Object.defineProperty(navigator, "onLine", { value: true, configurable: true });

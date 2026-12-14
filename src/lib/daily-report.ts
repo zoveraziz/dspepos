@@ -126,7 +126,7 @@ export function buildDailyReport(i: DailyReportInput): string {
 
   lines.push(
     bar,
-    `📦 *${L("আজকের মাল ক্রয়", "Total Purchases")}:* ${m(totalPurchase)}`,
+    `📦 *${L("আজকের পণ্য ক্রয়", "Total Purchases")}:* ${m(totalPurchase)}`,
     `👥 *${L("মোট কাস্টমার", "Total Customers")}:* ${formatCustomerCount(i.sales.length, i.digits, i.lang)}`,
     ...(i.openingStock !== undefined ? [`🏁 *${L("শুরুর স্টক MRP", "Opening Stock (MRP)")}:* ${m(i.openingStock)}`] : []),
     `📈 *${L("বর্তমান অবশিষ্ট স্টক", "Remaining Stock")}:* ${m(i.remainingStock)}`,

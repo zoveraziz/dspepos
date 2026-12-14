@@ -34,7 +34,6 @@ async function submit(form: Element) {
 describe("Due Ledger UI (real component)", () => {
   beforeAll(async () => {
     await dbManager.init();
-    localStorage.setItem("dsp_show_home_extra_cards", "1"); // these tests look at the extra homepage cards (hidden by default)
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: true }));
@@ -68,13 +67,8 @@ describe("Due Ledger UI (real component)", () => {
       await submit(inputs[0].closest("form")!);
     }
 
-    // homepage 5th card shows today's baki total (500+1200+300+750+2000 = 4750) and 5 customers
-    const card = document.querySelector('[data-testid="kpi-today-due"]')!;
-    expect(card).toBeTruthy();
-    expect(card.textContent).toContain("আজকের বাকি বিক্রি");
-    expect(card.textContent).toContain(formatCurrency(4750, "en").replace(/\s/g, ""));
-    expect(document.querySelectorAll(".kpi-card").length).toBe(8);
-    expect(document.querySelector('[data-testid="kpi-today-collected"]')!.textContent).toContain(formatCurrency(0, "en"));
+    // Homepage has no KPI cards anymore; sales hold the 5 credit sales (500+1200+300+750+2000 = 4750)
+    expect(document.querySelectorAll(".kpi-card").length).toBe(0);
 
     // list shows all 5; sales hold the same 5 amounts
     let text = document.body.textContent || "";
@@ -121,11 +115,12 @@ describe("Due Ledger UI (real component)", () => {
     await setValue(amountInput, "1000");
     await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
     expect(document.body.textContent).toContain("সম্পূর্ণ পরিশোধিত");
-    // Rahim paid 200 + 1000 today → "আজ আদায়" card line = 1200
-    expect(document.querySelector('[data-testid="kpi-today-collected"]')!.textContent).toContain(formatCurrency(1200, "en"));
-
     // close slip → sales untouched by payments
     await click(document.querySelector(".modal-card .modal-close-btn")!);
+    // Rahim paid 200 + 1000 today → ক্যাশ সামারী today's cash = 1200
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(document.querySelector('[data-testid="today-cash-value"]')!.textContent).toContain(formatCurrency(1200, "bn"));
+    await click(byText("button.tab-btn", "বাকি খাতা")!);
     expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750);
     expect(document.body.textContent).toContain("✔ পরিশোধ");
 
@@ -166,8 +161,7 @@ describe("Due Ledger UI (real component)", () => {
     await act(async () => { root.render(React.createElement(ShowroomApp)); });
     await wait(400);
     expect(byText("button.tab-btn", "বাকি খাতা")).toBeUndefined();
-    expect(document.querySelector('[data-testid="kpi-today-due"]')).toBeNull();
-    expect(document.querySelectorAll(".kpi-card").length).toBe(7); // 4 core cards (customers swapped for opening cash) + 2 expense cards, no baki card
+    expect(document.querySelectorAll(".kpi-card").length).toBe(0);
     await act(async () => { root.unmount(); });
   });
 });

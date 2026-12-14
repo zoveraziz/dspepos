@@ -29,22 +29,6 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   opening_stock_itemized: false,
 };
 
-/**
- * Homepage cards beyond the three basics (আজকের বিক্রি / আজকের পণ্য ক্রয় / আজকের মোট খরচ):
- * শুরুর ক্যাশ + হ্যান্ড ক্যাশ, শুরুর স্টক MRP, বর্তমান অবশিষ্ট স্টক, আজকের বাকি বিক্রি, আজকের ক্যাশ.
- * They are only HIDDEN (all their numbers are still calculated). Set to true to show them again.
- */
-export const SHOW_HOME_EXTRA_CARDS = false;
-/** preview switch for testing: localStorage "dsp_show_home_extra_cards" = "1" */
-export function showHomeExtraCards(): boolean {
-  if (SHOW_HOME_EXTRA_CARDS) return true;
-  try {
-    return typeof window !== "undefined" && window.localStorage.getItem("dsp_show_home_extra_cards") === "1";
-  } catch {
-    return false;
-  }
-}
-
 export interface FeatureDefinition {
   key: keyof FeatureFlags;
   icon: string;
@@ -60,9 +44,9 @@ export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
   {
     key: "purchase_tab",
     icon: "📦",
-    labelBn: "মাল ক্রয় এন্ট্রি মেনু",
+    labelBn: "পণ্য ক্রয় মেনু",
     labelEn: "Purchase Entry Menu",
-    descBn: "স্টক ও মালামাল ক্রয়ের ট্যাব চালু/বন্ধ করুন",
+    descBn: "স্টক ও পণ্য ক্রয়ের ট্যাব চালু/বন্ধ করুন",
     descEn: "Show or hide the Purchase Entry tab",
     category: "core",
     defaultOn: true,
@@ -123,9 +107,9 @@ export const COUNTER_OPTION_DEFINITIONS: FeatureDefinition[] = [
   {
     key: "purchase_itemized",
     icon: "📦",
-    labelBn: "পণ্যভিত্তিক মাল ক্রয় (অটো ক্রয়মূল্য)",
+    labelBn: "পণ্যভিত্তিক পণ্য ক্রয় (অটো ক্রয়মূল্য)",
     labelEn: "Itemized Purchase & Auto Cost",
-    descBn: "বাই-ডিফল্ট OFF — ON করলে মাল ক্রয়ে পণ্য, পিস ও দর দিয়ে সেলে অটো গড় ক্রয়মূল্য বসবে",
+    descBn: "বাই-ডিফল্ট OFF — ON করলে পণ্য ক্রয়ে পণ্য, পিস ও দর দিয়ে সেলে অটো গড় ক্রয়মূল্য বসবে",
     descEn: "Default OFF — turn ON for itemized purchase entry & auto weighted-average cost on counter",
     category: "core",
     defaultOn: false,

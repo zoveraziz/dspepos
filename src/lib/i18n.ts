@@ -87,11 +87,11 @@ export const translations = {
     // Tabs
     tabCounter: "সেলস কাউন্টার",
     tabMonthly: "স্টক ও সামারি হিসাব",
-    tabPurchase: "মাল ক্রয় এন্ট্রি",
+    tabPurchase: "পণ্য ক্রয়",
     tabSync: "গুগল শিট সিঙ্ক",
     tabCounterShort: "কাউন্টার",
     tabMonthlyShort: "স্টক ও সামারি",
-    tabPurchaseShort: "মাল ক্রয়",
+    tabPurchaseShort: "পণ্য ক্রয়",
     tabSyncShort: "শিট সিঙ্ক",
 
     // Tab 1: Sales Counter
@@ -123,7 +123,7 @@ export const translations = {
     monthlySaleTitle: "মাসের মোট মাল বিক্রি",
     monthlyStockTitle: "অবশিষ্ট স্টক (মোট − বিক্রি)",
     ledgerTitle: "দৈনিক ক্রয়, বিক্রি ও অবশিষ্ট স্টক শিট",
-    ledgerSubtitle: "মাসের শুরুর স্টক + মাল ক্রয় = মোট স্টক, এবং মোট স্টক থেকে বিক্রি বাদ গিয়ে অবশিষ্ট স্টক",
+    ledgerSubtitle: "মাসের শুরুর স্টক + পণ্য ক্রয় = মোট স্টক, এবং মোট স্টক থেকে বিক্রি বাদ গিয়ে অবশিষ্ট স্টক",
     colOpeningStock: "শুরুর স্টক (৳)",
     colTotalStock: "মোট স্টক (৳)",
     filterAll: "সব দিন",
@@ -135,7 +135,7 @@ export const translations = {
     exportExcel: "এক্সেল ডাউনলোড (.csv)",
     exportPrint: "খতিয়ান প্রিন্ট (A4 PDF)",
     colDate: "তারিখ",
-    colTotalPurchase: "মাল ক্রয় (টাকা ৳)",
+    colTotalPurchase: "পণ্য ক্রয় (টাকা ৳)",
     colTotalSale: "মাল বিক্রি (টাকা ৳)",
     colExpense: "খরচ (টাকা ৳)",
     colRemainingStock: "অবশিষ্ট স্টক / ব্যালেন্স (৳)",
@@ -144,16 +144,16 @@ export const translations = {
     noLedgerData: "এই ফিল্টারে কোনো হিসাব পাওয়া যায়নি।",
 
     // Tab 2: Purchase Desk
-    purchaseCardTitle: "মাল ক্রয় এন্ট্রি",
+    purchaseCardTitle: "পণ্য ক্রয়",
     purchaseCardSubtitle: "",
-    purchaseAmountLabel: "আজকের মাল ক্রয়ের টাকা (৳) *",
+    purchaseAmountLabel: "আজকের পণ্য ক্রয়ের টাকা (৳) *",
     purchaseAmountPlaceholder: "যেমন: ২৫০০০",
     purchaseNotesLabel: "বিবরণ / চালানের নোট (ঐচ্ছিক)",
     purchaseNotesPlaceholder: "যেমন: পাইকারি মাল চালান / মহাজন পেমেন্ট",
     purchaseAddBtn: "+ আজকের ক্রয় হিসেবে যুক্ত করুন",
-    purchaseTableTitle: "আজকের মাল ক্রয়ের তালিকা",
-    noPurchasesToday: "আজকে কোনো মাল ক্রয় এন্ট্রি করা হয়নি।",
-    defaultPurchaseNote: "DSP মাল ক্রয়",
+    purchaseTableTitle: "আজকের পণ্য ক্রয়ের তালিকা",
+    noPurchasesToday: "আজকে কোনো পণ্য ক্রয় এন্ট্রি করা হয়নি।",
+    defaultPurchaseNote: "DSP পণ্য ক্রয়",
 
     // Tab 4: Sync Settings
     syncCard1Title: "গুগল শিট ২-মুখী অটো সিঙ্ক",
