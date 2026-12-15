@@ -4121,56 +4121,35 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
-              {/* Row 2: Merged (Today's Cash + Hand Cash) & Closing / Opening Cash */}
-              <div className="kpi-grid kpi-grid-2 cash-today-grid mb-4" data-testid="today-cash-boxes">
-                <div className="kpi-card kpi-card-teal" data-testid="today-cash-box">
-                  <div className="today-cash-merged-rows">
-                    <div className="today-cash-merged-item">
-                      <div className="today-cash-merged-head">
-                        <span className="today-cash-merged-label">
-                          {uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}:
-                        </span>
-                        <span className="closing-cash-val closing-cash-val-teal" data-testid="today-cash-value">
-                          {formatCurrency(todayNet, digitMode)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="today-cash-merged-item">
-                      <div className="today-cash-merged-head">
-                        <span className="today-cash-merged-label">
-                          {uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}:
-                        </span>
-                        <span className="closing-cash-val closing-cash-val-amber" data-testid="today-hand-cash-value">
-                          {formatCurrency(todayHandCash, digitMode)}
-                        </span>
-                      </div>
-                    </div>
+              {/* Row 2: 4 Equal Cards — Today's Cash | Today's Hand Cash | Closing/Opening Cash | Closing/Opening Hand Cash */}
+              <div className="kpi-grid cash-today-grid mb-4" data-testid="today-cash-boxes">
+                <div className="kpi-card kpi-card-teal cash-today-card-accent" data-testid="today-cash-box">
+                  <div className="kpi-label">{uiLang === "en" ? "Today's Cash" : "আজকের ক্যাশ"}</div>
+                  <div className="kpi-value kpi-value-teal" data-testid="today-cash-value">
+                    {formatCurrency(todayNet, digitMode)}
                   </div>
                 </div>
-                <div className="kpi-card kpi-card-purple" data-testid="closing-opening-cash-box">
-                  <div className="today-cash-merged-rows">
-                    <div className="today-cash-merged-item">
-                      <div className="today-cash-merged-head">
-                        <span className="today-cash-merged-label">
-                          {uiLang === "en" ? "Closing / Opening Cash" : "ক্লোজিং / ওপেনিং ক্যাশ"}:
-                        </span>
-                        <span className="closing-cash-val closing-cash-val-teal" data-testid="closing-cash-value">
-                          {formatCurrency(prevDaySummary.cash, digitMode)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="today-cash-merged-item">
-                      <div className="today-cash-merged-head">
-                        <span className="today-cash-merged-label">
-                          {uiLang === "en" ? "Closing / Opening Hand Cash" : "ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ"}:
-                        </span>
-                        <span className="closing-cash-val closing-cash-val-amber" data-testid="closing-hand-cash-value">
-                          {formatCurrency(prevDaySummary.handCash, digitMode)}
-                        </span>
-                      </div>
-                    </div>
+                <div className="kpi-card kpi-card-amber cash-today-card-accent" data-testid="today-hand-cash-box">
+                  <div className="kpi-label">{uiLang === "en" ? "Today's Hand Cash" : "আজকের হ্যান্ড ক্যাশ"}</div>
+                  <div className="kpi-value kpi-value-amber" data-testid="today-hand-cash-value">
+                    {formatCurrency(todayHandCash, digitMode)}
                   </div>
-                  <div className="kpi-sub kpi-sub-teal" data-testid="closing-opening-date" style={{ marginTop: "0.45rem" }}>
+                </div>
+                <div className="kpi-card kpi-card-purple cash-closing-card-accent" data-testid="closing-opening-cash-box">
+                  <div className="kpi-label">{uiLang === "en" ? "Closing / Opening Cash" : "ক্লোজিং / ওপেনিং ক্যাশ"}</div>
+                  <div className="kpi-value kpi-value-teal" data-testid="closing-cash-value">
+                    {formatCurrency(prevDaySummary.cash, digitMode)}
+                  </div>
+                  <div className="kpi-sub kpi-sub-teal" data-testid="closing-opening-date">
+                    📅 {formatLedgerDate(prevDate, digitMode)}
+                  </div>
+                </div>
+                <div className="kpi-card kpi-card-purple cash-closing-card-accent" data-testid="closing-opening-hand-cash-box">
+                  <div className="kpi-label">{uiLang === "en" ? "Closing / Opening Hand Cash" : "ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ"}</div>
+                  <div className="kpi-value kpi-value-amber" data-testid="closing-hand-cash-value">
+                    {formatCurrency(prevDaySummary.handCash, digitMode)}
+                  </div>
+                  <div className="kpi-sub kpi-sub-teal" data-testid="closing-opening-hand-date">
                     📅 {formatLedgerDate(prevDate, digitMode)}
                   </div>
                 </div>

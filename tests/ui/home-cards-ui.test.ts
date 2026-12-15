@@ -63,13 +63,14 @@ describe("homepage & Cash Summary 2-row cards", () => {
 
     const row2 = document.querySelector('[data-testid="today-cash-boxes"]')!;
     const row2Cards = Array.from(row2.querySelectorAll(".kpi-card"));
-    expect(row2Cards.length).toBe(2);
+    expect(row2Cards.length).toBe(4);
     expect(document.querySelector('[data-testid="today-cash-box"]')!.textContent).toContain("আজকের ক্যাশ");
-    expect(document.querySelector('[data-testid="today-cash-box"]')!.textContent).toContain("আজকের হ্যান্ড ক্যাশ");
     expect(document.querySelector('[data-testid="today-cash-box"]')!.textContent).not.toContain("আজকের ক্যাশ ও হ্যান্ড ক্যাশ");
+    expect(document.querySelector('[data-testid="today-hand-cash-box"]')!.textContent).toContain("আজকের হ্যান্ড ক্যাশ");
     expect(document.querySelector('[data-testid="today-cash-value"]')!.textContent).toContain(money(850));
     expect(document.querySelector('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(850));
     expect(document.querySelector('[data-testid="closing-opening-cash-box"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="closing-opening-hand-cash-box"]')).not.toBeNull();
 
     await act(async () => { root.unmount(); });
     localStorage.removeItem("dsp_show_home_extra_cards");

@@ -4731,3 +4731,19 @@ span.mobile-only {
     margin-bottom: 1.85rem !important;
   }
 }
+
+.kpi-card.cash-today-card-accent {
+  border-color: rgba(20, 184, 166, 0.45) !important;
+}
+
+.kpi-card.cash-closing-card-accent {
+  border-color: rgba(139, 92, 246, 0.45) !important;
+}
+
+[data-theme="light"] .kpi-card.cash-today-card-accent {
+  border-color: rgba(13, 148, 136, 0.45) !important;
+}
+
+[data-theme="light"] .kpi-card.cash-closing-card-accent {
+  border-color: rgba(124, 58, 237, 0.4) !important;
+}
