@@ -174,6 +174,7 @@ describe("Due Ledger UI (real component)", () => {
     await click(document.querySelector(".modal-card .modal-close-btn")!);
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="today-due-sales-value"]')!.textContent).toContain(formatCurrency(5250, "bn"));
+    expect(q('[data-testid="today-due-collected-value"]')!.textContent).toContain(formatCurrency(1200, "bn"));
     expect(document.querySelector('[data-testid="today-cash-value"]')!.textContent).toContain(formatCurrency(5250, "bn"));
     expect(document.querySelector('[data-testid="today-hand-cash-value"]')!.textContent).toContain(formatCurrency(1200, "bn"));
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);

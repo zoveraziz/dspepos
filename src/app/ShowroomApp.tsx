@@ -4558,6 +4558,12 @@ export default function ShowroomApp() {
                 <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Out today" : "আজ বের হয়েছে"}: </span><b className="text-teal-300">{formatCurrency(outToday, digitMode)}</b></span>
                 <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Received back today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
                 <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive (all days)" : "এখনো পাওনা (সব দিনের)"}: </span><b className="text-amber-300">{formatCurrency(stillOutside, digitMode)}</b></span>
+                {dueOn && (
+                  <span className="cash-summary-meta-item" data-testid="today-due-collected-item">
+                    <span className="text-slate-400 text-sm">{uiLang === "en" ? "Due collected today" : "বাকি উত্তোলন"}: </span>
+                    <b className="text-emerald-300" data-testid="today-due-collected-value">{formatCurrency(todaySummary.collected, digitMode)}</b>
+                  </span>
+                )}
               </div>
               <form onSubmit={handleCashMoveSubmit} data-testid="cash-move-form" className="space-y-4">
                 <div className="form-group">

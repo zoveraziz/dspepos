@@ -126,14 +126,17 @@ describe("Daily Expense UI (real component)", () => {
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="kpi-today-sales"]')!.textContent).toContain(money(10000)); // sales include baki
     expect(q('[data-testid="today-due-sales-value"]')!.textContent).toContain(money(2000)); // আজকের বাকি বিক্রি
+    expect(q('[data-testid="today-due-collected-item"]')!.textContent).toContain("বাকি উত্তোলন");
+    expect(q('[data-testid="today-due-collected-value"]')!.textContent).toContain(money(0));
     expect(cash()).toContain(money(9700)); // আজকের ক্যাশ = 10000 − 300
     expect(todayHandText()).toContain(money(7700)); // আজকের হ্যান্ড ক্যাশ = 9700 − 2000
     await act(async () => { root.unmount(); });
 
-    // Karim pays 500 today → আজকের হ্যান্ড ক্যাশ +500 (8200), আজকের ক্যাশ stays 9700, Stock Summary বাকি খাতা drops 2000 -> 1500
+    // Karim pays 500 today → বাকি উত্তোলন = 500, আজকের হ্যান্ড ক্যাশ +500 (8200), আজকের ক্যাশ stays 9700, Stock Summary বাকি খাতা drops 2000 -> 1500
     await dbManager.addDuePayment(`DUE-${credit.id}`, 500);
     const root2 = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="today-due-collected-value"]')!.textContent).toContain(money(500));
     expect(cash()).toContain(money(9700));
     expect(todayHandText()).toContain(money(8200));
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
