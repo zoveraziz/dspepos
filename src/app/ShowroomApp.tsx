@@ -4161,21 +4161,33 @@ export default function ShowroomApp() {
                   <div className="kpi-label">
                     2. {uiLang === "en" ? "Closing Cash / Opening Cash" : "ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ"}
                   </div>
-                  <div className="closing-cash-date" data-testid="closing-opening-date">
-                    📅 {uiLang === "en" ? "Previous day closing" : "গতদিনের ক্লোজিং"} ({formatLedgerDate(prevDate, digitMode)})
-                  </div>
-                  <div className="closing-cash-details">
-                    <div className="closing-cash-row">
-                      <span className="closing-cash-key">{uiLang === "en" ? "Cash" : "ক্যাশ"}:</span>
-                      <span className="closing-cash-val closing-cash-val-teal" data-testid="closing-cash-value">
-                        {formatCurrency(prevDaySummary.cash, digitMode)}
-                      </span>
+                  <div className="today-cash-merged-rows">
+                    <div className="today-cash-merged-item">
+                      <div className="today-cash-merged-head">
+                        <span className="today-cash-merged-label">
+                          {uiLang === "en" ? "Closing / Opening Cash" : "ক্লোজিং / ওপেনিং ক্যাশ"}:
+                        </span>
+                        <span className="closing-cash-val closing-cash-val-teal" data-testid="closing-cash-value">
+                          {formatCurrency(prevDaySummary.cash, digitMode)}
+                        </span>
+                      </div>
+                      <div className="kpi-sub kpi-sub-teal" data-testid="closing-opening-date">
+                        📅 {formatLedgerDate(prevDate, digitMode)} · {uiLang === "en" ? "Sales" : "বিক্রি"} {formatCurrency(prevDaySummary.salesPart, digitMode)} − {uiLang === "en" ? "Expense" : "খরচ"} {formatCurrency(prevDaySummary.expenses, digitMode)}
+                      </div>
                     </div>
-                    <div className="closing-cash-row">
-                      <span className="closing-cash-key">{uiLang === "en" ? "Hand Cash" : "হ্যান্ড ক্যাশ"}:</span>
-                      <span className="closing-cash-val closing-cash-val-amber" data-testid="closing-hand-cash-value">
-                        {formatCurrency(prevDaySummary.handCash, digitMode)}
-                      </span>
+                    <div className="today-cash-merged-item">
+                      <div className="today-cash-merged-head">
+                        <span className="today-cash-merged-label">
+                          {uiLang === "en" ? "Closing / Opening Hand Cash" : "ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ"}:
+                        </span>
+                        <span className="closing-cash-val closing-cash-val-amber" data-testid="closing-hand-cash-value">
+                          {formatCurrency(prevDaySummary.handCash, digitMode)}
+                        </span>
+                      </div>
+                      <div className="kpi-sub kpi-sub-teal" data-testid="closing-hand-cash-calc">
+                        📅 {formatLedgerDate(prevDate, digitMode)} · {uiLang === "en" ? "Cash" : "ক্যাশ"} {formatCurrency(prevDaySummary.cash, digitMode)} − {uiLang === "en" ? "taken out" : "বের হয়েছে"} {formatCurrency(prevDaySummary.out, digitMode)}
+                        {prevDaySummary.returned > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(prevDaySummary.returned, digitMode)}</>}
+                      </div>
                     </div>
                   </div>
                 </div>
