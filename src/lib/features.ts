@@ -42,26 +42,6 @@ export interface FeatureDefinition {
 
 export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
   {
-    key: "purchase_tab",
-    icon: "📦",
-    labelBn: "পণ্য ক্রয় মেনু",
-    labelEn: "Purchase Entry Menu",
-    descBn: "স্টক ও পণ্য ক্রয়ের ট্যাব চালু/বন্ধ করুন",
-    descEn: "Show or hide the Purchase Entry tab",
-    category: "core",
-    defaultOn: true,
-  },
-  {
-    key: "monthly_tab",
-    icon: "📊",
-    labelBn: "স্টক ও সামারি হিসাব মেনু",
-    labelEn: "Stock & Summary Menu",
-    descBn: "মাসিক খতিয়ান ও স্টক রিপোর্ট ট্যাব চালু/বন্ধ করুন",
-    descEn: "Show or hide the Monthly Ledger & Stock tab",
-    category: "core",
-    defaultOn: true,
-  },
-  {
     key: "addon_due_ledger",
     icon: "📒",
     labelBn: "বাকি খাতা (অ্যাড-অন ১)",
@@ -142,7 +122,9 @@ export function normalizeFeatureFlags(raw?: Record<string, any> | null): Feature
       }
     }
   }
-  // দৈনিক খরচ is always ON for every shop (nothing in settings / the Sheet can switch it off).
+  // Core menus are always ON for every shop (removed from Super Admin toggles).
+  merged.purchase_tab = true;
+  merged.monthly_tab = true;
   merged.addon_expense = true;
   return merged;
 }

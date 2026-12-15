@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeFeatureFlags, DEFAULT_FEATURE_FLAGS } from "@/lib/features";
+import { normalizeFeatureFlags, DEFAULT_FEATURE_FLAGS, FEATURE_DEFINITIONS } from "@/lib/features";
 
 describe("normalizeFeatureFlags", () => {
   it("returns defaults when given nothing", () => {
@@ -8,9 +8,10 @@ describe("normalizeFeatureFlags", () => {
   });
 
   it("accepts boolean values as-is", () => {
-    const result = normalizeFeatureFlags({ purchase_tab: false });
-    expect(result.purchase_tab).toBe(false);
-    expect(result.monthly_tab).toBe(true); // untouched default preserved
+    const result = normalizeFeatureFlags({ addon_due_ledger: true, addon_multi_counter: false });
+    expect(result.addon_due_ledger).toBe(true);
+    expect(result.addon_multi_counter).toBe(false);
+    expect(result.purchase_tab).toBe(true); // untouched default preserved
   });
 
   it("accepts the Google-Sheet ON/OFF string convention", () => {
@@ -18,10 +19,16 @@ describe("normalizeFeatureFlags", () => {
     expect(normalizeFeatureFlags({ addon_due_ledger: "OFF" }).addon_due_ledger).toBe(false);
   });
 
-  it("দৈনিক খরচ is always ON, whatever the settings say", () => {
+  it("core menus (দৈনিক খরচ, পণ্য ক্রয়, স্টক ও সামারি হিসাব) are always ON and core tab toggles are removed from Super Admin", () => {
     expect(normalizeFeatureFlags().addon_expense).toBe(true);
     expect(normalizeFeatureFlags({ addon_expense: "OFF" }).addon_expense).toBe(true);
     expect(normalizeFeatureFlags({ addon_expense: false }).addon_expense).toBe(true);
+    const forced = normalizeFeatureFlags({ purchase_tab: false, monthly_tab: "OFF" });
+    expect(forced.purchase_tab).toBe(true);
+    expect(forced.monthly_tab).toBe(true);
+    const keys = FEATURE_DEFINITIONS.map((f) => f.key);
+    expect(keys).not.toContain("purchase_tab");
+    expect(keys).not.toContain("monthly_tab");
   });
 
   it("accepts the Bengali চালু/বন্ধ convention", () => {
@@ -30,8 +37,8 @@ describe("normalizeFeatureFlags", () => {
   });
 
   it("ignores unrecognized string values rather than corrupting the flag", () => {
-    const result = normalizeFeatureFlags({ purchase_tab: "maybe" });
-    expect(result.purchase_tab).toBe(true); // falls back to default, not clobbered to a bad value
+    const result = normalizeFeatureFlags({ addon_due_ledger: "maybe" });
+    expect(result.addon_due_ledger).toBe(false); // falls back to default, not clobbered to a bad value
   });
 
   it("preserves unknown add-on keys for forward compatibility", () => {
