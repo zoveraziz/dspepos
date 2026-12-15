@@ -301,8 +301,11 @@ describe("Daily Expense UI (real component)", () => {
 
     // "টাকা পাইছি": 4000 comes back today against today's 10000 → recorded on today's date only
     const todayRow = Array.from(document.querySelectorAll<HTMLElement>("[data-loan-id]")).find((r) => (r.textContent || "").includes(money(10000)))!; // today's 10000 row (the old one is 5000)
+    // Regression: when submitted without detail, the Name cell MUST show the name ("মালিক"), never "—"
+    expect(todayRow.querySelectorAll("td")[1].textContent?.trim()).toBe("মালিক");
     await click(todayRow.querySelector('[data-testid="repay-btn"]')!);
     const modal = q('[data-testid="repay-modal"]')!;
+    expect(modal.textContent).toContain("মালিক");
     expect(modal.textContent).toContain(money(10000)); // still owed shown
     // more than owed is refused
     await setValue(modal.querySelector<HTMLInputElement>("input")!, "10001");

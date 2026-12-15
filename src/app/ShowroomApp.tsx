@@ -43,7 +43,7 @@ import {
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
 import { cleanExpenseText, handCashFromData, computeHandCash, entryKind, buildLoans, buildReceivables, previousDateString, dayCashSummary } from "@/lib/expense";
-import { cleanDueName, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
+import { cleanDueName, cleanDuePhone, displayDueCode, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
   id: number;
@@ -140,6 +140,7 @@ export default function ShowroomApp() {
   // Due Ledger (বাকি খাতা) add-on
   const [dueEntries, setDueEntries] = useState<DueRecord[]>([]);
   const dueNameInputRef = useRef<HTMLInputElement>(null);
+  const duePhoneInputRef = useRef<HTMLInputElement>(null);
   const dueAmountInputRef = useRef<HTMLInputElement>(null);
   const isSavingDueRef = useRef(false);
   // Daily Expense (দৈনিক খরচ) add-on
@@ -1931,8 +1932,8 @@ export default function ShowroomApp() {
     }
   };
 
-  // Due sale (বাকি): records a normal sale of the same amount AND a Due Ledger entry
-  // with the customer's name (Requires Manager or Admin login)
+  // Standalone due entry (বাকি খাতা): creates a Due Ledger record with a 4-digit ID and
+  // optional mobile number WITHOUT adding a duplicate sale to সেলস কাউন্টার.
   const handleDueSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (userRoleRef.current === "guest") {
@@ -1944,6 +1945,7 @@ export default function ShowroomApp() {
     if (isSavingDueRef.current) return;
 
     const name = cleanDueName(dueNameInputRef.current.value);
+    const phone = cleanDuePhone(duePhoneInputRef.current?.value || "");
     const val = parseFloat(dueAmountInputRef.current.value);
     if (!name) {
       showToast(uiLang === "en" ? "Please enter the customer's name." : "ক্রেতার নাম লিখুন।", "error");
@@ -1957,15 +1959,27 @@ export default function ShowroomApp() {
 
     isSavingDueRef.current = true;
     try {
-      const record = await dbManager.addSale(val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার", name);
-      lastAddedSaleIdRef.current = record.id;
+      const dueRec = await dbManager.addDue(
+        name,
+        val,
+        userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার",
+        phone
+      );
+      if (!dueRec) {
+        showToast(uiLang === "en" ? "Could not save due." : "বাকি সেভ করা যায়নি।", "error");
+        return;
+      }
       playCashChime();
       dueNameInputRef.current.value = "";
+      if (duePhoneInputRef.current) duePhoneInputRef.current.value = "";
       dueAmountInputRef.current.value = "";
       dueNameInputRef.current.focus();
       await refreshAllData();
+      const codeDisp = formatDigitString(displayDueCode(dueRec), digitModeRef.current);
       showToast(
-        uiLang === "en" ? `Due saved: ${name} — ${val}` : `বাকি সেভ হয়েছে: ${name} — ${val} টাকা`,
+        uiLang === "en"
+          ? `Due saved (#${codeDisp}): ${name} — ${val}`
+          : `বাকি সেভ হয়েছে (#${codeDisp}): ${name} — ${val} টাকা`,
         "success"
       );
       syncEngine.triggerSync();
@@ -1981,7 +1995,7 @@ export default function ShowroomApp() {
       openLoginModal("manager");
       return;
     }
-    setDueSlipPhone("");
+    setDueSlipPhone(d.phone || "");
     setDuePayAmount(view.kind === "pay" ? String(remainingOf(d.amount, d.payments)) : "");
     setDueSlipView(view);
     setDueSlipId(d.id);
@@ -3275,6 +3289,7 @@ export default function ShowroomApp() {
                   <label>{uiLang === "en" ? "Customer name" : "ক্রেতার নাম"}</label>
                   <input
                     ref={dueNameInputRef}
+                    data-testid="due-name-input"
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
                     maxLength={60}
@@ -3285,9 +3300,24 @@ export default function ShowroomApp() {
                   />
                 </div>
                 <div className="form-group">
+                  <label>{uiLang === "en" ? "Mobile number" : "মোবাইল নাম্বার"}</label>
+                  <input
+                    ref={duePhoneInputRef}
+                    data-testid="due-phone-input"
+                    type="tel"
+                    maxLength={20}
+                    disabled={userRole === "guest"}
+                    readOnly={userRole === "guest"}
+                    placeholder={uiLang === "en" ? "e.g. 017XXXXXXXX" : "যেমন: 017XXXXXXXX"}
+                    className="form-input"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="form-group">
                   <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
                   <input
                     ref={dueAmountInputRef}
+                    data-testid="due-amount-input"
                     type="number"
                     step="any"
                     min="1"
@@ -3304,7 +3334,7 @@ export default function ShowroomApp() {
                   disabled={userRole === "guest"}
                   className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
                 >
-                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "Save Due (also counts as a sale)" : "বাকি সেভ করুন (বিক্রিতেও যোগ হবে)"}
+                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "Save Due" : "বাকি সেভ করুন"}
                 </button>
               </form>
             </div>
@@ -3345,9 +3375,11 @@ export default function ShowroomApp() {
                 <table className="data-table mobile-card-table" data-testid="due-table">
                   <thead>
                     <tr>
+                      <th>{uiLang === "en" ? "ID" : "আইডি নং"}</th>
                       <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
                       <th>{t.colTime}</th>
                       <th>{uiLang === "en" ? "Customer" : "ক্রেতা"}</th>
+                      <th>{uiLang === "en" ? "Mobile" : "মোবাইল নাম্বার"}</th>
                       <th>{uiLang === "en" ? "Due (৳)" : "বাকি (৳)"}</th>
                       <th>{uiLang === "en" ? "Paid (৳)" : "পরিশোধ (৳)"}</th>
                       <th>{uiLang === "en" ? "Remaining (৳)" : "অবশিষ্ট (৳)"}</th>
@@ -3357,16 +3389,22 @@ export default function ShowroomApp() {
                   <tbody>
                     {dueEntries.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="text-center py-8 text-slate-400 mobile-empty-cell">
+                        <td colSpan={9} className="text-center py-8 text-slate-400 mobile-empty-cell">
                           {uiLang === "en" ? "No dues yet." : "এখনো কোনো বাকি নেই।"}
                         </td>
                       </tr>
                     ) : (
                       dueEntries.map((d) => (
                         <tr key={d.id}>
+                          <td className="font-mono font-bold text-amber-300" data-testid="due-row-code" data-label={uiLang === "en" ? "ID" : "আইডি নং"}>
+                            {formatDigitString(displayDueCode(d), digitMode)}
+                          </td>
                           <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(d.date, digitMode)}</td>
                           <td className="text-slate-300" data-label={t.colTime}>{formatDigitString(d.time, digitMode)}</td>
                           <td className="font-medium text-white" data-label={uiLang === "en" ? "Customer" : "ক্রেতা"}>{d.name}</td>
+                          <td className="text-slate-300 font-mono" data-testid="due-row-phone" data-label={uiLang === "en" ? "Mobile" : "মোবাইল নাম্বার"}>
+                            {d.phone ? formatDigitString(d.phone, digitMode) : "—"}
+                          </td>
                           <td className="amount-sale" data-label={uiLang === "en" ? "Due (৳)" : "বাকি (৳)"}>{formatCurrency(d.amount, digitMode)}</td>
                           <td className="text-emerald-400" data-label={uiLang === "en" ? "Paid (৳)" : "পরিশোধ (৳)"}>{formatCurrency(paidTotal(d.payments), digitMode)}</td>
                           <td className="font-bold text-amber-400" data-label={uiLang === "en" ? "Remaining (৳)" : "অবশিষ্ট (৳)"}>
@@ -4212,7 +4250,7 @@ export default function ShowroomApp() {
                         {loanLedger.loans.map((l) => (
                           <tr key={l.id} data-loan-id={l.id}>
                             <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(l.date, digitMode)}</td>
-                            <td className="font-medium text-white" data-label={uiLang === "en" ? "Name" : "নাম"}>{l.name || "—"}</td>
+                            <td className="font-medium text-white" data-label={uiLang === "en" ? "Name" : "নাম"}>{l.name || l.detail || "—"}</td>
                             <td className="font-bold text-teal-300" data-label={uiLang === "en" ? "Amount" : "টাকার পরিমাণ"}>{formatCurrency(l.amount, digitMode)}</td>
                             <td data-label={uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}>
                               <div className="mobile-cell-stack">
@@ -5482,8 +5520,8 @@ export default function ShowroomApp() {
                 <button type="button" onClick={() => setRepayLoanId(null)} className="modal-close-btn">✕</button>
               </div>
               <div style={{ marginTop: "0.9rem", lineHeight: 1.8, fontSize: "0.92rem" }}>
-                <div>👤 {uiLang === "en" ? "Who" : "কে নিয়েছেন"}: <b>{loan.name || "—"}</b></div>
-                {loan.detail && <div>📝 {loan.detail}</div>}
+                <div>👤 {uiLang === "en" ? "Who" : "কে নিয়েছেন"}: <b>{loan.name || loan.detail || "—"}</b></div>
+                {loan.name && loan.detail && <div>📝 {loan.detail}</div>}
                 <div>📅 {uiLang === "en" ? "Date taken" : "কবে নিয়েছেন"}: {loan.date}</div>
                 <div>💳 {uiLang === "en" ? "Taken" : "নিয়েছেন"}: {formatCurrency(loan.amount, digitMode)}</div>
                 <div>📊 {uiLang === "en" ? "Paid so far" : "এ পর্যন্ত পরিশোধ"}: {formatCurrency(loan.paid, digitMode)}</div>

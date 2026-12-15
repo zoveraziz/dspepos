@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
-  makeDueNote, dueNameFromNote, cleanDueName, legacyPaymentsFromNote,
-  paidTotal, remainingOf, isFullyPaid, withPayment, mergePayments, formatPayments, parsePayments,
+  makeDueNote, dueNameFromNote, cleanDueName, cleanDuePhone, cleanDueCode, nextDueCode, displayDueCode,
+  legacyPaymentsFromNote, paidTotal, remainingOf, isFullyPaid, withPayment, mergePayments, formatPayments, parsePayments,
 } from "@/lib/due-ledger";
 
 describe("due-ledger", () => {
@@ -52,5 +52,18 @@ describe("due-ledger", () => {
   it("reads legacy v1 note payments (with amount, or 'paid in full')", () => {
     expect(legacyPaymentsFromNote("বাকি: ক ‖ পরিশোধ: 150@2026-12-01 10:00:00", 400)).toEqual([{ amount: 150, at: "2026-12-01 10:00:00" }]);
     expect(legacyPaymentsFromNote("বাকি: ক ‖ পরিশোধ: 2026-12-11 14:30:00", 500)).toEqual([{ amount: 500, at: "2026-12-11 14:30:00" }]);
+  });
+
+  it("cleans phone numbers, generates sequential 4-digit codes, and provides deterministic fallback", () => {
+    expect(cleanDuePhone("০১৭১২-৩৪৫৬৭৮ (personal)")).toBe("01712-345678");
+    expect(cleanDueCode("১০০৫")).toBe("1005");
+    expect(cleanDueCode("123")).toBe("");
+    expect(nextDueCode([])).toBe("1001");
+    expect(nextDueCode(["1001", "1002", undefined])).toBe("1003");
+    expect(nextDueCode(["9999"])).toBe("1001");
+    expect(displayDueCode({ id: "DUE-1", code: "1042" })).toBe("1042");
+    const fallback = displayDueCode({ id: "DUE-legacy-abc" });
+    expect(fallback).toMatch(/^\d{4}$/);
+    expect(displayDueCode({ id: "DUE-legacy-abc" })).toBe(fallback);
   });
 });

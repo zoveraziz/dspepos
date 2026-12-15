@@ -41,11 +41,13 @@ export const LOG_HEADER_ROW = [
 // the server from the payments cell on every write. Totals live in M:N (formulas).
 export const DUE_COLUMNS = {
   DATE: 1, TIME: 2, NAME: 3, AMOUNT: 4, OPERATOR: 5, PAID: 6, REMAINING: 7, PAYMENTS: 8, SALE_ID: 9, UPDATED_AT: 10, ID: 11,
+  CODE: 19, PHONE: 20,
 } as const;
 export const DUE_HEADER_ROW = [
   "তারিখ", "সময়", "কাস্টমারের নাম", "মোট বাকি (৳)", "অপারেটর", "পরিশোধিত (৳)", "অবশিষ্ট বাকি (৳)",
   "পরিশোধের বিবরণ", "বিক্রির আইডি", "আপডেট সময়", "আইডি",
 ];
+export const DUE_EXTRA_HEADER_ROW = ["আইডি নং", "মোবাইল নাম্বার"];
 
 // খরচ_খাতা tab: source of truth for expenses. G (last) is the record id the app matches on.
 // H ("ধরন") is for people to read: খরচ / ড্রয়ারের বাইরে / ড্রয়ারে ফেরত / শুরুর ক্যাশ. The app itself goes by the id prefix.

@@ -64,8 +64,10 @@ export interface ExpenseRecord {
 // A customer's বাকি (credit). Separate from the sale it came from, so deleting the sale or
 // resetting sales data never removes it. The Google Sheet tab "বাকি_খাতা" is its source of truth.
 export interface DueRecord {
-  id: string; // "DUE-<sale id>"
+  id: string; // "DUE-<sale id>" or "DUE-<due id>"
+  code?: string; // 4-digit auto-generated customer/due ID (e.g. "1001")
   name: string;
+  phone?: string;
   amount: number; // original total due
   date: string;
   time: string;

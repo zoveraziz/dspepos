@@ -8,6 +8,7 @@
 
 export const DUE_NOTE_PREFIX = "বাকি: ";
 export const MAX_DUE_NAME_LENGTH = 60;
+export const MAX_DUE_PHONE_LENGTH = 20;
 // Legacy (v1) format only: payments used to be appended to the sale's note as
 //   "বাকি: <name> ‖ পরিশোধ: 200@2026-12-11 14:30:00"   (or "‖ পরিশোধ: <time>" = paid in full)
 export const LEGACY_PAID_SEPARATOR = " ‖ পরিশোধ: ";
@@ -26,6 +27,55 @@ export function cleanDueName(name: unknown): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, MAX_DUE_NAME_LENGTH);
+}
+
+const BN_DIGIT_OFFSET = "০".charCodeAt(0) - 48;
+function bnToEnDigits(s: string): string {
+  return s.replace(/[০-৯]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - BN_DIGIT_OFFSET));
+}
+
+export function cleanDuePhone(phone: unknown): string {
+  return bnToEnDigits(String(phone ?? ""))
+    .replace(/[^0-9+\-\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_DUE_PHONE_LENGTH);
+}
+
+export function cleanDueCode(code: unknown): string {
+  const digits = bnToEnDigits(String(code ?? "")).replace(/\D/g, "");
+  return /^\d{4}$/.test(digits) ? digits : "";
+}
+
+export function nextDueCode(existingCodes: (string | undefined)[]): string {
+  const used = new Set<number>();
+  let max = 1000;
+  for (const raw of existingCodes) {
+    const clean = cleanDueCode(raw);
+    if (!clean) continue;
+    const n = Number(clean);
+    if (n >= 1000 && n <= 9999) {
+      used.add(n);
+      if (n > max) max = n;
+    }
+  }
+  if (used.size === 0) return "1001";
+  if (max < 9999) return String(max + 1);
+  for (let n = 1001; n <= 9999; n++) {
+    if (!used.has(n)) return String(n);
+  }
+  return String(1000 + (existingCodes.length % 9000));
+}
+
+export function displayDueCode(d: { id: string; code?: string }): string {
+  const explicit = cleanDueCode(d.code);
+  if (explicit) return explicit;
+  let hash = 0;
+  const s = String(d.id || "");
+  for (let i = 0; i < s.length; i++) {
+    hash = (hash * 31 + s.charCodeAt(i)) % 9000;
+  }
+  return String(1000 + ((hash + 9000) % 9000));
 }
 
 // ---- the display note kept on the SALE row -------------------------------------------

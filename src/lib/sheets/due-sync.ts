@@ -4,13 +4,15 @@
 //    edits directly in the Sheet is reflected in every app.
 import { sheets_v4 } from "googleapis";
 import { getSheetsClient } from "./auth";
-import { TABS, DUE_COLUMNS as C, DUE_HEADER_ROW } from "./schema";
+import { TABS, DUE_COLUMNS as C, DUE_HEADER_ROW, DUE_EXTRA_HEADER_ROW } from "./schema";
 import { normalizeDate, normalizeTime, parseAmount } from "../sync/normalize";
-import { cleanDueName, formatPayments, mergePayments, parsePayments, paidTotal, remainingOf, DuePayment } from "../due-ledger";
+import { cleanDueName, cleanDueCode, cleanDuePhone, formatPayments, mergePayments, parsePayments, paidTotal, remainingOf, DuePayment } from "../due-ledger";
 
 export interface DueServerRecord {
   id: string;
+  code?: string;
   name: string;
+  phone?: string;
   amount: number;
   date: string;
   time: string;
@@ -31,8 +33,8 @@ export interface DueMutationInput {
 export const isDueMutation = (m: { payload?: unknown }) =>
   Boolean(m && m.payload && typeof m.payload === "object" && (m.payload as { kind?: unknown }).kind === "DUE");
 
-const RANGE = `${TABS.DUE}!A2:K`;
-const rowRange = (n: number) => `${TABS.DUE}!A${n}:K${n}`;
+const RANGE = `${TABS.DUE}!A2:T`;
+const rowRange = (n: number) => `${TABS.DUE}!A${n}:T${n}`;
 const ensuredDue = new Map<string, number>();
 const ENSURE_TTL_MS = 10 * 60 * 1000;
 
@@ -96,20 +98,41 @@ const TOTALS_ROW = ["মোট বাকি (সব)", "=SUM(D:D)", "মোট �
 
 async function ensureTotals(sheetId: string, force: boolean): Promise<void> {
   const sheets = await getSheetsClient();
+  let needTotals = force;
   if (!force) {
     const cur = await sheets.spreadsheets.values.get({
       spreadsheetId: sheetId,
-      range: `${TABS.DUE}!M1:R1`,
+      range: `${TABS.DUE}!M1:T1`,
       valueRenderOption: "FORMULA",
     });
     const row = (cur.data.values && cur.data.values[0]) || [];
-    if (row[1] === TOTALS_ROW[1] && row[3] === TOTALS_ROW[3] && row[5] === TOTALS_ROW[5]) return;
+    const totalsOk = row[1] === TOTALS_ROW[1] && row[3] === TOTALS_ROW[3] && row[5] === TOTALS_ROW[5];
+    const extrasOk = row[6] === DUE_EXTRA_HEADER_ROW[0] && row[7] === DUE_EXTRA_HEADER_ROW[1];
+    if (totalsOk && extrasOk) return;
+    needTotals = !totalsOk;
+    if (totalsOk && !extrasOk) {
+      await sheets.spreadsheets.values.update({
+        spreadsheetId: sheetId,
+        range: `${TABS.DUE}!S1:T1`,
+        valueInputOption: "RAW",
+        requestBody: { values: [DUE_EXTRA_HEADER_ROW] },
+      });
+      return;
+    }
+  }
+  if (needTotals) {
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: sheetId,
+      range: `${TABS.DUE}!M1:R1`,
+      valueInputOption: "USER_ENTERED",
+      requestBody: { values: [TOTALS_ROW] },
+    });
   }
   await sheets.spreadsheets.values.update({
     spreadsheetId: sheetId,
-    range: `${TABS.DUE}!M1:R1`,
-    valueInputOption: "USER_ENTERED",
-    requestBody: { values: [TOTALS_ROW] },
+    range: `${TABS.DUE}!S1:T1`,
+    valueInputOption: "RAW",
+    requestBody: { values: [DUE_EXTRA_HEADER_ROW] },
   });
 }
 
@@ -131,7 +154,9 @@ async function readDueRows(sheetId: string): Promise<DueRow[]> {
       rowNumber: idx + 2,
       record: {
         id,
+        code: cleanDueCode(r[C.CODE - 1]),
         name: cleanDueName(r[C.NAME - 1]),
+        phone: cleanDuePhone(r[C.PHONE - 1]),
         amount,
         date: normalizeDate(r[C.DATE - 1], id),
         time: normalizeTime(r[C.TIME - 1]),
@@ -160,6 +185,15 @@ function toRowValues(d: DueServerRecord): unknown[] {
     d.sale_id,
     d.updated_at,
     d.id,
+    "", // L
+    "", // M (totals header in row 1)
+    "", // N
+    "", // O
+    "", // P
+    "", // Q
+    "", // R
+    cleanDueCode(d.code),
+    cleanDuePhone(d.phone),
   ];
 }
 
@@ -211,6 +245,8 @@ export async function syncDues(
         // The Sheet wins for name / amount / date (an admin may have corrected them); only
         // payments are merged, so a payment taken on another device is never lost.
         const rec = existing.record;
+        if (!rec.code) rec.code = cleanDueCode(p.code);
+        if (!rec.phone) rec.phone = cleanDuePhone(p.phone);
         rec.payments = mergePayments(rec.amount, rec.payments, incomingPayments);
         rec.updated_at = now;
         const pendingAt = appendIndex.get(id);
@@ -228,7 +264,9 @@ export async function syncDues(
         if (!(amount > 0) || !name) continue;
         const rec: DueServerRecord = {
           id,
+          code: cleanDueCode(p.code),
           name,
+          phone: cleanDuePhone(p.phone),
           amount,
           date: normalizeDate(p.date as string, "") || normalizeDate(new Date()),
           time: normalizeTime(p.time as string),

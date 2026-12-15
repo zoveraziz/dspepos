@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS sync_meta (
 
 CREATE TABLE IF NOT EXISTS due_entries (
     id TEXT PRIMARY KEY,
+    code TEXT DEFAULT '',
     name TEXT NOT NULL,
+    phone TEXT DEFAULT '',
     amount REAL NOT NULL,
     date TEXT NOT NULL,
     time TEXT NOT NULL,

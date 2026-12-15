@@ -46,6 +46,9 @@ describe("Due Ledger UI (real component)", () => {
   });
 
   it("5 customers: add dues, partial + full payments, slip + WhatsApp", async () => {
+    // Existing counter sales of 4750 already recorded on Counter BEFORE entering dues
+    await dbManager.addSale(4750);
+
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -57,26 +60,42 @@ describe("Due Ledger UI (real component)", () => {
     expect(dueTab).toBeTruthy();
     await click(dueTab!);
 
-    const customers: [string, string][] = [
-      ["করিম সাহেব", "500"], ["রহিম", "1200"], ["সালমা বেগম", "300"], ["জব্বার", "750"], ["নাসরিন", "2000"],
+    const customers: [string, string, string][] = [
+      ["করিম সাহেব", "01711000001", "500"],
+      ["রহিম", "01712345678", "1200"],
+      ["সালমা বেগম", "01811000003", "300"],
+      ["জব্বার", "01911000004", "750"],
+      ["নাসরিন", "01611000005", "2000"],
     ];
-    for (const [name, amt] of customers) {
-      const inputs = document.querySelectorAll<HTMLInputElement>(".form-input");
-      await setValue(inputs[0], name);
-      await setValue(inputs[1], amt);
-      await submit(inputs[0].closest("form")!);
+    for (const [name, phone, amt] of customers) {
+      const nameInput = q<HTMLInputElement>('[data-testid="due-name-input"]')!;
+      const phoneInput = q<HTMLInputElement>('[data-testid="due-phone-input"]')!;
+      const amountInput = q<HTMLInputElement>('[data-testid="due-amount-input"]')!;
+      await setValue(nameInput, name);
+      await setValue(phoneInput, phone);
+      await setValue(amountInput, amt);
+      await submit(nameInput.closest("form")!);
     }
 
-    // Homepage has no KPI cards anymore; sales hold the 5 credit sales (500+1200+300+750+2000 = 4750)
+    // Homepage has no KPI cards anymore; entering 5 dues MUST NOT add new sales to সেলস কাউন্টার
     expect(document.querySelectorAll(".kpi-card").length).toBe(0);
-
-    // list shows all 5; sales hold the same 5 amounts
-    let text = document.body.textContent || "";
-    for (const [name] of customers) expect(text).toContain(name);
-    expect((await dbManager.getDueEntries()).length).toBe(5);
     expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750);
 
-    // Rahim pays 200 of 1200 through the slip
+    // Table includes আইডি নং (4-digit auto ID) and মোবাইল নাম্বার columns + all 5 rows
+    const headers = Array.from(document.querySelectorAll('[data-testid="due-table"] th')).map((h) => (h.textContent || "").trim());
+    expect(headers).toContain("আইডি নং");
+    expect(headers).toContain("মোবাইল নাম্বার");
+
+    let text = document.body.textContent || "";
+    for (const [name] of customers) expect(text).toContain(name);
+    const codes = Array.from(document.querySelectorAll('[data-testid="due-row-code"]')).map((e) => (e.textContent || "").trim());
+    expect(codes).toContain("১০০১");
+    expect(codes).toContain("১০০৫");
+    const phones = Array.from(document.querySelectorAll('[data-testid="due-row-phone"]')).map((e) => (e.textContent || "").trim());
+    expect(phones).toContain("০১৭১২৩৪৫৬৭৮");
+    expect((await dbManager.getDueEntries()).length).toBe(5);
+
+    // Rahim pays 200 of 1200 through the slip (phone number auto-pre-filled from Rahim's due record)
     const rahimRow = byText("tbody tr", "রহিম")!;
     await click(rahimRow.querySelector("button")!);
     expect(document.body.textContent).toContain("বাকি টাকা গ্রহণ");
@@ -91,7 +110,7 @@ describe("Due Ledger UI (real component)", () => {
     const wa = byText(".modal-card button", "হোয়াটসঅ্যাপে পাঠান")!;
     expect(wa).toBeTruthy();
     const tel = document.querySelector<HTMLInputElement>('.modal-card input[type="tel"]')!;
-    await setValue(tel, "01712345678");
+    expect(tel.value).toBe("01712345678");
     await click(wa);
     const url = String((window.open as any).mock.calls.at(-1)[0]);
     expect(url).toContain("wa.me/8801712345678");
@@ -117,7 +136,7 @@ describe("Due Ledger UI (real component)", () => {
     expect(document.body.textContent).toContain("সম্পূর্ণ পরিশোধিত");
     // close slip → sales untouched by payments
     await click(document.querySelector(".modal-card .modal-close-btn")!);
-    // Rahim paid 200 + 1000 today → ক্যাশ সামারী today's cash = 1200
+    // Rahim paid 200 + 1000 today → ক্যাশ সামারী today's cash = 1200 (4750 counter sale - 4750 credit + 1200 collected)
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(document.querySelector('[data-testid="today-cash-value"]')!.textContent).toContain(formatCurrency(1200, "bn"));
     await click(byText("button.tab-btn", "বাকি খাতা")!);

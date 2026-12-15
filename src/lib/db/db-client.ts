@@ -2,7 +2,7 @@ import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatemen
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
 import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, MAX_EXPENSE_DESC_LENGTH, MAX_STOCK_ITEM_DESC_LENGTH, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId, buildReceivables, recvIdOfPayment, recvPaymentId } from "../expense";
-import { cleanDueName, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
+import { cleanDueName, cleanDuePhone, cleanDueCode, nextDueCode, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
 import { buildSaleNote, parseSaleMeta, parsePurchaseMeta, saleProfit, cleanProductName, parseCostPrice, parseQuantity } from "../sale-meta";
 
 class DatabaseManager {
@@ -127,6 +127,10 @@ class DatabaseManager {
         sql: DB_SCHEMA_SQL,
       });
 
+      // Safe column upgrades for existing SQLite databases created before code/phone existed
+      try { await this.post("exec", { sql: `ALTER TABLE due_entries ADD COLUMN code TEXT DEFAULT ''` }); } catch {}
+      try { await this.post("exec", { sql: `ALTER TABLE due_entries ADD COLUMN phone TEXT DEFAULT ''` }); } catch {}
+
       console.log("[DB] SQLite3 WASM + OPFS Initialized successfully (0ms latency).");
     } catch (err) {
       console.warn("[DB] SQLite OPFS failed, activating Resilient IDB Engine:", err);
@@ -233,8 +237,8 @@ class DatabaseManager {
           } else if (sql.startsWith("INSERT OR REPLACE INTO due_entries")) {
             const p = st.params!;
             tx.objectStore("due_entries").put({
-              id: p[0], name: p[1], amount: Number(p[2]) || 0, date: p[3], time: p[4], operator: p[5],
-              sale_id: p[6], payments: p[7], created_at: p[8], updated_at: p[9],
+              id: p[0], code: p[1], name: p[2], phone: p[3], amount: Number(p[4]) || 0, date: p[5], time: p[6], operator: p[7],
+              sale_id: p[8], payments: p[9], created_at: p[10], updated_at: p[11],
             });
           } else if (sql.startsWith("INSERT OR REPLACE INTO expense_entries")) {
             const p = st.params!;
@@ -371,7 +375,7 @@ class DatabaseManager {
     return new Date(this.lastOutboxTs).toISOString();
   }
 
-  private generateShortId(type: "S" | "P", dateStr: string): string {
+  private generateShortId(type: "S" | "P" | "D", dateStr: string): string {
     const cleanDate = dateStr.replace(/-/g, "").slice(2);
     const randomSalt = Math.random().toString(36).substring(2, 7).toUpperCase();
     return `DSP-${cleanDate}-${type}${randomSalt}`;
@@ -448,9 +452,13 @@ class DatabaseManager {
     // A বাকি sale also creates its own, independent due record — in the SAME transaction,
     // so a sale and its due can never exist without each other at creation time.
     if (dueCustomer) {
+      const existingDues = await this.query<any>(`SELECT * FROM due_entries`);
+      const code = nextDueCode(existingDues.map((r) => r.code));
       const due: DueRecord = {
         id: `DUE-${record.id}`,
+        code,
         name: cleanDueName(dueCustomer),
+        phone: "",
         amount: record.amount,
         date: record.date,
         time: record.time,
@@ -720,10 +728,23 @@ class DatabaseManager {
 
   // ---- বাকি খাতা (independent of sales) ---------------------------------------------------
 
-  private dueUpsertSql = `INSERT OR REPLACE INTO due_entries (id, name, amount, date, time, operator, sale_id, payments, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  private dueUpsertSql = `INSERT OR REPLACE INTO due_entries (id, code, name, phone, amount, date, time, operator, sale_id, payments, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
   private dueParams(d: DueRecord): any[] {
-    return [d.id, d.name, d.amount, d.date, d.time, d.operator, d.sale_id, JSON.stringify(d.payments), d.created_at, d.updated_at];
+    return [
+      d.id,
+      cleanDueCode(d.code),
+      d.name,
+      cleanDuePhone(d.phone),
+      d.amount,
+      d.date,
+      d.time,
+      d.operator,
+      d.sale_id,
+      JSON.stringify(d.payments),
+      d.created_at,
+      d.updated_at,
+    ];
   }
 
   // The row + the outbox mutation that syncs it (kind:"DUE" tells the server it is a due).
@@ -751,7 +772,9 @@ class DatabaseManager {
     }
     return {
       id: String(row.id),
+      code: cleanDueCode(row.code),
       name: String(row.name || ""),
+      phone: cleanDuePhone(row.phone),
       amount: Number(row.amount) || 0,
       date: String(row.date || ""),
       time: String(row.time || ""),
@@ -761,6 +784,42 @@ class DatabaseManager {
       created_at: String(row.created_at || ""),
       updated_at: String(row.updated_at || ""),
     };
+  }
+
+  // Standalone due entry from বাকি খাতা: does NOT add a new sale to সেলস কাউন্টার.
+  async addDue(
+    name: string,
+    amount: number,
+    operator: string = "ম্যানেজার",
+    phone: string = ""
+  ): Promise<DueRecord | null> {
+    return this.serialize(async () => {
+      const cleanedName = cleanDueName(name);
+      const val = Number(amount);
+      if (!cleanedName || !(val > 0)) return null;
+      const cleanedPhone = cleanDuePhone(phone);
+      const existingDues = await this.query<any>(`SELECT * FROM due_entries`);
+      const code = nextDueCode(existingDues.map((r) => r.code));
+      const today = this.getTodayDateString();
+      const timeStr = this.getTodayTimeString();
+      const nowIso = this.nextTimestamp();
+      const due: DueRecord = {
+        id: `DUE-${this.generateShortId("D", today)}`,
+        code,
+        name: cleanedName,
+        phone: cleanedPhone,
+        amount: val,
+        date: today,
+        time: timeStr,
+        operator: operator || "ম্যানেজার",
+        sale_id: "",
+        payments: [],
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      await this.executeTransaction(this.dueUpsertStatements(due, "INSERT"));
+      return due;
+    });
   }
 
   private legacyDuesMigrated = false;

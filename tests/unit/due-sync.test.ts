@@ -118,4 +118,20 @@ describe("বাকি_খাতা server sync", () => {
     expect(fake._sheets.get(TABS.LOG)!.rows.length).toBe(1); // sales gone
     expect(rows().length).toBe(2); // due kept
   });
+
+  it("round-trips 4-digit customer ID (code) and mobile phone in S:T while keeping A:K and M1:R1 totals intact", async () => {
+    await syncDues(
+      SHEET,
+      [due("DUE-CODE-1", "তারেক", 800, { code: "1001", phone: "01711223344", sale_id: "" })],
+      false
+    );
+    expect(rows()[0].slice(18, 20)).toEqual(["আইডি নং", "মোবাইল নাম্বার"]);
+    expect(rows()[0].slice(12, 18)).toEqual(["মোট বাকি (সব)", "=SUM(D:D)", "মোট পরিশোধিত", "=SUM(F:F)", "এখনো বাকি", "=SUM(G:G)"]);
+    expect(rowOf("তারেক").slice(0, 4)).toEqual(["2026-12-11", "10:30:00", "তারেক", 800]);
+    expect(rowOf("তারেক")[18]).toBe("1001");
+    expect(rowOf("তারেক")[19]).toBe("01711223344");
+    const snap = (await syncDues(SHEET, [], true))!;
+    expect(snap[0].code).toBe("1001");
+    expect(snap[0].phone).toBe("01711223344");
+  });
 });
