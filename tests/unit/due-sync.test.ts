@@ -133,5 +133,20 @@ describe("বাকি_খাতা server sync", () => {
     const snap = (await syncDues(SHEET, [], true))!;
     expect(snap[0].code).toBe("1001");
     expect(snap[0].phone).toBe("01711223344");
+
+    // UPDATE overwrites an existing phone number and can clear it to empty
+    await syncDues(
+      SHEET,
+      [{ mutation_id: "m-upd-phone-1", record_id: "DUE-CODE-1", action: "UPDATE", payload: { kind: "DUE", id: "DUE-CODE-1", phone: "01900112233" } }],
+      false
+    );
+    expect(rowOf("তারেক")[19]).toBe("01900112233");
+
+    await syncDues(
+      SHEET,
+      [{ mutation_id: "m-upd-phone-2", record_id: "DUE-CODE-1", action: "UPDATE", payload: { kind: "DUE", id: "DUE-CODE-1", phone: "" } }],
+      false
+    );
+    expect(rowOf("তারেক")[19]).toBe("");
   });
 });

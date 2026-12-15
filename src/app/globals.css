@@ -4496,6 +4496,27 @@ span.mobile-only {
     justify-content: flex-end;
     gap: 0.4rem;
   }
+  .mobile-card-table td.due-customer-action-cell {
+    justify-content: stretch;
+  }
+  .mobile-card-table td.due-customer-action-cell::before {
+    display: none;
+  }
+  .mobile-card-table .mobile-cell-actions.due-customer-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+    justify-content: stretch;
+    gap: 0.32rem;
+  }
+  .mobile-card-table .due-customer-actions > button {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    white-space: nowrap;
+    font-size: 0.78rem;
+    padding: 0.44rem 0.3rem;
+  }
   .mobile-card-table tfoot td.mobile-card-foot-title {
     justify-content: flex-start;
     text-align: left !important;
@@ -5056,6 +5077,23 @@ span.mobile-only {
   margin-top: 0.95rem;
   padding-top: 0.85rem;
   border-top: 1px solid var(--border-color);
+}
+
+.due-phone-edit-row {
+  display: flex;
+  gap: 0.45rem;
+  align-items: stretch;
+}
+
+.due-phone-edit-row .form-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.due-phone-save-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0.5rem 0.9rem;
 }
 
 .due-statement-btn-grid {

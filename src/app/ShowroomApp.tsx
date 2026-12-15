@@ -174,6 +174,7 @@ export default function ShowroomApp() {
   const [customerPayAmount, setCustomerPayAmount] = useState("");
   const [customerPaySaving, setCustomerPaySaving] = useState(false);
   const [customerMsgPhone, setCustomerMsgPhone] = useState("");
+  const [customerPhoneSaving, setCustomerPhoneSaving] = useState(false);
   const [previewSaleSlip, setPreviewSaleSlip] = useState<TransactionRecord | null>(null);
   const [receiptPaperWidth, setReceiptPaperWidth] = useState<ReceiptPaperWidth>("58mm");
 
@@ -2132,22 +2133,40 @@ export default function ShowroomApp() {
     window.open(url, "_blank");
   };
 
-  const handleCustomerStatementSms = (c: DueCustomerSummary, overridePhone?: string) => {
-    const rawDigits = toEnglishDigits(overridePhone ?? c.phone ?? "").replace(/\D/g, "");
-    const body = encodeURIComponent(getCustomerStatementBody(c));
-    const url = rawDigits ? `sms:${rawDigits}?body=${body}` : `sms:?body=${body}`;
-    window.open(url, "_blank");
-  };
-
-  const handleCustomerStatementCopy = async (c: DueCustomerSummary) => {
-    const body = getCustomerStatementBody(c);
+  const handleCustomerPhoneSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!activeDueCustomer || customerPhoneSaving) return;
+    setCustomerPhoneSaving(true);
     try {
-      if (navigator?.clipboard?.writeText) {
-        await navigator.clipboard.writeText(body);
+      const updated = await dbManager.updateCustomerDuePhone(
+        activeDueCustomer.entries.map((d) => d.id),
+        customerMsgPhone
+      );
+      if (!updated) {
+        showToast(uiLang === "en" ? "Could not save mobile number." : "মোবাইল নাম্বার সেভ করা যায়নি।", "error");
+        return;
       }
-      showToast(uiLang === "en" ? "Statement copied!" : "বাকির হিসাব কপি হয়েছে!", "success");
-    } catch {
-      showToast(uiLang === "en" ? "Copy failed." : "কপি করা যায়নি।", "error");
+      await refreshAllData();
+      setCustomerMsgPhone(updated[0]?.phone || "");
+      syncEngine.triggerSync();
+      showToast(
+        updated[0]?.phone
+          ? uiLang === "en"
+            ? "Mobile number saved!"
+            : "মোবাইল নাম্বার সেভ হয়েছে!"
+          : uiLang === "en"
+            ? "Mobile number cleared!"
+            : "মোবাইল নাম্বার মুছে ফেলা হয়েছে!",
+        "success"
+      );
+    } catch (err: any) {
+      showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      setCustomerPhoneSaving(false);
     }
   };
 
@@ -3673,8 +3692,8 @@ export default function ShowroomApp() {
                                 ? formatCurrency(c.remaining, digitMode)
                                 : `✔ ${uiLang === "en" ? "Cleared" : "পরিশোধ"}`}
                             </td>
-                            <td className="text-right" data-label={t.colAction}>
-                              <div className="mobile-cell-actions">
+                            <td className="text-right due-customer-action-cell" data-label={t.colAction}>
+                              <div className="mobile-cell-actions due-customer-actions">
                                 <button
                                   type="button"
                                   data-testid="due-customer-detail-btn"
@@ -6192,21 +6211,36 @@ export default function ShowroomApp() {
               </div>
 
               <div className="due-statement-actions" data-testid="customer-statement-actions">
-                <div className="form-group" style={{ marginBottom: "0.55rem" }}>
+                <form
+                  onSubmit={handleCustomerPhoneSave}
+                  data-testid="customer-phone-form"
+                  className="form-group due-phone-edit-form"
+                  style={{ marginBottom: "0.55rem" }}
+                >
                   <label style={{ fontSize: "0.8rem" }}>
-                    📱 {uiLang === "en" ? "Mobile number for message (optional)" : "মেসেজ পাঠানোর মোবাইল নাম্বার"}
+                    📱 {uiLang === "en" ? "Customer mobile number" : "কাস্টমারের মোবাইল নাম্বার"}
                   </label>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    data-testid="customer-statement-phone"
-                    value={customerMsgPhone}
-                    onChange={(e) => setCustomerMsgPhone(e.target.value)}
-                    placeholder="017XXXXXXXX"
-                    className="form-input"
-                    autoComplete="off"
-                  />
-                </div>
+                  <div className="due-phone-edit-row">
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      data-testid="customer-statement-phone"
+                      value={customerMsgPhone}
+                      onChange={(e) => setCustomerMsgPhone(e.target.value)}
+                      placeholder="017XXXXXXXX"
+                      className="form-input"
+                      autoComplete="off"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="customer-phone-save-btn"
+                      disabled={customerPhoneSaving}
+                      className="btn-primary due-phone-save-btn cursor-pointer"
+                    >
+                      💾 {customerPhoneSaving ? "..." : uiLang === "en" ? "Save" : "সেভ"}
+                    </button>
+                  </div>
+                </form>
                 <div className="due-statement-btn-grid">
                   <button
                     type="button"
@@ -6215,22 +6249,6 @@ export default function ShowroomApp() {
                     className="btn-share-whatsapp cursor-pointer"
                   >
                     💬 {uiLang === "en" ? "WhatsApp" : "হোয়াটসঅ্যাপে পাঠান"}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="customer-statement-sms-btn"
-                    onClick={() => handleCustomerStatementSms(cust, customerMsgPhone)}
-                    className="btn-table-action cursor-pointer"
-                  >
-                    📩 {uiLang === "en" ? "SMS" : "SMS পাঠান"}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="customer-statement-copy-btn"
-                    onClick={() => handleCustomerStatementCopy(cust)}
-                    className="btn-table-action cursor-pointer"
-                  >
-                    📋 {uiLang === "en" ? "Copy" : "মেসেজ কপি"}
                   </button>
                   <button
                     type="button"

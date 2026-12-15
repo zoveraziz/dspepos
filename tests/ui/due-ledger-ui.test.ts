@@ -108,12 +108,33 @@ describe("Due Ledger UI (real component)", () => {
     await setValue(q<HTMLInputElement>('[data-testid="due-search-input"]')!, "");
     expect(document.querySelectorAll('[data-testid="due-customer-table"] tbody tr').length).toBe(5);
 
+    // Action cell carries single-row classes for mobile view
+    expect(q('[data-testid="due-customer-table"] .due-customer-actions')).toBeTruthy();
+
     // Click Rahim's name -> Customer Statement Modal opens showing combined total (1700) & timeline
     await click(byText('[data-testid="due-customer-name-btn"]', "রহিম")!);
     const custModal = q('[data-testid="due-customer-modal"]')!;
     expect(custModal).toBeTruthy();
     expect(custModal.textContent).toContain("#১০০২");
     expect(custModal.textContent).toContain("রহিম");
+
+    // SMS & Copy buttons are removed from Customer Statement Modal
+    expect(q('[data-testid="customer-statement-sms-btn"]')).toBeNull();
+    expect(q('[data-testid="customer-statement-copy-btn"]')).toBeNull();
+
+    // Edit, clear, and save customer mobile number inside বিস্তারিত modal
+    expect(q<HTMLInputElement>('[data-testid="customer-statement-phone"]')!.value).toBe("01712345678");
+    await setValue(q<HTMLInputElement>('[data-testid="customer-statement-phone"]')!, "01899887766");
+    await submit(q('[data-testid="customer-phone-form"]')!);
+    expect(q('[data-testid="due-customer-table"]')!.textContent).toContain("০১৮৯৯৮৮৭৭৬৬");
+
+    await setValue(q<HTMLInputElement>('[data-testid="customer-statement-phone"]')!, "");
+    await submit(q('[data-testid="customer-phone-form"]')!);
+    expect(q('[data-testid="due-customer-table"]')!.textContent).not.toContain("০১৮৯৯৮৮৭৭৬৬");
+
+    await setValue(q<HTMLInputElement>('[data-testid="customer-statement-phone"]')!, "01712345678");
+    await submit(q('[data-testid="customer-phone-form"]')!);
+    expect(q('[data-testid="due-customer-table"]')!.textContent).toContain("০১৭১২৩৪৫৬৭৮");
 
     // Take lump-sum FIFO payment (200) inside Customer Statement Modal
     await setValue(q<HTMLInputElement>('[data-testid="customer-due-pay-input"]')!, "200");

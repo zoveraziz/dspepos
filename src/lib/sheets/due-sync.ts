@@ -246,7 +246,7 @@ export async function syncDues(
         // payments are merged, so a payment taken on another device is never lost.
         const rec = existing.record;
         if (!rec.code) rec.code = cleanDueCode(p.code);
-        if (!rec.phone) rec.phone = cleanDuePhone(p.phone);
+        if ("phone" in p && p.phone !== undefined) rec.phone = cleanDuePhone(p.phone);
         rec.payments = mergePayments(rec.amount, rec.payments, incomingPayments);
         rec.updated_at = now;
         const pendingAt = appendIndex.get(id);

@@ -944,6 +944,31 @@ class DatabaseManager {
     });
   }
 
+  // Updates or clears the customer's mobile number across all of their due entries
+  // and queues sync outbox UPDATEs so the Sheet stays in sync.
+  async updateCustomerDuePhone(dueIds: string[], phone: string): Promise<DueRecord[] | null> {
+    return this.serialize(async () => {
+      if (!Array.isArray(dueIds) || dueIds.length === 0) return null;
+      const wanted = new Set(dueIds.map((id) => String(id)));
+      const cleaned = cleanDuePhone(phone);
+      const allRows = (await this.query<any>(`SELECT * FROM due_entries`))
+        .map((r) => this.toDueRecord(r))
+        .filter((d) => wanted.has(d.id));
+      if (allRows.length === 0) return null;
+
+      const nowIso = new Date().toISOString();
+      const statements: DbTransactionStatement[] = [];
+      const updatedList: DueRecord[] = [];
+      for (const due of allRows) {
+        const updated: DueRecord = { ...due, phone: cleaned, updated_at: nowIso };
+        statements.push(...this.dueUpsertStatements(updated, "UPDATE"));
+        updatedList.push(updated);
+      }
+      await this.executeTransaction(statements);
+      return updatedList;
+    });
+  }
+
   // Admin removes a due (also removed from the Google Sheet on the next sync).
   async deleteDue(id: string): Promise<void> {
     return this.serialize(async () => {

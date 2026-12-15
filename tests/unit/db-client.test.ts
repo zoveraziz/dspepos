@@ -401,4 +401,22 @@ describe("Due Ledger (local DB)", () => {
     expect(masumEntries[0].payments.reduce((s, p) => s + p.amount, 0)).toBe(500);
     expect(masumEntries[1].payments.reduce((s, p) => s + p.amount, 0)).toBe(200);
   });
+
+  it("updateCustomerDuePhone saves, updates, and clears mobile number across customer entries and queues UPDATE sync", async () => {
+    const d1 = (await dbManager.addDue("রনি", 400, "ম্যানেজার", ""))!;
+    const d2 = (await dbManager.addDue("রনি", 250, "ম্যানেজার", ""))!;
+    expect(d1.phone).toBe("");
+
+    await dbManager.updateCustomerDuePhone([d1.id, d2.id], "01755667788");
+    let all = (await dbManager.getDueEntries()).filter((d) => d.name === "রনি");
+    expect(all.every((d) => d.phone === "01755667788")).toBe(true);
+
+    await dbManager.updateCustomerDuePhone([d1.id, d2.id], "01811223344");
+    all = (await dbManager.getDueEntries()).filter((d) => d.name === "রনি");
+    expect(all.every((d) => d.phone === "01811223344")).toBe(true);
+
+    await dbManager.updateCustomerDuePhone([d1.id, d2.id], "");
+    all = (await dbManager.getDueEntries()).filter((d) => d.name === "রনি");
+    expect(all.every((d) => d.phone === "")).toBe(true);
+  });
 });
