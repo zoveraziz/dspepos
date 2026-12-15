@@ -789,7 +789,6 @@ describe("স্টক ও সামারি হিসাব tab: unified 5-box
 describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ", () => {
   it("shows strictly the previous day's closing Cash & Hand Cash with yesterday's date alongside today's two boxes", async () => {
     const { previousDateString } = await import("@/lib/expense");
-    const { formatLedgerDate } = await import("@/lib/i18n");
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
 
@@ -844,8 +843,8 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
     const box4 = q('[data-testid="closing-opening-hand-cash-box"]')!;
     expect(box3.textContent).toContain("ক্লোজিং / ওপেনিং ক্যাশ");
     expect(box4.textContent).toContain("ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ");
-    expect(q('[data-testid="closing-opening-date"]')!.textContent).toContain(formatLedgerDate(yesterday, "bn"));
-    expect(q('[data-testid="closing-opening-hand-date"]')!.textContent).toContain(formatLedgerDate(yesterday, "bn"));
+    expect(q('[data-testid="closing-opening-date"]')).toBeNull();
+    expect(q('[data-testid="closing-opening-hand-date"]')).toBeNull();
     expect(q('[data-testid="closing-cash-value"]')!.textContent).toContain(money(1400));
     expect(q('[data-testid="closing-hand-cash-value"]')!.textContent).toContain(money(1250));
 

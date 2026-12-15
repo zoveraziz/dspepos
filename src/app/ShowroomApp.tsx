@@ -4140,17 +4140,11 @@ export default function ShowroomApp() {
                   <div className="kpi-value kpi-value-teal" data-testid="closing-cash-value">
                     {formatCurrency(prevDaySummary.cash, digitMode)}
                   </div>
-                  <div className="kpi-sub kpi-sub-teal" data-testid="closing-opening-date">
-                    📅 {formatLedgerDate(prevDate, digitMode)}
-                  </div>
                 </div>
                 <div className="kpi-card kpi-card-purple cash-closing-card-accent" data-testid="closing-opening-hand-cash-box">
                   <div className="kpi-label">{uiLang === "en" ? "Closing / Opening Hand Cash" : "ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ"}</div>
                   <div className="kpi-value kpi-value-amber" data-testid="closing-hand-cash-value">
                     {formatCurrency(prevDaySummary.handCash, digitMode)}
-                  </div>
-                  <div className="kpi-sub kpi-sub-teal" data-testid="closing-opening-hand-date">
-                    📅 {formatLedgerDate(prevDate, digitMode)}
                   </div>
                 </div>
               </div>
