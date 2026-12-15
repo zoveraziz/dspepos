@@ -28,10 +28,15 @@ export function formatCurrency(
   options: { decimals?: number } = {}
 ): string {
   const isNegative = val < 0;
-  const absVal = Math.abs(val);
-  const decimals = options.decimals !== undefined ? options.decimals : (absVal % 1 === 0 ? 0 : 2);
+  const roundedAbs = Math.round((Math.abs(val) + Number.EPSILON) * 100) / 100;
+  const decimals =
+    options.decimals !== undefined
+      ? options.decimals
+      : Math.round(roundedAbs * 100) % 100 === 0
+        ? 0
+        : 2;
   // Format with South Asian lakh/crore grouping standard in Bangladesh & India
-  const formatted = absVal.toLocaleString("en-IN", {
+  const formatted = roundedAbs.toLocaleString("en-IN", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });

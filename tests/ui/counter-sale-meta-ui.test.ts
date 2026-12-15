@@ -450,7 +450,8 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     await click(byText("button.tab-btn", "সেলস কাউন্টার")!);
     expect(q('button[data-action="edit-meta"]')).toBeNull();
     expect(q('[data-testid="counter-admin-today-profit"]')).toBeNull();
-    expect(q('[data-testid="today-sales-table"] tfoot')!.textContent).toContain(formatCurrency(500, "bn", { decimals: 2 }));
+    expect(q('[data-testid="today-sales-table"] tfoot')!.textContent).toContain(formatCurrency(500, "bn"));
+    expect(q('[data-testid="today-sales-table"] tfoot')!.textContent).not.toContain(".০০");
 
     // 3b. Clicking 🖨️ স্লিপ opens Receipt Preview Modal (never leaks cost/profit) & triggers print
     await click(q('button[data-action="print"]')!);
@@ -458,7 +459,8 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     expect(slipModal).not.toBeNull();
     const previewText = q('[data-testid="sale-slip-preview"]')!.textContent || "";
     expect(previewText).toContain("মিষ্টি দই");
-    expect(previewText).toContain("৫০০.০০");
+    expect(previewText).toContain("৳৫০০");
+    expect(previewText).not.toContain("৫০০.০০");
     expect(previewText).not.toContain("৩২০");
     expect(previewText).not.toContain("১৮০");
     await click(q('[data-testid="paper-width-80"]')!);

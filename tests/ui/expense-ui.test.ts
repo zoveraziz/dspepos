@@ -393,11 +393,11 @@ describe("দৈনিক ক্রয়, বিক্রি ও অবশি�
     const rows = Array.from(document.querySelectorAll<HTMLElement>("table.data-table tbody tr")).filter((r) => r.querySelector(".ledger-cell-date"));
     const exp = rows.map((r) => (r.querySelector(".ledger-cell-expense")?.textContent || ""));
     expect(rows.length).toBe(2); // today + the old day that only had an expense
-    expect(exp.some((t) => t.includes(money(200, 2)))).toBe(true); // today: 150 + 50 (the 999 cash-out is not an expense)
-    expect(exp.some((t) => t.includes(money(70, 2)))).toBe(true);
-    const todayRow = rows.find((r) => (r.textContent || "").includes(money(1000, 2)))!;
-    expect(todayRow.textContent).toContain(money(400, 2)); // purchase column still there
-    expect(document.querySelector("tfoot")!.textContent).toContain(money(270, 2)); // 200 + 70
+    expect(exp.some((t) => t.includes(money(200)))).toBe(true); // today: 150 + 50 (the 999 cash-out is not an expense)
+    expect(exp.some((t) => t.includes(money(70)))).toBe(true);
+    const todayRow = rows.find((r) => (r.textContent || "").includes(money(1000)))!;
+    expect(todayRow.textContent).toContain(money(400)); // purchase column still there
+    expect(document.querySelector("tfoot")!.textContent).toContain(money(270)); // 200 + 70
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
   });
@@ -472,7 +472,7 @@ describe("ক্যাশ সামারী page: শুরুর ক্যা�
     expect(heads).toEqual(["তারিখ", "নাম", "টাকার পরিমাণ", "পরিশোধিত টাকার পরিমাণ", "অবশিষ্ট পাওনা", "অ্যাকশন"]);
     let row = document.querySelector<HTMLElement>("[data-recv-id]")!;
     expect(row.textContent).toContain("মাসুদ সাহেব");
-    expect(row.textContent).toContain(money(50000, 2));
+    expect(row.textContent).toContain(money(50000));
 
     // he pays 20000, then tries too much, then the rest
     await click(row.querySelector('[data-testid="recv-repay-btn"]')!);
@@ -480,8 +480,8 @@ describe("ক্যাশ সামারী page: শুরুর ক্যা�
     await submit(q('[data-testid="repay-modal"]')!.querySelector("form")!);
     expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(120000));
     row = document.querySelector<HTMLElement>("[data-recv-id]")!;
-    expect(row.textContent).toContain(money(20000, 2)); // repaid
-    expect(row.textContent).toContain(money(30000, 2)); // still owed
+    expect(row.textContent).toContain(money(20000)); // repaid
+    expect(row.textContent).toContain(money(30000)); // still owed
     await click(row.querySelector('[data-testid="recv-repay-btn"]')!);
     await setValue(q('[data-testid="repay-modal"]')!.querySelector<HTMLInputElement>("input")!, "30001");
     await submit(q('[data-testid="repay-modal"]')!.querySelector("form")!);
@@ -1003,8 +1003,8 @@ describe("Manager RBAC: works in counter, expense, cash, purchase & due; zero-cl
     await click(byText("button.tab-btn", "সিঙ্ক")!);
     await click(q('[data-testid="toggle-opening-stock-itemized"]')!);
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain("৳০.০০");
-    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain("৳০.০০");
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toBe("৳০");
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toBe("৳০");
 
     await act(async () => { root.unmount(); });
   });
