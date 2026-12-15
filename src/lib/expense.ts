@@ -236,6 +236,8 @@ export function dayCashSummary(opts: {
   expenses: number;
   out: number;
   returned: number;
+  creditSales: number;
+  collected: number;
 } {
   const d = opts.date;
   const sales = d ? opts.salesByDate.filter((x) => x.date === d).reduce((s, x) => s + x.total, 0) : 0;
@@ -248,9 +250,10 @@ export function dayCashSummary(opts: {
   const expenses = sumKind("EXPENSE");
   const out = sumKind("OUT");
   const returned = sumKind("RETURN");
-  const cash = computeHandCash({ openingCash: 0, sales, creditSales, collected, expenses, out: 0, returned: 0 });
-  const handCash = computeHandCash({ openingCash: 0, sales: cash, expenses: 0, out, returned });
+  // Option ক: আজকের ক্যাশ = বিক্রি − খরচ; আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − বাকি বিক্রি + বাকি আদায় − বের হওয়া + ফেরত
+  const cash = computeHandCash({ openingCash: 0, sales, creditSales: 0, collected: 0, expenses, out: 0, returned: 0 });
+  const handCash = computeHandCash({ openingCash: 0, sales: cash, creditSales, collected, expenses: 0, out, returned });
   const salesPart = Math.round((cash + expenses + Number.EPSILON) * 100) / 100;
-  return { date: d, cash, handCash, salesPart, expenses, out, returned };
+  return { date: d, cash, handCash, salesPart, expenses, out, returned, creditSales, collected };
 }
 

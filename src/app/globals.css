@@ -3480,6 +3480,9 @@ span.mobile-only {
   .monthly-kpi-grid {
     grid-template-columns: repeat(5, 1fr) !important;
   }
+  .monthly-kpi-grid.monthly-kpi-grid-6 {
+    grid-template-columns: repeat(3, 1fr) !important;
+  }
   .monthly-kpi-grid .monthly-kpi-card {
     padding: 1rem 1.05rem;
   }

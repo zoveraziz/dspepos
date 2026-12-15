@@ -89,8 +89,8 @@ export function buildDailyReport(i: DailyReportInput): string {
     });
 
     const shopHandCash = Math.round((openingCash + receivablePaid + Number.EPSILON) * 100) / 100;
-    const todayCash = Math.round((totalSale - dueSalesToday + collectedToday - totalExpense + Number.EPSILON) * 100) / 100;
-    const todayHandCash = Math.round((todayCash - outToday + returned + Number.EPSILON) * 100) / 100;
+    const todayCash = Math.round((totalSale - totalExpense + Number.EPSILON) * 100) / 100;
+    const todayHandCash = Math.round((todayCash - dueSalesToday + collectedToday - outToday + returned + Number.EPSILON) * 100) / 100;
 
     // cash-out rows read "নাম ‖ বিবরণ" → show "নাম — বিবরণ"
     const label = (x: ExpenseLike) => {

@@ -115,24 +115,29 @@ describe("Daily Expense UI (real component)", () => {
     await act(async () => { root.unmount(); });
   });
 
-  it("flag ON + baki ON: cash = cash sales + collected − expense (baki is NOT cash)", async () => {
+  it("flag ON + baki ON: আজকের ক্যাশ = sales − expense; আজকের হ্যান্ড ক্যাশ deducts আজকের বাকি বিক্রি + adds collection; permanent বাকি খাতা box on Stock Summary drops on payment", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addSale(8000); // cash sale
-    const credit = await dbManager.addSale(2000, "ম্যানেজার", "করিম"); // baki sale → counted in sales, not cash
+    const credit = await dbManager.addSale(2000, "ম্যানেজার", "করিম"); // baki sale → counted in sales & আজকের বাকি বিক্রি
     await dbManager.addExpense("ভাড়া", 300);
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true }));
     const root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="kpi-today-sales"]')!.textContent).toContain(money(10000)); // sales include baki
-    expect(cash()).toContain(money(7700)); // 8000 + 0 − 300
+    expect(q('[data-testid="today-due-sales-value"]')!.textContent).toContain(money(2000)); // আজকের বাকি বিক্রি
+    expect(cash()).toContain(money(9700)); // আজকের ক্যাশ = 10000 − 300
+    expect(todayHandText()).toContain(money(7700)); // আজকের হ্যান্ড ক্যাশ = 9700 − 2000
     await act(async () => { root.unmount(); });
 
-    // Karim pays 500 today → cash +500
+    // Karim pays 500 today → আজকের হ্যান্ড ক্যাশ +500 (8200), আজকের ক্যাশ stays 9700, Stock Summary বাকি খাতা drops 2000 -> 1500
     await dbManager.addDuePayment(`DUE-${credit.id}`, 500);
     const root2 = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
-    expect(cash()).toContain(money(8200));
+    expect(cash()).toContain(money(9700));
+    expect(todayHandText()).toContain(money(8200));
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="monthly-due-ledger-value"]')!.textContent).toContain(money(1500));
     await act(async () => { root2.unmount(); });
   });
 
@@ -349,7 +354,8 @@ describe("Daily Expense UI (real component)", () => {
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "3000");
     await submit(q('[data-testid="opening-form"]')!);
     expect(q('[data-testid="cash-box-tab"]')!.textContent).toContain(money(3000));
-    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(-50)); // আজকের ক্যাশ = cash sales 0 (baki) − expense 50
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(450)); // আজকের ক্যাশ = 500 বিক্রি − 50 খরচ
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(-50)); // আজকের হ্যান্ড ক্যাশ = 450 − 500 বাকি বিক্রি
     expect(handCashText()).toContain(money(3000)); // দোকান শুরুর হ্যান্ড ক্যাশ = নগদ 3000 + paid পাওনা 0
     await act(async () => { root.unmount(); });
   });

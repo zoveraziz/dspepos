@@ -2747,6 +2747,9 @@ export default function ShowroomApp() {
   const dueGrouping = buildDueCustomers(dueEntries);
   const dueCustomers = dueGrouping.customers;
   const dueCodeByEntryId = dueGrouping.codeByEntryId;
+  const totalPermanentDue = Math.round(
+    (dueEntries.reduce((sum, d) => sum + remainingOf(d.amount, d.payments), 0) + Number.EPSILON) * 100
+  ) / 100;
   const activeDueCustomer = activeDueCustomerCode
     ? dueCustomers.find((c) => c.code === activeDueCustomerCode) || null
     : null;
@@ -3825,7 +3828,7 @@ export default function ShowroomApp() {
                 </div>
               </div>
             )}
-            <div className="monthly-kpi-grid" data-testid="monthly-kpi-grid">
+            <div className={`monthly-kpi-grid ${dueOn ? "monthly-kpi-grid-6" : ""}`} data-testid="monthly-kpi-grid">
               {/* Box 1: মাস শুরুর স্টক (Admin sets & saves; Manager sees read-only MRP amount only) */}
               <div className="monthly-kpi-card monthly-kpi-card-indigo" data-testid="monthly-opening-stock-card">
                 <div className="monthly-kpi-title">🏁 {t.openingStockTitle}</div>
@@ -3977,6 +3980,14 @@ export default function ShowroomApp() {
                   )}
                 </div>
               ))}
+              {dueOn && (
+                <div className="monthly-kpi-card monthly-kpi-card-amber" data-testid="monthly-due-ledger-card">
+                  <div className="monthly-kpi-title">📒 {uiLang === "en" ? "Due Ledger" : "বাকি খাতা"}</div>
+                  <div className="monthly-kpi-val text-amber-400" data-testid="monthly-due-ledger-value">
+                    {formatCurrency(totalPermanentDue, digitMode)}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="table-card">
@@ -4492,8 +4503,8 @@ export default function ShowroomApp() {
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
-              {/* Row 1: Today's Sales | Today's Purchases | Today's Total Expense */}
-              <div className="kpi-grid kpi-grid-3 cash-overview-grid mb-4" data-testid="cash-daily-overview-boxes">
+              {/* Row 1: Today's Sales | Today's Purchases | Today's Total Expense | Today's Due Sales (when Due Ledger ON) */}
+              <div className={`kpi-grid ${dueOn ? "" : "kpi-grid-3"} cash-overview-grid mb-4`} data-testid="cash-daily-overview-boxes">
                 <div className="kpi-card kpi-card-emerald" data-testid="kpi-today-sales">
                   <div className="kpi-label">{t.kpiSales}</div>
                   <div className="kpi-value kpi-value-emerald">{formatCurrency(todaySalesKpi, digitMode)}</div>
@@ -4506,6 +4517,14 @@ export default function ShowroomApp() {
                   <div className="kpi-label">{uiLang === "en" ? "Today's Expense" : "আজকের খরচ"}</div>
                   <div className="kpi-value kpi-value-orange">{formatCurrency(todayExpenseTotal, digitMode)}</div>
                 </div>
+                {dueOn && (
+                  <div className="kpi-card kpi-card-amber" data-testid="kpi-today-due-sales">
+                    <div className="kpi-label">{uiLang === "en" ? "Today's Due Sales" : "আজকের বাকি বিক্রি"}</div>
+                    <div className="kpi-value kpi-value-amber" data-testid="today-due-sales-value">
+                      {formatCurrency(todaySummary.creditSales, digitMode)}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Row 2: 4 Equal Cards — Today's Cash | Today's Hand Cash | Closing/Opening Cash | Closing/Opening Hand Cash */}

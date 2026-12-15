@@ -169,10 +169,15 @@ describe("Due Ledger UI (real component)", () => {
     await click(byText(".modal-card button", "রসিদ প্রিন্ট")!);
     expect((window.print as any).mock.calls.length).toBe(2);
 
-    // close slip -> Rahim paid 200 + 1000 today → ক্যাশ সামারী today's cash = 1200 (5250 - 5250 + 1200)
+    // close slip -> Cash Summary: আজকের বাকি বিক্রি 5250, আজকের ক্যাশ 5250, আজকের হ্যান্ড ক্যাশ = 5250 - 5250 + 1200 = 1200
+    // Stock & Summary: permanent বাকি খাতা box = 5250 - 1200 = 4050
     await click(document.querySelector(".modal-card .modal-close-btn")!);
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
-    expect(document.querySelector('[data-testid="today-cash-value"]')!.textContent).toContain(formatCurrency(1200, "bn"));
+    expect(q('[data-testid="today-due-sales-value"]')!.textContent).toContain(formatCurrency(5250, "bn"));
+    expect(document.querySelector('[data-testid="today-cash-value"]')!.textContent).toContain(formatCurrency(5250, "bn"));
+    expect(document.querySelector('[data-testid="today-hand-cash-value"]')!.textContent).toContain(formatCurrency(1200, "bn"));
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(q('[data-testid="monthly-due-ledger-value"]')!.textContent).toContain(formatCurrency(4050, "bn"));
     await click(byText("button.tab-btn", "বাকি খাতা")!);
     expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(5250);
 

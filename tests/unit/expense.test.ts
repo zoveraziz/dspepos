@@ -416,9 +416,11 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
       ],
       dueOn: true,
     });
-    // dueOn: cash = 1500 - 200 + 50 - 100 = 1250; handCash = 1250 - 200 + 50 = 1100
-    expect(res.cash).toBe(1250);
+    // dueOn (Option ক): cash = 1500 - 100 = 1400; handCash = 1400 - 200 (due) + 50 (collected) - 200 (out) + 50 (ret) = 1100
+    expect(res.cash).toBe(1400);
     expect(res.handCash).toBe(1100);
+    expect(res.creditSales).toBe(200);
+    expect(res.collected).toBe(50);
     expect(res.date).toBe("2026-12-12");
 
     // dueOn = false: ignores dues completely -> cash = 1500 - 100 = 1400; handCash = 1400 - 200 + 50 = 1250
@@ -435,5 +437,28 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
     });
     expect(resNoDue.cash).toBe(1400);
     expect(resNoDue.handCash).toBe(1250);
+  });
+
+  it("owner example: sales 100, expense 20, credit sales 10 -> cash 80, handCash 70; +50 collected -> cash 80, handCash 120", () => {
+    const r1 = dayCashSummary({
+      date: "2026-12-15",
+      entries: [{ id: "EXP-1", amount: 20, date: "2026-12-15", created_at: "2026-12-15T10:00:00Z" }],
+      salesByDate: [{ date: "2026-12-15", total: 100 }],
+      dues: [{ amount: 10, date: "2026-12-15", payments: [] }],
+      dueOn: true,
+    });
+    expect(r1.cash).toBe(80);
+    expect(r1.handCash).toBe(70);
+    expect(r1.creditSales).toBe(10);
+
+    const r2 = dayCashSummary({
+      date: "2026-12-15",
+      entries: [{ id: "EXP-1", amount: 20, date: "2026-12-15", created_at: "2026-12-15T10:00:00Z" }],
+      salesByDate: [{ date: "2026-12-15", total: 100 }],
+      dues: [{ amount: 10, date: "2026-12-15", payments: [{ amount: 50, at: "2026-12-15 11:00:00" }] }],
+      dueOn: true,
+    });
+    expect(r2.cash).toBe(80);
+    expect(r2.handCash).toBe(120);
   });
 });

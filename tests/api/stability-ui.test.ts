@@ -89,8 +89,8 @@ for (const baki of [false, true]) {
       }
       expect(new Set(seen).size).toBe(1);
       // no baki: 1500 − 100 = 1400, minus 100 taken out = 1300
-      // baki:    (1900 − 400 credit + 150 collected) − 100 = 1550, minus 100 taken out = 1450
-      expect(seen[0]).toContain(baki ? money(1550) : money(1400));
+      // baki (Option ক): cash = 1900 − 100 = 1800, handCash = 1800 − 400 (due) + 150 (collected) − 100 (out) = 1450
+      expect(seen[0]).toContain(baki ? money(1800) : money(1400));
       expect(seen[0]).toContain(baki ? money(1450) : money(1300));
       await act(async () => { root.unmount(); });
     });
