@@ -4134,9 +4134,6 @@ export default function ShowroomApp() {
                           {formatCurrency(todayNet, digitMode)}
                         </span>
                       </div>
-                      <div className="kpi-sub kpi-sub-teal" data-testid="today-cash-calc">
-                        {uiLang === "en" ? "Sales" : "আজকের বিক্রি"} {formatCurrency(todaySalesPart, digitMode)} − {uiLang === "en" ? "Expense" : "আজকের খরচ"} {formatCurrency(todayExpenseTotal, digitMode)}
-                      </div>
                     </div>
                     <div className="today-cash-merged-item">
                       <div className="today-cash-merged-head">
@@ -4146,10 +4143,6 @@ export default function ShowroomApp() {
                         <span className="closing-cash-val closing-cash-val-amber" data-testid="today-hand-cash-value">
                           {formatCurrency(todayHandCash, digitMode)}
                         </span>
-                      </div>
-                      <div className="kpi-sub kpi-sub-teal" data-testid="today-hand-cash-calc">
-                        {uiLang === "en" ? "Today's cash" : "আজকের ক্যাশ"} {formatCurrency(todayNet, digitMode)} − {uiLang === "en" ? "taken out" : "আজ বের হয়েছে"} {formatCurrency(outToday, digitMode)}
-                        {returnedToday > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(returnedToday, digitMode)}</>}
                       </div>
                     </div>
                   </div>
@@ -4165,9 +4158,6 @@ export default function ShowroomApp() {
                           {formatCurrency(prevDaySummary.cash, digitMode)}
                         </span>
                       </div>
-                      <div className="kpi-sub kpi-sub-teal" data-testid="closing-opening-date">
-                        📅 {formatLedgerDate(prevDate, digitMode)} · {uiLang === "en" ? "Sales" : "বিক্রি"} {formatCurrency(prevDaySummary.salesPart, digitMode)} − {uiLang === "en" ? "Expense" : "খরচ"} {formatCurrency(prevDaySummary.expenses, digitMode)}
-                      </div>
                     </div>
                     <div className="today-cash-merged-item">
                       <div className="today-cash-merged-head">
@@ -4178,11 +4168,10 @@ export default function ShowroomApp() {
                           {formatCurrency(prevDaySummary.handCash, digitMode)}
                         </span>
                       </div>
-                      <div className="kpi-sub kpi-sub-teal" data-testid="closing-hand-cash-calc">
-                        📅 {formatLedgerDate(prevDate, digitMode)} · {uiLang === "en" ? "Cash" : "ক্যাশ"} {formatCurrency(prevDaySummary.cash, digitMode)} − {uiLang === "en" ? "taken out" : "বের হয়েছে"} {formatCurrency(prevDaySummary.out, digitMode)}
-                        {prevDaySummary.returned > 0 && <> + {uiLang === "en" ? "came back" : "ফেরত"} {formatCurrency(prevDaySummary.returned, digitMode)}</>}
-                      </div>
                     </div>
+                  </div>
+                  <div className="kpi-sub kpi-sub-teal" data-testid="closing-opening-date" style={{ marginTop: "0.45rem" }}>
+                    📅 {formatLedgerDate(prevDate, digitMode)}
                   </div>
                 </div>
               </div>

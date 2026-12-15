@@ -572,11 +572,9 @@ describe("ক্যাশ সামারী boxes: the owner's example", () => 
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(1400)); // 1500 − 100
     expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(1300)); // 1400 − 100
-    // each box shows its calculation
-    const c1 = q('[data-testid="today-cash-calc"]')!.textContent || "";
-    expect(c1).toContain(money(1500)); expect(c1).toContain(money(100)); // বিক্রি 1500 − খরচ 100
-    const c2 = q('[data-testid="today-hand-cash-calc"]')!.textContent || "";
-    expect(c2).toContain(money(1400)); expect(c2).toContain(money(100)); // আজকের ক্যাশ 1400 − বের 100
+    // clean cards without verbose formula explanation lines
+    expect(q('[data-testid="today-cash-calc"]')).toBeNull();
+    expect(q('[data-testid="today-hand-cash-calc"]')).toBeNull();
     await act(async () => { root.unmount(); });
   });
 });
@@ -648,7 +646,7 @@ describe("ক্যাশ সামারী boxes ignore পাওনা paymen
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(1500));
     expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(1500)); // not 51500
-    expect(q('[data-testid="today-hand-cash-calc"]')!.textContent).not.toContain("ফেরত");
+    expect(q('[data-testid="today-hand-cash-calc"]')).toBeNull();
     expect(q('[data-testid="cash-move-totals"]')!.textContent).toContain(money(0)); // আজ ফেরত এসেছে stays 0
     // a REAL return of cash that was taken out is still added back
     const out = await dbManager.addLoanOut("মালিক", "", 400);
@@ -657,7 +655,7 @@ describe("ক্যাশ সামারী boxes ignore পাওনা paymen
     const root2 = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(1250)); // 1500 − 400 + 150
-    expect(q('[data-testid="today-hand-cash-calc"]')!.textContent).toContain("ফেরত");
+    expect(q('[data-testid="cash-move-totals"]')!.textContent).toContain(money(150)); // real ফেরত counted
     await act(async () => { root2.unmount(); });
   });
 });
