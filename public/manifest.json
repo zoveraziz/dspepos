@@ -1,7 +1,7 @@
 {
-  "name": "ডিজিটাল সার্ভিস পয়েন্ট - DSP ePOS",
-  "short_name": "DSP ePOS",
-  "description": "ডিজিটাল সার্ভিস পয়েন্ট সেলস কাউন্টার এবং দৈনিক ক্রয়-বিক্রয় ও স্টক হিসাব",
+  "name": "সব খাতা — SobKhata",
+  "short_name": "SobKhata",
+  "description": "সব খাতা — ব্যবসার সব হিসাব এক খাতায়: বিক্রি, ক্যাশ, স্টক ও বাকি খাতা",
   "id": "/",
   "start_url": "/?source=pwa",
   "scope": "/",

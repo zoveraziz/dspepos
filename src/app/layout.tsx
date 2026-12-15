@@ -17,8 +17,8 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "ডিজিটাল সার্ভিস পয়েন্ট - DSP ePOS ও দৈনিক স্টক খতিয়ান",
-  description: "ডিজিটাল সার্ভিস পয়েন্ট সেলস কাউন্টার এবং দৈনিক ক্রয়-বিক্রয় ও স্টক হিসাব",
+  title: "সব খাতা (SobKhata) — দোকানের বিক্রি, ক্যাশ, স্টক ও বাকি খতিয়ান",
+  description: "সব খাতা (SobKhata) — ব্যবসার সব হিসাব এক খাতায়: বিক্রি, দৈনিক খরচ, পণ্য ক্রয়, ক্যাশ সামারি, স্টক ও বাকি খাতা",
   manifest: "/manifest.json",
   icons: {
     icon: "/favicon.png",
@@ -28,9 +28,9 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "DSP ePOS",
+    title: "SobKhata",
   },
-  applicationName: "DSP ePOS",
+  applicationName: "SobKhata",
 };
 
 export const viewport: Viewport = {
@@ -54,8 +54,8 @@ export default function RootLayout({
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <meta name="apple-mobile-web-app-title" content="DSP ePOS" />
-        <meta name="application-name" content="DSP ePOS" />
+        <meta name="apple-mobile-web-app-title" content="SobKhata" />
+        <meta name="application-name" content="SobKhata" />
         <meta name="theme-color" content="#0a0f1d" />
       </head>
       <body>{children}</body>
