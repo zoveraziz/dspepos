@@ -23,7 +23,7 @@ function parseAmount(val) {
 }
 
 function extractDateFromId(id) {
-  var m = String(id || "").trim().match(/^DSP-(\d{2})(\d{2})(\d{2})-[SP]/i);
+  var m = String(id || "").trim().match(/^(?:DUE-)?DSP-(\d{2})(\d{2})(\d{2})-[SPD]/i);
   if (!m) return "";
   var year = 2000 + parseInt(m[1], 10);
   var month = parseInt(m[2], 10);
@@ -37,13 +37,26 @@ function extractDateFromId(id) {
 function normalizeDate(d, recordId) {
   var idDate = extractDateFromId(recordId);
   if (idDate) return idDate;
-  if (!d) return "";
+  if (d === null || d === undefined || d === "") return "";
+  if (typeof d === "number" && Number.isFinite(d) && d >= 25000 && d <= 100000) {
+    return new Date(Date.UTC(1899, 11, 30) + Math.floor(d) * 86400000).toISOString().slice(0, 10);
+  }
   if (Object.prototype.toString.call(d) === "[object Date]" && !isNaN(d.getTime())) {
     return Utilities.formatDate(d, "Asia/Dhaka", "yyyy-MM-dd");
   }
-  var str = String(d).trim();
+  var bn = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
+  var str = String(d).replace(/[০-৯]/g, function(ch) { return String(bn.indexOf(ch)); }).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  var parts = str.split(/[\/\-.]/);
+  if (/^\d{5}(\.\d+)?$/.test(str)) {
+    var serial = parseFloat(str);
+    if (serial >= 25000 && serial <= 100000) {
+      return new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86400000).toISOString().slice(0, 10);
+    }
+  }
+  var head = str.split(/[T\s]/)[0];
+  var candidate = /^\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}$/.test(head) ? head : str;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(candidate)) return candidate;
+  var parts = candidate.split(/[\/\-.]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) return parts[0] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[2]).slice(-2);
     if (parts[2].length === 4) {
@@ -54,7 +67,7 @@ function normalizeDate(d, recordId) {
       return parts[2] + "-" + ("0" + parts[0]).slice(-2) + "-" + ("0" + parts[1]).slice(-2);
     }
   }
-  var dt = new Date(str);
+  var dt = new Date(candidate);
   if (!isNaN(dt.getTime())) {
     return Utilities.formatDate(dt, "Asia/Dhaka", "yyyy-MM-dd");
   }
@@ -548,6 +561,7 @@ function doPost(e) {
             var pAmt = parseAmount(payload.amount);
             if (pAmt > 0) {
               payload.amount = pAmt;
+              payload.__action = m.action || "INSERT";
               upsertMap[recId] = payload;
             }
           }
@@ -580,7 +594,7 @@ function doPost(e) {
           var upAmt = parseAmount(up.amount);
           if (upAmt > 0) {
             var isPurch = (up.type === "PURCHASE" || up.type === "মাল ক্রয়" || up.type === "মাল ক্রয়");
-            var op = String(up.operator || (isPurch ? "অ্যাডমিন" : "ম্যানেজার"));
+            var op = String(up.operator || row[7] || (isPurch ? "অ্যাডমিন" : "ম্যানেজার"));
             keptRows.push([
               rowId,
               normalizeDate(up.date, rowId) || existingDate,
@@ -614,7 +628,7 @@ function doPost(e) {
 
       // ঘ. নতুন ইনসার্ট হওয়া এন্ট্রি যোগ করা
       Object.keys(upsertMap).forEach(function(newId) {
-        if (!handledIds[newId] && !deleteIds[newId]) {
+        if (!handledIds[newId] && !deleteIds[newId] && upsertMap[newId].__action !== "UPDATE") {
           var p = upsertMap[newId];
           var amt = parseAmount(p.amount);
           if (amt <= 0) return;
@@ -664,8 +678,10 @@ function doPost(e) {
           keptRows[k][5] = currentSeq;
           
           var noteVal = String(keptRows[k][6] || "").trim();
-          if (!noteVal || noteVal.indexOf("কাস্টমার") === 0) {
+          if (!noteVal) {
             keptRows[k][6] = "কাস্টমার #" + currentSeq;
+          } else if (/^কাস্টমার\s*#\d+/.test(noteVal) || noteVal === "কাস্টমার") {
+            keptRows[k][6] = noteVal.replace(/^কাস্টমার(?:\s*#\d+)?/, "কাস্টমার #" + currentSeq);
           }
         }
       }

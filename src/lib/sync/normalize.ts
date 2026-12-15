@@ -10,7 +10,7 @@
 // recognized as "already normalized" on a second pass.
 
 export function extractDateFromId(id: unknown): string {
-  const m = String(id || "").trim().match(/^DSP-(\d{2})(\d{2})(\d{2})-[SP]/i);
+  const m = String(id || "").trim().match(/^(?:DUE-)?DSP-(\d{2})(\d{2})(\d{2})-[SPD]/i);
   if (!m) return "";
   const year = 2000 + parseInt(m[1], 10);
   const month = parseInt(m[2], 10);
@@ -21,10 +21,21 @@ export function extractDateFromId(id: unknown): string {
   return "";
 }
 
+const BN_DIGIT_CHARS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
+function toAsciiDigitsStr(s: string): string {
+  return s.replace(/[০-৯]/g, (ch) => {
+    const idx = BN_DIGIT_CHARS.indexOf(ch);
+    return idx >= 0 ? String(idx) : ch;
+  });
+}
+
 export function normalizeDate(d: unknown, recordId?: unknown): string {
   const idDate = extractDateFromId(recordId);
   if (idDate) return idDate;
-  if (!d) return "";
+  if (d === null || d === undefined || d === "") return "";
+  if (typeof d === "number" && Number.isFinite(d) && d >= 25000 && d <= 100000) {
+    return new Date(Date.UTC(1899, 11, 30) + Math.floor(d) * 86400000).toISOString().slice(0, 10);
+  }
   if (Object.prototype.toString.call(d) === "[object Date]" && !isNaN((d as Date).getTime())) {
     try {
       return new Intl.DateTimeFormat("en-CA", {
@@ -37,9 +48,18 @@ export function normalizeDate(d: unknown, recordId?: unknown): string {
       // fall through to string handling below
     }
   }
-  const str = String(d).trim();
+  const str = toAsciiDigitsStr(String(d)).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  const parts = str.split(/[\/\-.]/);
+  if (/^\d{5}(\.\d+)?$/.test(str)) {
+    const serial = parseFloat(str);
+    if (serial >= 25000 && serial <= 100000) {
+      return new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86400000).toISOString().slice(0, 10);
+    }
+  }
+  const head = str.split(/[T\s]/)[0];
+  const candidate = /^\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}$/.test(head) ? head : str;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(candidate)) return candidate;
+  const parts = candidate.split(/[\/\-.]/);
   if (parts.length === 3) {
     if (parts[0].length === 4) return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
     if (parts[2].length === 4) {
@@ -51,7 +71,7 @@ export function normalizeDate(d: unknown, recordId?: unknown): string {
       return `${parts[2]}-${parts[0].padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
     }
   }
-  const dateObj = new Date(str);
+  const dateObj = new Date(candidate);
   if (!isNaN(dateObj.getTime())) {
     try {
       return new Intl.DateTimeFormat("en-CA", {
@@ -81,13 +101,15 @@ export function normalizeTime(t: unknown): string {
   const d = new Date(str);
   if (!isNaN(d.getTime())) {
     try {
-      return d.toLocaleTimeString("en-US", {
-        timeZone: "Asia/Dhaka",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      });
+      return d
+        .toLocaleTimeString("en-US", {
+          timeZone: "Asia/Dhaka",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hourCycle: "h23",
+        })
+        .replace(/^24:/, "00:");
     } catch {
       return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     }

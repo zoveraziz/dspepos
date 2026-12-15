@@ -322,4 +322,42 @@ describe("one sync batch that adds a record and then changes it (never 'row -1')
     expect(byId["SALE-2"][9]).toBe(1); // flagged deleted
     expect(res.serverChanges.length).toBeGreaterThan(0);
   });
+
+  it("resequences sales cleanly after DELETE, keeps | পিস/ক্রয় metadata intact, blocks stale UPDATE resurrection, and reads NFC মাল ক্রয়", async () => {
+    const { batchSync } = await import("@/lib/sheets/sync");
+    await ensureSheets(SHEET_ID);
+    const d = "2026-12-15";
+    await batchSync(
+      SHEET_ID,
+      [
+        { mutation_id: "i1", record_id: "S1", action: "INSERT", payload: { type: "SALE", amount: 100, date: d, time: "10:00:00", serial_no: 1, notes: "কাস্টমার #1" } },
+        { mutation_id: "i2", record_id: "S2", action: "INSERT", payload: { type: "SALE", amount: 500, date: d, time: "10:05:00", serial_no: 2, notes: "কাস্টমার #2 | পিস: 3 | ক্রয়: 350" } },
+        { mutation_id: "i3", record_id: "P1", action: "INSERT", payload: { type: "PURCHASE", amount: 250, date: d, time: "09:00:00", notes: "কোম্পানি: প্রাণ" } },
+      ],
+      ""
+    );
+    // Delete S1 and flip P1 to NFC "মাল ক্রয়" as GAS sheets do
+    const logRows = fake._sheets.get(TABS.LOG)!.rows;
+    const pRow = logRows.find((r) => r[0] === "P1")!;
+    pRow[3] = "মাল ক্রয়"; // NFC য়
+
+    const afterDel = await batchSync(
+      SHEET_ID,
+      [{ mutation_id: "d1", record_id: "S1", action: "DELETE", payload: {} }],
+      ""
+    );
+    const s2Row = fake._sheets.get(TABS.LOG)!.rows.find((r) => r[0] === "S2")!;
+    expect(s2Row[5]).toBe(1);
+    expect(s2Row[6]).toBe("কাস্টমার #1 | পিস: 3 | ক্রয়: 350");
+
+    // Stale UPDATE on deleted S1 must not resurrect S1
+    await batchSync(
+      SHEET_ID,
+      [{ mutation_id: "u1", record_id: "S1", action: "UPDATE", payload: { type: "SALE", amount: 999, date: d, time: "10:00:00", notes: "পণ্য: চিপস" } }],
+      ""
+    );
+    const s1Row = fake._sheets.get(TABS.LOG)!.rows.find((r) => r[0] === "S1")!;
+    expect(s1Row[9]).toBe(1);
+    expect(afterDel.serverChanges.find((r) => r.id === "P1")!.type).toBe("PURCHASE");
+  });
 });

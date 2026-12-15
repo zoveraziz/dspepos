@@ -1,3 +1,5 @@
+import { dueNameFromNote, normalizePaymentAt } from "./due-ledger";
+
 // "দৈনিক খরচ" (Daily Expense) helpers shared by the browser DB layer, the Sheets sync and the UI.
 // An expense is its own record; it never touches sales, purchases or stock — it only reduces
 // the day's cash ("আজকের ক্যাশ").
@@ -51,7 +53,10 @@ const CASH_SUMMARY_LIKE = CASH_SUMMARY_KINDS.map((k) => KIND_PREFIX[k]);
 /** SQL fragment: true for rows that a fresh start must keep (id / record_id column name given). */
 export const keepCashSummarySql = (col: string) => CASH_SUMMARY_LIKE.map((p) => `${col} LIKE '${p}%'`).join(" OR ");
 
-const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const round2 = (n: number) => {
+  const r = Math.round((n + Number.EPSILON) * 100) / 100;
+  return Object.is(r, -0) ? 0 : r;
+};
 
 // হ্যান্ড ক্যাশ — the cash that should be in hand RIGHT NOW. It is a running balance that is
 // never reset at the end of a day: it starts from the one "শুরুর ক্যাশ" entry and, from that
@@ -103,7 +108,17 @@ export function handCashFromData(i: {
     sales: i.salesByDate.filter((x) => inRange(x.date)).reduce((a, x) => a + x.total, 0),
     creditSales: i.dueOn ? i.dues.filter((d) => inRange(d.date)).reduce((a, d) => a + d.amount, 0) : 0,
     collected: i.dueOn
-      ? i.dues.reduce((a, d) => a + d.payments.filter((p) => inRange(String(p.at).slice(0, 10))).reduce((x, p) => x + p.amount, 0), 0)
+      ? i.dues.reduce(
+          (a, d) =>
+            a +
+            d.payments
+              .filter((p) => {
+                const pd = normalizePaymentAt(p.at).slice(0, 10);
+                return pd ? inRange(pd) : false;
+              })
+              .reduce((x, p) => x + p.amount, 0),
+          0
+        )
       : 0,
     expenses: sumOf("EXPENSE"),
     out: sumOf("OUT"),
@@ -243,7 +258,7 @@ export function dayCashSummary(opts: {
   const sales = d ? opts.salesByDate.filter((x) => x.date === d).reduce((s, x) => s + x.total, 0) : 0;
   const creditSales = d && opts.dueOn ? opts.dues.filter((x) => x.date === d).reduce((s, x) => s + x.amount, 0) : 0;
   const collected = d && opts.dueOn
-    ? opts.dues.reduce((s, x) => s + x.payments.filter((p) => String(p.at).startsWith(d)).reduce((a, p) => a + p.amount, 0), 0)
+    ? opts.dues.reduce((s, x) => s + x.payments.filter((p) => normalizePaymentAt(p.at).startsWith(d)).reduce((a, p) => a + p.amount, 0), 0)
     : 0;
   const sumKind = (kind: CashEntryKind) =>
     d ? opts.entries.filter((x) => entryKind(x.id) === kind && x.date === d).reduce((s, x) => s + x.amount, 0) : 0;

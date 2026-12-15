@@ -42,8 +42,8 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanExpenseText, handCashFromData, computeHandCash, entryKind, buildLoans, buildReceivables, previousDateString, dayCashSummary } from "@/lib/expense";
-import { cleanDueName, cleanDuePhone, displayDueCode, buildDueCustomers, formatCustomerStatementText, DueCustomerSummary, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
+import { cleanExpenseText, handCashFromData, entryKind, buildLoans, buildReceivables, previousDateString, dayCashSummary } from "@/lib/expense";
+import { cleanDueName, cleanDuePhone, displayDueCode, buildDueCustomers, formatCustomerStatementText, DueCustomerSummary, dueNameFromNote, isDueNote, paidTotal, remainingOf, normalizePaymentAt } from "@/lib/due-ledger";
 
 interface ToastItem {
   id: number;
@@ -205,6 +205,11 @@ export default function ShowroomApp() {
   const [isSavingSaleMeta, setIsSavingSaleMeta] = useState<boolean>(false);
   const [todayAdminProfit, setTodayAdminProfit] = useState<{ total: number; count: number }>({ total: 0, count: 0 });
   const [monthlyAdminProfit, setMonthlyAdminProfit] = useState<{ total: number; count: number; showCol: boolean }>({ total: 0, count: 0, showCol: false });
+  const monthlyOpeningMapRef = useRef<Record<string, { mrp: number; cost: number }>>({});
+  const isDeletingOsItemRef = useRef<boolean>(false);
+  const isSavingOpeningStockRef = useRef<boolean>(false);
+  const lastSyncStatusRef = useRef<{ state: string; message: string }>({ state: "", message: "" });
+  const prevCustomerRemRef = useRef<number | null>(null);
   const [productCatalog, setProductCatalog] = useState<ProductCatalogEntry[]>([]);
   const productCatalogRef = useRef<ProductCatalogEntry[]>([]);
 
@@ -536,13 +541,14 @@ export default function ShowroomApp() {
         setIsAdminModalOpen(false);
         setPinInput("");
         setPinError("");
+        const targetTab = pendingTabRef.current || activeTab;
         if (pendingTabRef.current) {
           setActiveTab(pendingTabRef.current);
         }
         pendingTabRef.current = null;
         setTimeout(() => {
-          if (activeTab === "counter") saleAmountInputRef.current?.focus();
-          if (activeTab === "purchase") purchaseAmountInputRef.current?.focus();
+          if (targetTab === "counter") saleAmountInputRef.current?.focus();
+          if (targetTab === "purchase") purchaseAmountInputRef.current?.focus();
         }, 80);
       } else {
         setPinError(uiLang === "en" ? "Incorrect Manager password!" : "ভুল ম্যানেজার পাসওয়ার্ড!");
@@ -557,7 +563,23 @@ export default function ShowroomApp() {
     setPendingDeleteAction(null);
     setDeletePinInput("");
     setDeletePinError("");
+    setShowOpeningStockModal(false);
+    setEditingSaleMeta(null);
+    setDueSlipId(null);
+    setActiveDueCustomerCode(null);
+    setRepayLoanId(null);
+    setPreviewSaleSlip(null);
+    setDiagText("");
+    setDateFilterPreset("all");
+    setCustomFromDate("");
+    setCustomToDate("");
+    setLedgerSearch("");
     if (saleAmountInputRef.current) saleAmountInputRef.current.value = "";
+    if (saleProductNameInputRef.current) saleProductNameInputRef.current.value = "";
+    if (saleQtyInputRef.current) saleQtyInputRef.current.value = "1";
+    if (saleCostPriceInputRef.current) saleCostPriceInputRef.current.value = "";
+    saleCostManualRef.current = false;
+    saleAmountManualRef.current = false;
     if (purchaseAmountInputRef.current) purchaseAmountInputRef.current.value = "";
     if (purchaseNotesInputRef.current) purchaseNotesInputRef.current.value = "";
     try {
@@ -649,9 +671,7 @@ export default function ShowroomApp() {
       gasUrlInputRef.current.value = syncEngine.getEndpointUrl();
     }
 
-    // Direct DOM Sync Status Listener (Clean, non-jumping badges with hover tooltip)
-    const handleSyncEvent = (e: any) => {
-      const { state, message } = e.detail;
+    const applySyncPillDom = (state: string, message?: string) => {
       const curLang = uiLangRef.current;
       if (syncPillRef.current) {
         syncPillRef.current.setAttribute("data-status", state);
@@ -666,14 +686,19 @@ export default function ShowroomApp() {
           syncMsgRef.current.textContent = curLang === "en" ? "⚡ Offline" : "⚡ অফলাইন";
         } else if (state === "error") {
           syncMsgRef.current.textContent = curLang === "en" ? "❌ Sync Error" : "❌ সিঙ্ক এরর";
+        } else if (!syncEngine.hasEndpoint()) {
+          syncMsgRef.current.textContent = curLang === "en" ? "⚙️ Set Sheet" : "⚙️ শিট সেট";
         } else {
-          if (!syncEngine.hasEndpoint()) {
-            syncMsgRef.current.textContent = curLang === "en" ? "⚙️ Set Sheet" : "⚙️ শিট সেট";
-          } else {
-            syncMsgRef.current.textContent = message || (curLang === "en" ? "⚡ Offline" : "⚡ অফলাইন");
-          }
+          syncMsgRef.current.textContent = message || (curLang === "en" ? "⚡ Offline" : "⚡ অফলাইন");
         }
       }
+    };
+
+    // Direct DOM Sync Status Listener (Clean, non-jumping badges with hover tooltip)
+    const handleSyncEvent = (e: any) => {
+      const { state, message } = e.detail;
+      lastSyncStatusRef.current = { state, message: message || "" };
+      applySyncPillDom(state, message);
       if (state === "synced") {
         refreshAllData();
       } else if (state === "error" || state === "offline") {
@@ -718,7 +743,15 @@ export default function ShowroomApp() {
       }
     }, 30000);
     const onBackToFront = () => {
-      if (document.visibilityState === "visible") checkBuild();
+      if (document.visibilityState === "visible") {
+        const currentDate = dbManager.getTodayDateString();
+        if (currentDate !== lastDateRef.current) {
+          lastDateRef.current = currentDate;
+          setDayRolloverTick((n) => n + 1);
+          refreshAllData();
+        }
+        checkBuild();
+      }
     };
     document.addEventListener("visibilitychange", onBackToFront);
 
@@ -762,6 +795,29 @@ export default function ShowroomApp() {
       lockSuperAdmin();
     }
   }, [userRole]);
+
+  useEffect(() => {
+    if (!lastSyncStatusRef.current.state || !syncMsgRef.current) return;
+    const { state, message } = lastSyncStatusRef.current;
+    if (state === "synced") syncMsgRef.current.textContent = uiLang === "en" ? "✓ Synced" : "✓ সিঙ্কড";
+    else if (state === "syncing") syncMsgRef.current.textContent = uiLang === "en" ? "⟳ Syncing..." : "⟳ সিঙ্ক হচ্ছে...";
+    else if (state === "offline") syncMsgRef.current.textContent = uiLang === "en" ? "⚡ Offline" : "⚡ অফলাইন";
+    else if (state === "error") syncMsgRef.current.textContent = uiLang === "en" ? "❌ Sync Error" : "❌ সিঙ্ক এরর";
+    else if (!syncEngine.hasEndpoint()) syncMsgRef.current.textContent = uiLang === "en" ? "⚙️ Set Sheet" : "⚙️ শিট সেট";
+    else syncMsgRef.current.textContent = message || (uiLang === "en" ? "⚡ Offline" : "⚡ অফলাইন");
+  }, [uiLang]);
+
+  useEffect(() => {
+    if (!activeDueCustomerCode) {
+      prevCustomerRemRef.current = null;
+      return;
+    }
+    const c = buildDueCustomers(dueEntries).customers.find((x) => x.code === activeDueCustomerCode);
+    if (c && prevCustomerRemRef.current !== null && prevCustomerRemRef.current !== c.remaining) {
+      setCustomerPayAmount(c.remaining > 0 ? String(c.remaining) : "");
+    }
+    prevCustomerRemRef.current = c ? c.remaining : null;
+  }, [activeDueCustomerCode, dueEntries]);
 
   // If a currently active tab is disabled remotely or via Super Admin toggle, safely return to counter
   useEffect(() => {
@@ -864,7 +920,40 @@ export default function ShowroomApp() {
       const useItemizedOpening = Boolean(featureFlagsRef.current.opening_stock_itemized);
       const stockValue = useItemizedOpening ? osSummary.totalMrp : (stockRow ? stockRow.amount : 0);
       const stockCostValue = useItemizedOpening ? osSummary.totalCost : 0;
-      const summaries = await dbManager.getDailySummaries(stockValue, stockCostValue);
+
+      // Build per-month opening stock checkpoints so cross-month ledgers reset cleanly at month ends.
+      const monthlyOpeningMap: Record<string, { mrp: number; cost: number }> = {};
+      if (useItemizedOpening) {
+        const itemsByMonth = new Map<string, ExpenseRecord[]>();
+        for (const item of allStockItems) {
+          const m = String(item.date || "").slice(0, 7);
+          if (!/^\d{4}-\d{2}$/.test(m)) continue;
+          if (!itemsByMonth.has(m)) itemsByMonth.set(m, []);
+          itemsByMonth.get(m)!.push(item);
+        }
+        for (const [m, items] of itemsByMonth) {
+          const sumM = summarizeOpeningStockItems(items);
+          monthlyOpeningMap[m] = { mrp: sumM.totalMrp, cost: sumM.totalCost };
+        }
+      } else {
+        const latestStockByMonth = new Map<string, ExpenseRecord>();
+        for (const r of expenseRows) {
+          if (entryKind(r.id) !== "STOCK") continue;
+          const m = String(r.date || "").slice(0, 7);
+          if (!/^\d{4}-\d{2}$/.test(m)) continue;
+          const prev = latestStockByMonth.get(m);
+          if (!prev || r.created_at.localeCompare(prev.created_at) > 0) {
+            latestStockByMonth.set(m, r);
+          }
+        }
+        for (const [m, r] of latestStockByMonth) {
+          monthlyOpeningMap[m] = { mrp: r.amount, cost: 0 };
+        }
+      }
+      monthlyOpeningMap[todayMonth] = { mrp: stockValue, cost: stockCostValue };
+      monthlyOpeningMapRef.current = monthlyOpeningMap;
+
+      const summaries = await dbManager.getDailySummaries(stockValue, stockCostValue, monthlyOpeningMap);
 
       // a newer refresh has started meanwhile: its result is fresher, drop this one
       if (seq !== refreshSeqRef.current) return;
@@ -907,8 +996,14 @@ export default function ShowroomApp() {
       }
       for (const [d] of expenseByDay) {
         if (!summaries.some((r) => r.date === d)) {
-          const earlier = summaries.filter((r) => r.date < d).sort((a, b) => b.date.localeCompare(a.date))[0];
-          const carry = earlier ? earlier.remaining_stock : stockValue;
+          const dMonth = d.slice(0, 7);
+          const mOpen = monthlyOpeningMap[dMonth];
+          const earlier = summaries
+            .filter((r) => r.date < d && r.date.slice(0, 7) === dMonth)
+            .sort((a, b) => b.date.localeCompare(a.date))[0];
+          const carry = earlier ? earlier.remaining_stock : (mOpen ? mOpen.mrp : (dMonth === todayMonth ? stockValue : 0));
+          const carryMrp = earlier ? (earlier.remaining_stock_mrp ?? earlier.remaining_stock) : (mOpen ? mOpen.mrp : (dMonth === todayMonth ? stockValue : 0));
+          const carryCost = earlier ? (earlier.remaining_stock_cost ?? 0) : (mOpen ? mOpen.cost : (dMonth === todayMonth ? stockCostValue : 0));
           summaries.push({
             date: d,
             opening_stock: carry,
@@ -917,10 +1012,14 @@ export default function ShowroomApp() {
             total_sale: 0,
             remaining_stock: carry,
             sales_count: 0,
-            opening_stock_mrp: earlier?.remaining_stock_mrp ?? stockValue,
-            opening_stock_cost: earlier?.remaining_stock_cost ?? stockCostValue,
+            opening_stock_mrp: carryMrp,
+            opening_stock_cost: carryCost,
             total_purchase_mrp: 0,
+            total_stock_mrp: carryMrp,
+            total_stock_cost: carryCost,
             total_sale_cost: 0,
+            remaining_stock_mrp: carryMrp,
+            remaining_stock_cost: carryCost,
           });
         }
       }
@@ -1234,6 +1333,7 @@ export default function ShowroomApp() {
     const curLang = uiLangRef.current;
     const tCur = translations[curLang];
     const costFeatureOn = Boolean(featureFlagsRef.current.counter_cost_price || featureFlagsRef.current.purchase_itemized);
+    const useSplitMrp = Boolean(featureFlagsRef.current.opening_stock_itemized || featureFlagsRef.current.purchase_itemized);
     const showAdminProfit = userRoleRef.current === "admin" && costFeatureOn;
     setMonthlyAdminProfit({
       total: Math.round((totalFilteredProfit + Number.EPSILON) * 100) / 100,
@@ -1259,14 +1359,19 @@ export default function ShowroomApp() {
         const fragment = document.createDocumentFragment();
         filtered.forEach((row) => {
           const tr = document.createElement("tr");
-          const isPositive = row.remaining_stock >= 0;
+          const rowOpen = useSplitMrp ? (row.opening_stock_mrp ?? row.opening_stock ?? 0) : (row.opening_stock || 0);
+          const rowPurch = useSplitMrp ? (row.total_purchase_mrp ?? row.total_purchase) : row.total_purchase;
+          const rowTotalStock = useSplitMrp ? (row.total_stock_mrp ?? row.total_stock ?? 0) : (row.total_stock || 0);
+          const rowSale = row.total_sale;
+          const rowRem = useSplitMrp ? (row.remaining_stock_mrp ?? row.remaining_stock) : row.remaining_stock;
+          const isPositive = rowRem >= 0;
 
           const dateStr = formatLedgerDate(row.date, curDigits);
-          const openingStr = formatCurrency(row.opening_stock || 0, curDigits);
-          const purchaseStr = formatCurrency(row.total_purchase, curDigits);
-          const totalStockStr = formatCurrency(row.total_stock || 0, curDigits);
-          const saleStr = formatCurrency(row.total_sale, curDigits);
-          const stockStr = formatCurrency(row.remaining_stock, curDigits);
+          const openingStr = formatCurrency(rowOpen, curDigits);
+          const purchaseStr = formatCurrency(rowPurch, curDigits);
+          const totalStockStr = formatCurrency(rowTotalStock, curDigits);
+          const saleStr = formatCurrency(rowSale, curDigits);
+          const stockStr = formatCurrency(rowRem, curDigits);
           const custStr = formatCustomerCount(row.sales_count, curDigits, curLang);
           const expenseStr = formatCurrency(row.total_expense || 0, curDigits);
           const rowProfit = row.total_profit || 0;
@@ -1294,13 +1399,10 @@ export default function ShowroomApp() {
       }
     }
 
-    const periodOpeningStock = filtered.length > 0
+    const round2Val = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const legacyPeriodOpeningStock = filtered.length > 0
       ? (filtered[filtered.length - 1].opening_stock || 0)
       : openingStockRef.current;
-    const periodTotalStock = periodOpeningStock + totalFilteredPurchase;
-    const netBalance = periodTotalStock - totalFilteredSale;
-
-    const round2Val = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
     const periodOpeningMrp = filtered.length > 0
       ? (filtered[filtered.length - 1].opening_stock_mrp ?? openingStockRef.current)
       : openingStockRef.current;
@@ -1320,13 +1422,18 @@ export default function ShowroomApp() {
       remainingCost: round2Val(periodTotalStockCost - totalFilteredSaleCost),
     });
 
-    if (monthlyTotalPurchaseRef.current) monthlyTotalPurchaseRef.current.textContent = formatCurrency(totalFilteredPurchase, curDigits);
+    const periodOpeningStock = useSplitMrp ? periodOpeningMrp : legacyPeriodOpeningStock;
+    const displayPurchase = round2Val(useSplitMrp ? totalFilteredPurchaseMrp : totalFilteredPurchase);
+    const periodTotalStock = round2Val(periodOpeningStock + displayPurchase);
+    const netBalance = round2Val(periodTotalStock - totalFilteredSale);
+
+    if (monthlyTotalPurchaseRef.current) monthlyTotalPurchaseRef.current.textContent = formatCurrency(displayPurchase, curDigits);
     if (monthlyTotalStockRef.current) monthlyTotalStockRef.current.textContent = formatCurrency(periodTotalStock, curDigits);
     if (monthlyTotalSaleRef.current) monthlyTotalSaleRef.current.textContent = formatCurrency(totalFilteredSale, curDigits);
     if (monthlyRemainingStockRef.current) monthlyRemainingStockRef.current.textContent = formatCurrency(netBalance, curDigits);
 
     if (monthlyGrandTotalOpeningRef.current) monthlyGrandTotalOpeningRef.current.textContent = formatCurrency(periodOpeningStock, curDigits);
-    if (monthlyGrandTotalPurchaseRef.current) monthlyGrandTotalPurchaseRef.current.textContent = formatCurrency(totalFilteredPurchase, curDigits);
+    if (monthlyGrandTotalPurchaseRef.current) monthlyGrandTotalPurchaseRef.current.textContent = formatCurrency(displayPurchase, curDigits);
     if (monthlyGrandTotalStockAllRef.current) monthlyGrandTotalStockAllRef.current.textContent = formatCurrency(periodTotalStock, curDigits);
     if (monthlyGrandTotalSaleRef.current) monthlyGrandTotalSaleRef.current.textContent = formatCurrency(totalFilteredSale, curDigits);
     if (monthlyGrandTotalStockRef.current) monthlyGrandTotalStockRef.current.textContent = formatCurrency(netBalance, curDigits);
@@ -1338,14 +1445,19 @@ export default function ShowroomApp() {
   // Save Month's Opening Stock (মাসের শুরুর স্টক — Admin only)
   const handleSaveOpeningStock = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (userRoleRef.current !== "admin") return;
-    const raw = openingStockInputRef.current?.value ?? "0";
-    const parsed = Math.max(0, parseFloat(toEnglishDigits(raw)) || 0);
-    await dbManager.setOpeningStock(parsed, "অ্যাডমিন");
-    await refreshAllData();
-    syncEngine.triggerSync();
-    setOpeningStockSaved(true);
-    setTimeout(() => setOpeningStockSaved(false), 2500);
+    if (userRoleRef.current !== "admin" || isSavingOpeningStockRef.current) return;
+    isSavingOpeningStockRef.current = true;
+    try {
+      const raw = openingStockInputRef.current?.value ?? "0";
+      const parsed = Math.max(0, parseFloat(toEnglishDigits(raw)) || 0);
+      await dbManager.setOpeningStock(parsed, "অ্যাডমিন");
+      await refreshAllData();
+      syncEngine.triggerSync();
+      setOpeningStockSaved(true);
+      setTimeout(() => setOpeningStockSaved(false), 2500);
+    } finally {
+      isSavingOpeningStockRef.current = false;
+    }
   };
 
   const handleAddOpeningStockItem = async (e: React.FormEvent) => {
@@ -1384,11 +1496,16 @@ export default function ShowroomApp() {
   };
 
   const handleDeleteOpeningStockItem = async (id: string) => {
-    if (userRoleRef.current !== "admin") return;
-    await dbManager.deleteExpense(id);
-    await refreshAllData();
-    syncEngine.triggerSync();
-    showToast(uiLang === "en" ? "Removed from opening stock" : "শুরুর স্টক থেকে পণ্য মুছে ফেলা হয়েছে।", "info");
+    if (userRoleRef.current !== "admin" || isDeletingOsItemRef.current) return;
+    isDeletingOsItemRef.current = true;
+    try {
+      await dbManager.deleteExpense(id);
+      await refreshAllData();
+      syncEngine.triggerSync();
+      showToast(uiLang === "en" ? "Removed from opening stock" : "শুরুর স্টক থেকে পণ্য মুছে ফেলা হয়েছে।", "info");
+    } finally {
+      isDeletingOsItemRef.current = false;
+    }
   };
 
   // Render Monthly Combined Table (শুরুর স্টক | ক্রয় | মোট স্টক | বিক্রি | অবশিষ্ট স্টক)
@@ -1406,33 +1523,43 @@ export default function ShowroomApp() {
       return;
     }
 
+    const useSplitMrp = Boolean(featureFlagsRef.current.opening_stock_itemized || featureFlagsRef.current.purchase_itemized);
+    const includeProfit = userRoleRef.current === "admin" && Boolean(featureFlagsRef.current.counter_cost_price || featureFlagsRef.current.purchase_itemized);
+
     let totalPurch = 0;
     let totalSale = 0;
     let totalCust = 0;
     let totalExp = 0;
+    let totalProfit = 0;
 
     let csv = curLang === "en"
-      ? "Date,Opening Stock (BDT),Purchases (BDT),Total Stock (BDT),Sales (BDT),Remaining Stock (BDT),Customer Count,Expenses (BDT)\r\n"
-      : "তারিখ,শুরুর স্টক (টাকা),পণ্য ক্রয় (টাকা),মোট স্টক (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা,খরচ (টাকা)\r\n";
+      ? `Date,Opening Stock (BDT),Purchases (BDT),Total Stock (BDT),Sales (BDT),Remaining Stock (BDT),Customer Count,Expenses (BDT)${includeProfit ? ",Profit (BDT)" : ""}\r\n`
+      : `তারিখ,শুরুর স্টক (টাকা),পণ্য ক্রয় (টাকা),মোট স্টক (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা,খরচ (টাকা)${includeProfit ? ",লাভ (টাকা)" : ""}\r\n`;
 
     rows.forEach((r) => {
-      totalPurch += r.total_purchase;
+      const rOpen = useSplitMrp ? (r.opening_stock_mrp ?? r.opening_stock ?? 0) : (r.opening_stock || 0);
+      const rPurch = useSplitMrp ? (r.total_purchase_mrp ?? r.total_purchase) : r.total_purchase;
+      const rTotStock = useSplitMrp ? (r.total_stock_mrp ?? r.total_stock ?? 0) : (r.total_stock || 0);
+      const rRem = useSplitMrp ? (r.remaining_stock_mrp ?? r.remaining_stock) : r.remaining_stock;
+      totalPurch += rPurch;
       totalSale += r.total_sale;
       totalCust += r.sales_count;
       totalExp += r.total_expense || 0;
-      csv += `"${r.date}",${(r.opening_stock || 0).toFixed(2)},${r.total_purchase.toFixed(2)},${(r.total_stock || 0).toFixed(2)},${r.total_sale.toFixed(2)},${r.remaining_stock.toFixed(2)},${r.sales_count},${(r.total_expense || 0).toFixed(2)}\r\n`;
+      totalProfit += r.total_profit || 0;
+      csv += `"${r.date}",${rOpen.toFixed(2)},${rPurch.toFixed(2)},${rTotStock.toFixed(2)},${r.total_sale.toFixed(2)},${rRem.toFixed(2)},${r.sales_count},${(r.total_expense || 0).toFixed(2)}${includeProfit ? `,${(r.total_profit || 0).toFixed(2)}` : ""}\r\n`;
     });
 
-    const periodOpen = rows[rows.length - 1]?.opening_stock || 0;
+    const lastRow = rows[rows.length - 1];
+    const periodOpen = lastRow ? (useSplitMrp ? (lastRow.opening_stock_mrp ?? lastRow.opening_stock ?? 0) : (lastRow.opening_stock || 0)) : 0;
     const periodTotStock = periodOpen + totalPurch;
     const netBal = periodTotStock - totalSale;
     const totalLabel = curLang === "en" ? "Grand Total Summary" : "মোট সর্বমোট হিসাব";
-    csv += `"${totalLabel}",${periodOpen.toFixed(2)},${totalPurch.toFixed(2)},${periodTotStock.toFixed(2)},${totalSale.toFixed(2)},${netBal.toFixed(2)},${totalCust},${totalExp.toFixed(2)}\r\n`;
+    csv += `"${totalLabel}",${periodOpen.toFixed(2)},${totalPurch.toFixed(2)},${periodTotStock.toFixed(2)},${totalSale.toFixed(2)},${netBal.toFixed(2)},${totalCust},${totalExp.toFixed(2)}${includeProfit ? `,${totalProfit.toFixed(2)}` : ""}\r\n`;
 
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    const today = new Date().toISOString().split("T")[0];
+    const today = dbManager.getTodayDateString();
     a.href = url;
     a.download = `DSP_Ledger_${today}.csv`;
     document.body.appendChild(a);
@@ -1443,7 +1570,17 @@ export default function ShowroomApp() {
 
   // Print Filtered Ledger Report (A4 Printable)
   const handlePrintReport = () => {
-    const rows = filteredMonthlySummariesRef.current || [];
+    const rawRows = filteredMonthlySummariesRef.current || [];
+    const useSplitMrp = Boolean(featureFlagsRef.current.opening_stock_itemized || featureFlagsRef.current.purchase_itemized);
+    const rows = useSplitMrp
+      ? rawRows.map((r) => ({
+          ...r,
+          opening_stock: r.opening_stock_mrp ?? r.opening_stock,
+          total_purchase: r.total_purchase_mrp ?? r.total_purchase,
+          total_stock: r.total_stock_mrp ?? r.total_stock,
+          remaining_stock: r.remaining_stock_mrp ?? r.remaining_stock,
+        }))
+      : rawRows;
     let totalPurch = 0;
     let totalSale = 0;
     let totalCust = 0;
@@ -1640,8 +1777,16 @@ export default function ShowroomApp() {
     try {
       const todaySales = await dbManager.getTodaySales();
       const todayPurchases = await dbManager.getTodayPurchases();
-      const summaries = await dbManager.getDailySummaries(openingStockRef.current);
-      const remainingStock = summaries.length > 0 ? summaries[0].remaining_stock : openingStockRef.current;
+      const summaries = await dbManager.getDailySummaries(
+        openingStockRef.current,
+        openingStockCostRef.current,
+        monthlyOpeningMapRef.current
+      );
+      const useSplitMrp = Boolean(featureFlagsRef.current.opening_stock_itemized || featureFlagsRef.current.purchase_itemized);
+      const remainingStock =
+        summaries.length > 0
+          ? (useSplitMrp ? (summaries[0].remaining_stock_mrp ?? summaries[0].remaining_stock) : summaries[0].remaining_stock)
+          : openingStockRef.current;
       const dueOn = !!featureFlags.addon_due_ledger;
       const expenseOn = !!featureFlags.addon_expense;
 
@@ -1679,7 +1824,7 @@ export default function ShowroomApp() {
     if (!saleAmountInputRef.current) return;
     if (isSavingSaleRef.current) return;
 
-    const val = parseFloat(saleAmountInputRef.current.value);
+    const val = parseFloat(toEnglishDigits(saleAmountInputRef.current.value));
     if (!val || val <= 0) {
       saleAmountInputRef.current.focus();
       return;
@@ -1918,18 +2063,19 @@ export default function ShowroomApp() {
       showToast(uiLang === "en" ? "Only Admin can set opening cash." : "দোকান শুরুর নগদ ক্যাশ শুধুমাত্র অ্যাডমিন সেট করতে পারবেন।", "error");
       return;
     }
-    if (!featureFlags.addon_expense || !openingInputRef.current) return;
+    if (!featureFlags.addon_expense || !openingInputRef.current || isSavingCashRef.current) return;
     if (openingId) {
       // already set: only an admin can delete it (🗑️) and start again
       showToast(uiLang === "en" ? "Opening cash is already set. Only the Admin can delete it." : "শুরুর ক্যাশ দেওয়া আছে। বদলাতে অ্যাডমিনকে মুছতে হবে।", "error");
       return;
     }
-    const val = parseFloat(openingInputRef.current.value);
+    const val = parseFloat(toEnglishDigits(openingInputRef.current.value));
     if (!val || val <= 0) {
       showToast(uiLang === "en" ? "Please enter a valid amount." : "সঠিক টাকার পরিমাণ লিখুন।", "error");
       openingInputRef.current.focus();
       return;
     }
+    isSavingCashRef.current = true;
     try {
       const rec = await dbManager.setOpeningCash(val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
       if (!rec) return;
@@ -1939,6 +2085,8 @@ export default function ShowroomApp() {
       syncEngine.triggerSync();
     } catch (err: any) {
       showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      isSavingCashRef.current = false;
     }
   };
 
@@ -2017,6 +2165,10 @@ export default function ShowroomApp() {
 
   // Manager or Admin confirms the customer paid (part of) the due: records a payment (NOT a new sale).
   const handleConfirmDuePaid = async () => {
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
     if (!dueSlip || dueSlipSaving) return;
     const amt = parseFloat(duePayAmount);
     const remaining = remainingOf(dueSlip.amount, dueSlip.payments);
@@ -2098,6 +2250,10 @@ export default function ShowroomApp() {
   };
 
   const openDueCustomerModal = (c: DueCustomerSummary, focusPay = false) => {
+    if (focusPay && userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
     setCustomerMsgPhone(c.phone || "");
     setCustomerPayAmount(c.remaining > 0 ? String(c.remaining) : "");
     setActiveDueCustomerCode(c.code);
@@ -2171,7 +2327,7 @@ export default function ShowroomApp() {
   };
 
   const handleCustomerStatementPrint = (c: DueCustomerSummary) => {
-    printBridge.printCustomerDueStatement(c, { shopName, subtitle: shopSubtitle, phone: shopPhone });
+    printBridge.printCustomerDueStatement(c, { shopName, subtitle: shopSubtitle, phone: shopPhone, paperWidth: receiptPaperWidth });
   };
 
   const handleCustomerPaySubmit = async (e: React.FormEvent) => {
@@ -2219,19 +2375,21 @@ export default function ShowroomApp() {
   };
 
   const handleDueSlipPrint = (info: NonNullable<ReturnType<typeof dueReceiptInfo>>) => {
-    printBridge.printDueReceipt(info, { shopName, subtitle: shopSubtitle, phone: shopPhone });
+    printBridge.printDueReceipt(info, { shopName, subtitle: shopSubtitle, phone: shopPhone, paperWidth: receiptPaperWidth });
   };
 
   const autoFillCounterCost = (force = false) => {
     const prod = saleProductNameInputRef.current?.value || "";
     const qty = parseQuantity(saleQtyInputRef.current?.value) ?? 1;
     const auto = lookupAutoCost(productCatalogRef.current, prod, qty);
-    if (auto !== null && saleCostPriceInputRef.current && (force || !saleCostManualRef.current)) {
-      saleCostPriceInputRef.current.value = String(auto);
+    if (saleCostPriceInputRef.current && (force || !saleCostManualRef.current)) {
+      saleCostPriceInputRef.current.value = auto !== null ? String(auto) : "";
     }
     const autoSale = lookupAutoSalePrice(productCatalogRef.current, prod, qty);
     if (autoSale !== null && saleAmountInputRef.current && !saleAmountManualRef.current) {
       saleAmountInputRef.current.value = String(autoSale);
+    } else if (autoSale === null && saleAmountInputRef.current && !saleAmountManualRef.current && !prod.trim()) {
+      saleAmountInputRef.current.value = "";
     }
   };
 
@@ -2263,7 +2421,7 @@ export default function ShowroomApp() {
     const prodName = isItemized ? (purchaseProductNameInputRef.current?.value || "") : "";
     const qty = isItemized ? parseQuantity(purchaseQtyInputRef.current?.value) : null;
     const supplierText = purchaseNotesInputRef.current?.value || "";
-    const amt = parseFloat(purchaseAmountInputRef.current.value);
+    const amt = parseFloat(toEnglishDigits(purchaseAmountInputRef.current.value));
 
     if (!amt || amt <= 0) {
       purchaseAmountInputRef.current.focus();
@@ -2303,7 +2461,10 @@ export default function ShowroomApp() {
 
       await refreshAllData();
       syncEngine.triggerSync();
-      showToast("আজকের পণ্য ক্রয় সফলভাবে যুক্ত হয়েছে!", "success");
+      showToast(
+        uiLang === "en" ? "Today's purchase added successfully!" : "আজকের পণ্য ক্রয় সফলভাবে যুক্ত হয়েছে!",
+        "success"
+      );
     } catch (err: any) {
       showToast("ক্রয় সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
     } finally {
@@ -2443,7 +2604,12 @@ export default function ShowroomApp() {
           localStorage.removeItem("dsp_opening_stock");
         } catch {}
         await refreshAllData();
-        showToast("✓ সমস্ত ডাটা ও মাসের শুরুর স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।", "success");
+        showToast(
+          uiLang === "en"
+            ? "All sales, purchases, expenses & Sheet data cleared! System reset cleanly."
+            : "✓ সমস্ত ডাটা ও মাসের শুরুর স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।",
+          "success"
+        );
       } else if (actionToRun.type === "expense" && actionToRun.recordId) {
         await dbManager.deleteExpense(actionToRun.recordId);
         await refreshAllData();
@@ -2455,14 +2621,37 @@ export default function ShowroomApp() {
         syncEngine.triggerSync();
         showToast(uiLang === "en" ? "Due deleted." : "বাকির এন্ট্রি মুছে ফেলা হয়েছে।", "success");
       } else if (actionToRun.type === "due_paid_all") {
-        const paid = (await dbManager.getDueEntries()).filter((d) => remainingOf(d.amount, d.payments) <= 0);
-        for (const d of paid) await dbManager.deleteDue(d.id);
+        const todayD = dbManager.getTodayDateString();
+        const yesterdayD = previousDateString(todayD);
+        const allPaid = (await dbManager.getDueEntries()).filter((d) => remainingOf(d.amount, d.payments) <= 0);
+        // Protect dues with payments from today or yesterday so Cash Summary's আজকের হ্যান্ড ক্যাশ
+        // / বাকি উত্তোলন and ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ remain accurate.
+        const safeToDelete = allPaid.filter(
+          (d) =>
+            !d.payments.some((p) => {
+              const pd = normalizePaymentAt(p.at).slice(0, 10);
+              return pd === todayD || pd === yesterdayD;
+            })
+        );
+        for (const d of safeToDelete) await dbManager.deleteDue(d.id);
         await refreshAllData();
         syncEngine.triggerSync();
-        showToast(
-          uiLang === "en" ? `${paid.length} fully-paid dues deleted.` : `${paid.length} টি পরিশোধিত বাকি মুছে ফেলা হয়েছে।`,
-          "success"
-        );
+        const kept = allPaid.length - safeToDelete.length;
+        if (kept > 0 && safeToDelete.length === 0) {
+          showToast(
+            uiLang === "en"
+              ? `Kept ${kept} recently-paid dues (today/yesterday) to protect Cash Summary.`
+              : `আজ বা গতকাল পরিশোধিত ${kept}টি বাকি ক্যাশ সামারীর হিসাব ঠিক রাখতে রাখা হয়েছে।`,
+            "info"
+          );
+        } else {
+          showToast(
+            uiLang === "en"
+              ? `${safeToDelete.length} older settled dues deleted.${kept > 0 ? ` (${kept} from today/yesterday kept)` : ""}`
+              : `${safeToDelete.length} টি পরিশোধিত বাকি মুছে ফেলা হয়েছে।${kept > 0 ? ` (আজ/গতকালের ${kept}টি ক্যাশ হিসাবের জন্য রাখা হয়েছে)` : ""}`,
+            "success"
+          );
+        }
       } else if (actionToRun.recordId) {
         await dbManager.deleteTransaction(actionToRun.recordId);
         await refreshAllData();
@@ -2748,18 +2937,24 @@ export default function ShowroomApp() {
 
 
   // ---- Daily Expense add-on numbers (render-time, from state) ----
+  const round2State = (n: number) => {
+    const r = Math.round((n + Number.EPSILON) * 100) / 100;
+    return Object.is(r, -0) ? 0 : r;
+  };
   const expenseToday = dbManager.getTodayDateString();
   const todayExpenses = expenseEntries.filter((x) => x.date === expenseToday && entryKind(x.id) === "EXPENSE");
-  const todayExpenseTotal = todayExpenses.reduce((sum, x) => sum + x.amount, 0);
+  const todayExpenseTotal = round2State(todayExpenses.reduce((sum, x) => sum + x.amount, 0));
   // cash that left / came back to the drawer (every day, newest first, kept as a list)
   const cashMoves = expenseEntries.filter((x) => entryKind(x.id) === "OUT" || entryKind(x.id) === "RETURN");
   const sumKind = (kind: "OUT" | "RETURN", onlyToday: boolean) =>
-    cashMoves
-      .filter((x) => entryKind(x.id) === kind && (!onlyToday || x.date === expenseToday))
-      .reduce((sum, x) => sum + x.amount, 0);
+    round2State(
+      cashMoves
+        .filter((x) => entryKind(x.id) === kind && (!onlyToday || x.date === expenseToday))
+        .reduce((sum, x) => sum + x.amount, 0)
+    );
   const outToday = sumKind("OUT", true);
   const returnedToday = sumKind("RETURN", true);
-  const stillOutside = sumKind("OUT", false) - sumKind("RETURN", false);
+  const stillOutside = round2State(sumKind("OUT", false) - sumKind("RETURN", false));
   const loanLedger = buildLoans(cashMoves);
   const receivables = buildReceivables(expenseEntries);
   const dueOn = featureFlags.addon_due_ledger;
@@ -2803,8 +2998,8 @@ export default function ShowroomApp() {
         );
       })
     : dueEntries;
-  // হ্যান্ড ক্যাশ: running balance from the one "শুরুর ক্যাশ" entry — never reset at day end
-  const { handCash, openingCash: openingAmount, openingId, sinceDate: openingDate, receivableTotal, receivableRemaining, totalOpening } = handCashFromData({
+  // দোকান শুরুর ক্যাশ (opening cash + receivables — never reset)
+  const { openingCash: openingAmount, openingId, receivableTotal, receivableRemaining, totalOpening } = handCashFromData({
     entries: expenseEntries,
     salesByDate: dailySales,
     dues: dueOn ? dueEntries : [],
@@ -2813,23 +3008,10 @@ export default function ShowroomApp() {
   // দোকান শুরুর ক্যাশ box 4: হ্যান্ড ক্যাশ = নগদ ক্যাশ + পাওনা থেকে এ পর্যন্ত যত টাকা পরিশোধ হয়েছে (never reset)
   const receivablePaid = Math.round((receivables.reduce((sum, r) => sum + r.paid, 0) + Number.EPSILON) * 100) / 100;
   const openingHandCash = Math.round((openingAmount + receivablePaid + Number.EPSILON) * 100) / 100;
-  // "আজকের ক্যাশ" (unchanged): today only — opening cash (if it was set today) + today's sales − baki given
-  // + baki collected today − today's expenses
-  const todayCash = computeHandCash({
-    openingCash: openingId && openingDate === expenseToday ? openingAmount : 0,
-    sales: dailySales.filter((x) => x.date === expenseToday).reduce((sum, x) => sum + x.total, 0),
-    creditSales: dueOn ? dueEntries.filter((d) => d.date === expenseToday).reduce((sum, d) => sum + d.amount, 0) : 0,
-    collected: dueOn
-      ? dueEntries.reduce((sum, d) => sum + d.payments.filter((p) => p.at.startsWith(expenseToday)).reduce((x, p) => x + p.amount, 0), 0)
-      : 0,
-    expenses: todayExpenseTotal,
-    out: 0,
-    returned: 0,
-  });
-  // ক্যাশ সামারী page, 2 boxes for TODAY only + Box 3 strictly for PREVIOUS day's closing (= today's opening):
-  //   1. আজকের ক্যাশ = আজকের বিক্রি − আজকের খরচ   (baki: only the cash part of the sales + baki collected today)
-  //   2. আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − আজ বের হয়েছে (+ বের হওয়া টাকা আজ ফেরত এলে শুধু সেটুকু)
-  //   3. ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ = গতদিনের তারিখ ও ওই দিনের ক্লোজিং ক্যাশ + হ্যান্ড ক্যাশ (অন্য দিনের কোনো হিসাব যুক্ত হবে না)
+  // ক্যাশ সামারী page, 2 boxes for TODAY only + Box 3/4 strictly for PREVIOUS day's closing (= today's opening):
+  //   1. আজকের ক্যাশ = আজকের বিক্রি − আজকের খরচ (Option ক)
+  //   2. আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − বাকি বিক্রি + বাকি উত্তোলন − আজ বের হয়েছে + আজ ফেরত এসেছে
+  //   3 & 4. ক্লোজিং / ওপেনিং ক্যাশ ও হ্যান্ড ক্যাশ = গতদিনের ক্লোজিং ক্যাশ ও হ্যান্ড ক্যাশ
   const todaySummary = dayCashSummary({
     date: expenseToday,
     entries: expenseEntries,
@@ -2839,7 +3021,6 @@ export default function ShowroomApp() {
   });
   const todayNet = todaySummary.cash;
   const todayHandCash = todaySummary.handCash;
-  const todaySalesPart = todaySummary.salesPart;
   const prevDate = previousDateString(expenseToday);
   const prevDaySummary = dayCashSummary({
     date: prevDate,
@@ -2912,7 +3093,11 @@ export default function ShowroomApp() {
               ref={syncPillRef}
               className="sync-status-pill cursor-pointer"
               data-status={syncEngine.hasEndpoint() ? "idle" : "offline"}
-              title={syncEngine.hasEndpoint() ? "গুগল শিট সিঙ্ক স্ট্যাটাস" : "গুগল শিট সেট করুন"}
+              title={
+                syncEngine.hasEndpoint()
+                  ? (uiLang === "en" ? "Google Sheet sync status" : "গুগল শিট সিঙ্ক স্ট্যাটাস")
+                  : (uiLang === "en" ? "Set up Google Sheet" : "গুগল শিট সেট করুন")
+              }
               onClick={() => handleTabClick("sync")}
             >
               <span className="inline-block w-2 h-2 rounded-full bg-current flex-shrink-0"></span>
@@ -3280,7 +3465,7 @@ export default function ShowroomApp() {
                       ref={saleAmountInputRef}
                       type="number"
                       step="any"
-                      min="1"
+                      min="0.01"
                       disabled={userRole === "guest"}
                       readOnly={userRole === "guest"}
                       onChange={(e) => {
@@ -3305,6 +3490,7 @@ export default function ShowroomApp() {
                           readOnly={userRole === "guest"}
                           onChange={() => {
                             saleCostManualRef.current = false;
+                            saleAmountManualRef.current = false;
                             autoFillCounterCost(true);
                           }}
                           placeholder={uiLang === "en" ? "Product name (optional)" : "পণ্যের নাম (ঐচ্ছিক)"}
@@ -3556,7 +3742,7 @@ export default function ShowroomApp() {
                     data-testid="due-amount-input"
                     type="number"
                     step="any"
-                    min="1"
+                    min="0.01"
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
                     placeholder="500"
@@ -4152,7 +4338,7 @@ export default function ShowroomApp() {
                       <td ref={monthlyGrandTotalCustRef} data-label={t.colTotalCust} className="font-bold text-slate-300">{formatCustomerCount(0, digitMode, uiLang)}</td>
                       <td ref={monthlyGrandTotalExpenseRef} data-label={t.colExpense} className="font-bold text-orange-400">{formatCurrency(0, digitMode)}</td>
                       {monthlyAdminProfit.showCol && (
-                        <td ref={monthlyGrandTotalProfitRef} data-label={uiLang === "en" ? "Profit (৳)" : "লাভ (টাকা ৳)"} className="font-bold text-emerald-400">{formatCurrency(0, digitMode)}</td>
+                        <td ref={monthlyGrandTotalProfitRef} data-label={uiLang === "en" ? "Profit (৳)" : "লাভ (টাকা ৳)"} className="font-bold text-emerald-400">{formatCurrency(monthlyAdminProfit.total, digitMode)}</td>
                       )}
                     </tr>
                   </tfoot>
@@ -4225,7 +4411,7 @@ export default function ShowroomApp() {
                           ref={purchaseAmountInputRef}
                           type="number"
                           step="any"
-                          min="1"
+                          min="0.01"
                           disabled={userRole === "guest"}
                           readOnly={userRole === "guest"}
                           onChange={recalcPurchaseDerivedFields}
@@ -4300,7 +4486,7 @@ export default function ShowroomApp() {
                         ref={purchaseAmountInputRef}
                         type="number"
                         step="any"
-                        min="1"
+                        min="0.01"
                         disabled={userRole === "guest"}
                         readOnly={userRole === "guest"}
                         placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
@@ -4433,7 +4619,7 @@ export default function ShowroomApp() {
                     ref={expenseAmountInputRef}
                     type="number"
                     step="any"
-                    min="1"
+                    min="0.01"
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
                     placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "Amount" : "টাকা")}
@@ -4522,6 +4708,18 @@ export default function ShowroomApp() {
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
+              {userRole === "guest" && (
+                <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
+                  <div className="login-lock-text">
+                    <span>🔒</span>
+                    <span>
+                      {uiLang === "en"
+                        ? "Cash entry locked — login via 'Manager' or 'Admin' tab above."
+                        : "ক্যাশ এন্ট্রি লক করা — এন্ট্রি করতে ওপরে '👤 ম্যানেজার' বা '👑 অ্যাডমিন' ট্যাবে লগইন করুন।"}
+                    </span>
+                  </div>
+                </div>
+              )}
               {/* Row 1: Today's Sales | Today's Purchases | Today's Total Expense | Today's Due Sales (when Due Ledger ON) */}
               <div className={`kpi-grid ${dueOn ? "" : "kpi-grid-3"} cash-overview-grid mb-4`} data-testid="cash-daily-overview-boxes">
                 <div className="kpi-card kpi-card-emerald" data-testid="kpi-today-sales">
@@ -4603,7 +4801,7 @@ export default function ShowroomApp() {
                     ref={outAmountInputRef}
                     type="number"
                     step="any"
-                    min="1"
+                    min="0.01"
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
                     className="form-input text-lg font-bold text-teal-400"
@@ -4792,7 +4990,7 @@ export default function ShowroomApp() {
                         ref={openingInputRef}
                         type="number"
                         step="any"
-                        min="1"
+                        min="0.01"
                         placeholder={uiLang === "en" ? "write the amount" : "টাকা লিখুন"}
                         className="form-input"
                         style={{ width: "7.5rem" }}
@@ -4861,7 +5059,7 @@ export default function ShowroomApp() {
                       ref={recvAmountInputRef}
                       type="number"
                       step="any"
-                      min="1"
+                      min="0.01"
                       className="form-input text-lg font-bold text-amber-400"
                     />
                   </div>
@@ -5929,7 +6127,7 @@ export default function ShowroomApp() {
                     ref={repayAmountInputRef}
                     type="number"
                     step="any"
-                    min="1"
+                    min="0.01"
                     max={loan.remaining}
                     autoFocus
                     className="form-input text-lg font-bold text-teal-400"
@@ -6005,7 +6203,7 @@ export default function ShowroomApp() {
                     <input
                       type="number"
                       step="any"
-                      min="1"
+                      min="0.01"
                       max={remaining}
                       value={duePayAmount}
                       onChange={(e) => setDuePayAmount(e.target.value)}
@@ -6138,7 +6336,7 @@ export default function ShowroomApp() {
                     <input
                       type="number"
                       step="any"
-                      min="1"
+                      min="0.01"
                       max={cust.remaining}
                       data-testid="customer-due-pay-input"
                       value={customerPayAmount}
@@ -6226,19 +6424,23 @@ export default function ShowroomApp() {
                       inputMode="numeric"
                       data-testid="customer-statement-phone"
                       value={customerMsgPhone}
+                      disabled={userRole === "guest"}
+                      readOnly={userRole === "guest"}
                       onChange={(e) => setCustomerMsgPhone(e.target.value)}
                       placeholder="017XXXXXXXX"
                       className="form-input"
                       autoComplete="off"
                     />
-                    <button
-                      type="submit"
-                      data-testid="customer-phone-save-btn"
-                      disabled={customerPhoneSaving}
-                      className="btn-primary due-phone-save-btn cursor-pointer"
-                    >
-                      💾 {customerPhoneSaving ? "..." : uiLang === "en" ? "Save" : "সেভ"}
-                    </button>
+                    {userRole !== "guest" && (
+                      <button
+                        type="submit"
+                        data-testid="customer-phone-save-btn"
+                        disabled={customerPhoneSaving}
+                        className="btn-primary due-phone-save-btn cursor-pointer"
+                      >
+                        💾 {customerPhoneSaving ? "..." : uiLang === "en" ? "Save" : "সেভ"}
+                      </button>
+                    )}
                   </div>
                 </form>
                 <div className="due-statement-btn-grid">
@@ -6332,24 +6534,33 @@ export default function ShowroomApp() {
                 {(featureFlags.purchase_itemized || existing.quantity > 1) && (
                   <div className="form-group">
                     <label>{uiLang === "en" ? "Quantity (Pieces)" : "পরিমাণ (পিস)"}</label>
-                    <input
-                      data-testid="edit-meta-qty-input"
-                      type="number"
-                      step="any"
-                      min="1"
-                      value={editMetaQty}
-                      onChange={(e) => {
-                        const nextQtyStr = e.target.value;
-                        setEditMetaQty(nextQtyStr);
-                        if (perms.canEditCost) {
-                          const nextQty = parseQuantity(nextQtyStr) ?? 1;
-                          const auto = lookupAutoCost(productCatalog, editMetaProduct, nextQty);
-                          if (auto !== null) setEditMetaCost(String(auto));
-                        }
-                      }}
-                      className="form-input"
-                      autoComplete="off"
-                    />
+                    {userRole === "admin" || (!existing.productName && existing.quantity <= 1) ? (
+                      <input
+                        data-testid="edit-meta-qty-input"
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        value={editMetaQty}
+                        onChange={(e) => {
+                          const nextQtyStr = e.target.value;
+                          setEditMetaQty(nextQtyStr);
+                          if (perms.canEditCost) {
+                            const nextQty = parseQuantity(nextQtyStr) ?? 1;
+                            const auto = lookupAutoCost(productCatalog, editMetaProduct, nextQty);
+                            if (auto !== null) setEditMetaCost(String(auto));
+                          }
+                        }}
+                        className="form-input"
+                        autoComplete="off"
+                      />
+                    ) : (
+                      <div className="form-input" style={{ opacity: 0.75, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <span>{formatDigitString(existing.quantity, digitMode)}</span>
+                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                          🔒 {uiLang === "en" ? "Admin only" : "শুধু অ্যাডমিন বদলাতে পারবেন"}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -6790,7 +7001,13 @@ export default function ShowroomApp() {
 
       {/* UNIFIED MANAGER / ADMIN PASSWORD LOGIN MODAL */}
       {isAdminModalOpen && (
-        <div className="modal-backdrop" onClick={() => setIsAdminModalOpen(false)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setIsAdminModalOpen(false);
+            pendingTabRef.current = null;
+          }}
+        >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
@@ -6956,8 +7173,8 @@ export default function ShowroomApp() {
           } catch {}
         };
         return (
-          <div className="modal-backdrop" data-testid="sale-slip-modal">
-            <div className="modal-card" style={{ maxWidth: "430px" }}>
+          <div className="modal-backdrop" data-testid="sale-slip-modal" onClick={() => setPreviewSaleSlip(null)}>
+            <div className="modal-card" style={{ maxWidth: "430px" }} onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
                   <div style={{ fontSize: "1.6rem" }}>🧾</div>

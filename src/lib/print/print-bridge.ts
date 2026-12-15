@@ -58,7 +58,7 @@ class PrintBridge {
     }
 
     encoder
-      .line("=")
+      .line("=", colWidth)
       .alignLeft()
       .twoColumn(`কাস্টমার নং: #${record.serial_no}`, record.time, colWidth)
       .twoColumn("তারিখ:", record.date, colWidth);
@@ -69,14 +69,14 @@ class PrintBridge {
     }
 
     encoder
-      .line("-")
+      .line("-", colWidth)
       .bold(true)
       .doubleSize(true)
       .alignCenter()
       .text(`৳${record.amount.toFixed(2)}`)
       .doubleSize(false)
       .bold(false)
-      .line("=")
+      .line("=", colWidth)
       .text("ধন্যবাদ, আবার আসবেন!")
       .feed(3)
       .cut();
@@ -190,8 +190,8 @@ class PrintBridge {
         ${sPhone}
         <div class="print-divider">================================</div>
         <div class="flex-between"><span>কাস্টমার নং:</span><span class="font-bold">#${record.serial_no}</span></div>
-        <div class="flex-between"><span>তারিখ:</span><span>${record.date}</span></div>
-        <div class="flex-between"><span>সময়:</span><span>${record.time}</span></div>
+        <div class="flex-between"><span>তারিখ:</span><span>${escapeHtml(record.date)}</span></div>
+        <div class="flex-between"><span>সময়:</span><span>${escapeHtml(record.time)}</span></div>
         ${productLine}
         <div class="print-divider">--------------------------------</div>
         <div class="text-center font-bold text-2xl my-2">৳${record.amount.toFixed(2)}</div>
@@ -209,6 +209,7 @@ class PrintBridge {
     profile?: ReceiptProfile
   ) {
     if (typeof document === "undefined") return;
+    const widthCls = profile?.paperWidth === "80mm" ? "print-receipt-80mm" : "print-receipt-58mm";
     const sName = escapeHtml(profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট");
     const sPhone = profile?.phone ? `<div class="text-center text-xs">${escapeHtml(profile.phone)}</div>` : "";
 
@@ -219,7 +220,7 @@ class PrintBridge {
       document.body.appendChild(mount);
     }
     mount.innerHTML = `
-      <div class="print-receipt-container">
+      <div class="print-receipt-container ${widthCls}">
         <div class="text-center font-bold text-xl">${sName}</div>
         <div class="text-center text-xs">বাকি পরিশোধ রসিদ</div>
         ${sPhone}
@@ -253,6 +254,7 @@ class PrintBridge {
     profile?: ReceiptProfile
   ) {
     if (typeof document === "undefined") return;
+    const widthCls = profile?.paperWidth === "80mm" ? "print-receipt-80mm" : "print-receipt-58mm";
     const sName = escapeHtml(profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট");
     const sSub = profile?.subtitle ? `<div class="text-center text-xs">${escapeHtml(profile.subtitle)}</div>` : "";
     const sPhone = profile?.phone ? `<div class="text-center text-xs">${escapeHtml(profile.phone)}</div>` : "";
@@ -271,7 +273,7 @@ class PrintBridge {
       document.body.appendChild(mount);
     }
     mount.innerHTML = `
-      <div class="print-receipt-container">
+      <div class="print-receipt-container ${widthCls}">
         <div class="text-center font-bold text-xl">${sName}</div>
         ${sSub}
         <div class="text-center text-xs">বাকি হিসাবের বিবরণী</div>
@@ -280,8 +282,7 @@ class PrintBridge {
         <div class="flex-between"><span>আইডি নং:</span><span class="font-bold">#${escapeHtml(customer.code)}</span></div>
         <div class="flex-between"><span>ক্রেতা:</span><span class="font-bold">${escapeHtml(customer.name)}</span></div>
         ${customer.phone ? `<div class="flex-between"><span>মোবাইল:</span><span>${escapeHtml(customer.phone)}</span></div>` : ""}
-        <div class="print-divider">--------------------------------</div>
-        ${rowsHtml}
+        ${rowsHtml ? `<div class="print-divider">--------------------------------</div>${rowsHtml}` : ""}
         <div class="print-divider">--------------------------------</div>
         <div class="flex-between"><span>মোট বাকি:</span><span>${fmt(customer.totalDue)}</span></div>
         <div class="flex-between"><span>মোট পরিশোধ:</span><span>${fmt(customer.totalPaid)}</span></div>
@@ -347,7 +348,7 @@ class PrintBridge {
           ${sPhone}
           <p style="font-size: 13px; font-weight: 600; color: #334155; margin: 2px 0 4px 0;">দৈনিক ক্রয়, বিক্রয় ও স্টক খতিয়ান হিসাব রিপোর্ট</p>
           <div style="font-size: 11px; color: #64748b; display: flex; justify-content: space-between; margin-top: 6px;">
-            <span>রিপোর্ট পরিধি: <strong>${periodTitle}</strong></span>
+            <span>রিপোর্ট পরিধি: <strong>${escapeHtml(periodTitle)}</strong></span>
             <span>প্রিন্ট সময়: ${new Date().toLocaleString("bn-BD")}</span>
           </div>
         </div>

@@ -419,4 +419,74 @@ describe("Due Ledger (local DB)", () => {
     all = (await dbManager.getDueEntries()).filter((d) => d.name === "রনি");
     expect(all.every((d) => d.phone === "")).toBe(true);
   });
+
+  it("preserves FIFO due payment order across updated_at changes, protects pending updates during snapshot reconcile, and resets monthly opening stock per month", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    // Test protectedInsertIds prevents pending updateSaleMeta from being overwritten by server snapshot
+    const sale = await dbManager.addSale(500, "ম্যানেজার");
+    const edited = (await dbManager.updateSaleMeta(sale.id, { productName: "চিপস", costPrice: 300, quantity: 2 }, "admin"))!;
+    expect(edited.notes).toContain("চিপস");
+    await dbManager.reconcileServerSnapshot(
+      [{ ...sale, notes: "কাস্টমার #1", updated_at: "2099-01-01T00:00:00.000Z" }],
+      new Set([sale.id]),
+      new Set(),
+      false
+    );
+    expect((await dbManager.getTodaySales()).find((s) => s.id === sale.id)!.notes).toContain("চিপস");
+
+    // Test FIFO order uses date/time before updated_at-derived created_at
+    const earlierDue = {
+      id: "DUE-FIFO-1",
+      code: "1001",
+      name: "করিম",
+      phone: "",
+      amount: 500,
+      date: "2026-12-01",
+      time: "10:00:00",
+      operator: "ম্যানেজার",
+      sale_id: "",
+      payments: [{ amount: 100, at: "2026-12-10 10:00:00" }],
+      created_at: "2026-12-15T12:00:00.000Z", // newer updated_at from Sheet
+      updated_at: "2026-12-15T12:00:00.000Z",
+    };
+    const laterDue = {
+      id: "DUE-FIFO-2",
+      code: "1001",
+      name: "করিম",
+      phone: "",
+      amount: 300,
+      date: "2026-12-10",
+      time: "10:00:00",
+      operator: "ম্যানেজার",
+      sale_id: "",
+      payments: [],
+      created_at: "2026-12-10T10:00:00.000Z",
+      updated_at: "2026-12-10T10:00:00.000Z",
+    };
+    await dbManager.reconcileDueSnapshot([earlierDue, laterDue], new Set());
+    await dbManager.addCustomerDuePayment(["DUE-FIFO-1", "DUE-FIFO-2"], 200);
+    const duesAfter = await dbManager.getDueEntries();
+    expect(duesAfter.find((d) => d.id === "DUE-FIFO-1")!.payments.reduce((s, p) => s + p.amount, 0)).toBe(300);
+    expect(duesAfter.find((d) => d.id === "DUE-FIFO-2")!.payments.length).toBe(0);
+
+    // Test monthlyOpeningMap resets running balance across month boundary
+    await dbManager.reconcileServerSnapshot(
+      [
+        { id: "NOV-S1", date: "2026-11-15", time: "10:00:00", type: "SALE", amount: 8000, serial_no: 1, notes: "", created_at: "2026-11-15T10:00:00.000Z", updated_at: "2026-11-15T10:00:00.000Z" },
+      ],
+      new Set(),
+      new Set(),
+      false
+    );
+    const todayMonth = dbManager.getTodayDateString().slice(0, 7);
+    const summaries = await dbManager.getDailySummaries(7000, 4200, {
+      "2026-11": { mrp: 5000, cost: 3000 },
+      [todayMonth]: { mrp: 7000, cost: 4200 },
+    });
+    const curRow = summaries.find((r) => r.date.startsWith(todayMonth))!;
+    expect(curRow.opening_stock).toBe(7000);
+    expect(curRow.opening_stock_mrp).toBe(7000);
+    expect(curRow.opening_stock_cost).toBe(4200);
+  });
 });

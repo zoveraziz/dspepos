@@ -42,7 +42,7 @@ async function readAllLogRows(sheetId: string): Promise<InMemoryRow[]> {
   rows.forEach((row, idx) => {
     const id = String(row[LOG_COLUMNS.ID - 1] || "").trim();
     if (!id) return; // skip blank trailing rows
-    const isPurchase = row[LOG_COLUMNS.TYPE - 1] === TYPE_LABEL.PURCHASE;
+    const isPurchase = String(row[LOG_COLUMNS.TYPE - 1] || "").trim().normalize("NFC") === TYPE_LABEL.PURCHASE.normalize("NFC");
     out.push({
       rowNumber: idx + 2, // +2: 1-indexed, plus header row
       record: {
@@ -153,6 +153,10 @@ export async function batchSync(
     touchedDates.add(date);
 
     const existing = byId.get(recId);
+    if (existing && existing.record.is_deleted && m.action === "UPDATE") {
+      // Never resurrect a row already deleted on another device on a stale UPDATE
+      continue;
+    }
     if (existing) {
       if (existing.rowNumber >= 1) {
         rowUpdates.push({ range: LOG_FULL_ROW_RANGE(existing.rowNumber), values: [recordToRowValues(record)] });
@@ -181,11 +185,19 @@ export async function batchSync(
     });
   }
 
+  if (rowUpdates.length > 0) {
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId: sheetId,
+      requestBody: { valueInputOption: "RAW", data: rowUpdates },
+    });
+    rowUpdates.length = 0;
+  }
+
   // Re-sequence customer serial numbers, but ONLY for dates touched by this batch —
   // not the whole sheet's history — bounding the cost of this operation to roughly
   // "today, plus any backdated offline entries," instead of years of data.
   if (touchedDates.size > 0) {
-    // Must re-read post-append to learn the real row numbers of newly inserted rows.
+    // Must re-read post-append & post-update to learn real row numbers and active status.
     const freshRows = await readAllLogRows(sheetId);
     const byDate = new Map<string, InMemoryRow[]>();
     for (const row of freshRows) {
@@ -201,8 +213,12 @@ export async function batchSync(
         const seq = idx + 1;
         if (row.record.serial_no !== seq) {
           row.record.serial_no = seq;
-          if (!row.record.notes || row.record.notes.startsWith("কাস্টমার")) {
+          row.record.updated_at = now;
+          const noteTrimmed = row.record.notes.trim();
+          if (!noteTrimmed) {
             row.record.notes = `কাস্টমার #${seq}`;
+          } else if (/^কাস্টমার\s*#\d+/.test(noteTrimmed) || noteTrimmed === "কাস্টমার") {
+            row.record.notes = noteTrimmed.replace(/^কাস্টমার(?:\s*#\d+)?/, `কাস্টমার #${seq}`);
           }
           rowUpdates.push({ range: LOG_FULL_ROW_RANGE(row.rowNumber), values: [recordToRowValues(row.record)] });
         }
@@ -247,10 +263,10 @@ async function readExpenseTotalsByDate(sheetId: string): Promise<Map<string, num
     const sheets = await getSheetsClient();
     const res = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: `${TABS.EXPENSE}!A2:H` });
     for (const r of res.data.values || []) {
-      const date = String(r?.[0] ?? "").trim();
+      const date = normalizeDate(r?.[0]);
       const kind = String(r?.[7] ?? "").trim();
-      const amount = Number(r?.[3]);
-      if (!date || !String(r?.[6] ?? "").trim() || !Number.isFinite(amount)) continue; // junk row / no id
+      const amount = parseAmount(r?.[3]);
+      if (!date || !String(r?.[6] ?? "").trim() || !(amount > 0)) continue; // junk row / no id
       if (kind && kind !== KIND_LABEL.EXPENSE) continue;
       totals.set(date, (totals.get(date) || 0) + amount);
     }

@@ -95,6 +95,24 @@ describe("parseAmount", () => {
     expect(Number.isNaN(parseAmount("")) ).toBe(false);
   });
 
+  it("extracts date from DUE-DSP short ids", () => {
+    expect(extractDateFromId("DUE-DSP-261215-DXY12")).toBe("2026-12-15");
+    expect(normalizeDate("01/01/2020", "DUE-DSP-261215-DXY12")).toBe("2026-12-15");
+  });
+
+  it("converts Google Sheets serial numbers and strips timestamp suffixes cleanly", () => {
+    expect(normalizeDate(46371)).toBe("2026-12-15");
+    expect(normalizeDate("46371")).toBe("2026-12-15");
+    expect(normalizeDate("2026-12-15 14:30:00")).toBe("2026-12-15");
+    expect(normalizeDate("15/12/2026 14:30:00")).toBe("2026-12-15");
+    expect(normalizeDate("১৫/১২/২০২৬")).toBe("2026-12-15");
+  });
+
+  it("never emits 24:xx:xx for midnight Asia/Dhaka timestamps", () => {
+    // 2026-12-15T18:05:00Z is 2026-12-16 00:05:00 Asia/Dhaka
+    expect(normalizeTime("2026-12-15T18:05:00.000Z")).toBe("00:05:00");
+  });
+
   it("rejects NaN/Infinity even when they arrive as typeof \"number\" (e.g. a crafted {\"amount\":1e400} request body)", () => {
     expect(parseAmount(NaN)).toBe(0);
     expect(parseAmount(Infinity)).toBe(0);

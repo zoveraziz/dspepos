@@ -25,7 +25,30 @@ export async function ensureSheets(sheetId: string): Promise<Set<string>> {
 
   const sheets = await getSheetsClient();
   const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
-  const existingTitles = new Set((meta.data.sheets || []).map((s) => s.properties?.title || ""));
+  const sheetList = meta.data.sheets || [];
+  const existingTitles = new Set(sheetList.map((s) => s.properties?.title || ""));
+
+  // If migrating from GAS (NFC Bengali titles like পাসওয়ার্ড_ও_সেটিংস) to Direct API (NFD titles),
+  // rename in place instead of creating duplicate tabs with default PINs.
+  const renameRequests: sheets_v4.Schema$Request[] = [];
+  for (const target of [TABS.LOG, TABS.SUMMARY, TABS.SETTINGS]) {
+    if (existingTitles.has(target)) continue;
+    const match = sheetList.find(
+      (s) => s.properties?.title && s.properties.title.normalize("NFC") === target.normalize("NFC")
+    );
+    if (match?.properties?.sheetId !== undefined) {
+      renameRequests.push({
+        updateSheetProperties: {
+          properties: { sheetId: match.properties.sheetId, title: target },
+          fields: "title",
+        },
+      });
+      existingTitles.add(target);
+    }
+  }
+  if (renameRequests.length > 0) {
+    await sheets.spreadsheets.batchUpdate({ spreadsheetId: sheetId, requestBody: { requests: renameRequests } });
+  }
 
   const requests: sheets_v4.Schema$Request[] = [];
   if (!existingTitles.has(TABS.LOG)) requests.push({ addSheet: { properties: { title: TABS.LOG, index: 0 } } });

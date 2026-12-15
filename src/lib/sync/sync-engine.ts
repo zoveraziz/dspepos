@@ -444,7 +444,7 @@ class SyncEngine {
         }
 
         // Check if any new local inserts or deletes occurred while this sync was in flight
-        const remainingPending = await dbManager.getPendingMutations(200);
+        const remainingPending = await dbManager.getPendingMutations(5000);
         const protectedInsertIds = new Set<string>();
         const protectedDeleteIds = new Set<string>();
         for (const rem of remainingPending) {
@@ -469,7 +469,7 @@ class SyncEngine {
             data.serverChanges as TransactionRecord[],
             protectedInsertIds,
             protectedDeleteIds,
-            !this.lastSyncTime
+            !this.lastSyncTime || this.backendMode() === "gas"
           );
         }
 

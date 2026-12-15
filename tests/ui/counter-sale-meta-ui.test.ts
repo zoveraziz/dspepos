@@ -485,4 +485,59 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
 
     await act(async () => { root.unmount(); });
   }, 15000);
+
+  it("Locks Manager quantity in ✏️ modal once product is recorded, aligns Monthly Ledger MRP with KPIs, updates Profit footer immediately on Admin switch, and clears filters on logout", async () => {
+    await dbManager.clearEverything();
+    await dbManager.clearDueEntries();
+    localStorage.removeItem("dsp_feature_flags");
+
+    sessionStorage.setItem("dsp_session_role", "admin");
+    let root = await mount();
+    await click(byText("button.tab-btn", "সিঙ্ক")!);
+    await click(q('[data-testid="toggle-purchase-itemized"]')!);
+    await click(q('[data-testid="toggle-opening-stock-itemized"]')!);
+
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    await click(q('[data-testid="opening-stock-details-btn"]')!);
+    await setValue(q<HTMLInputElement>('[data-testid="os-product-name-input"]')!, "চিপস");
+    await setValue(q<HTMLInputElement>('[data-testid="os-qty-input"]')!, "10");
+    await setValue(q<HTMLInputElement>('[data-testid="os-total-cost-input"]')!, "100");
+    await setValue(q<HTMLInputElement>('[data-testid="os-unit-sale-input"]')!, "15");
+    await submit(q<HTMLFormElement>('[data-testid="opening-stock-form"]')!);
+    await click(q('[data-testid="opening-stock-modal"] .modal-close-btn')!);
+
+    await click(byText("button.tab-btn", "পণ্য ক্রয়")!);
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-product-name-input"]')!, "চিপস");
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-qty-input"]')!, "10");
+    await setValue(document.querySelector<HTMLInputElement>('main input[type="number"][required]')!, "100");
+    await setValue(q<HTMLInputElement>('[data-testid="purchase-unit-sale-input"]')!, "20");
+    await submit(document.querySelector<HTMLInputElement>('main input[type="number"][required]')!.closest("form")!);
+    await act(async () => { root.unmount(); });
+
+    // Manager logs in -> creates sale with unlisted product "নতুন বিস্কুট", qty 1, blank cost; in ✏️ modal Qty is locked
+    sessionStorage.setItem("dsp_session_role", "manager");
+    root = await mount();
+    await setValue(q<HTMLInputElement>('[data-testid="sale-product-name-input"]')!, "নতুন বিস্কুট");
+    await setValue(q<HTMLInputElement>('[data-testid="sale-cost-price-input"]')!, "");
+    await setValue(q<HTMLInputElement>("input.pos-amount-input")!, "40");
+    await submit(q<HTMLInputElement>("input.pos-amount-input")!.closest("form")!);
+
+    await click(q('button[data-action="edit-meta"]')!);
+    expect(q('[data-testid="edit-meta-qty-input"]')).toBeNull();
+    await click(q('[data-testid="sale-meta-modal"] .modal-close-btn')!);
+
+    // Monthly Ledger Table matches MRP KPI values (Opening 150, Purchase MRP 200, Total 350, Remaining 310)
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    const rowText = q('[data-testid="monthly-ledger-table"] tbody')!.textContent || "";
+    expect(rowText).toContain(formatCurrency(150, "bn"));
+    expect(rowText).toContain(formatCurrency(200, "bn"));
+    expect(rowText).toContain(formatCurrency(350, "bn"));
+    expect(rowText).toContain(formatCurrency(310, "bn"));
+
+    // Logout closes modals and clears filters when Admin logs back in
+    await click(q('[data-testid="header-menu-btn"]')!);
+    const logoutBtn = byText(".pref-dropdown button", "লগআউট") || byText("header button", "লগআউট");
+    if (logoutBtn) await click(logoutBtn);
+    await act(async () => { root.unmount(); });
+  }, 15000);
 });

@@ -3,7 +3,12 @@
 // daily expense / cash drawer) appear only when that add-on is ON for the shop.
 import { formatCurrency, formatCustomerCount, type DigitMode, type UiLang } from "@/lib/i18n";
 import { handCashFromData, entryKind, parseOutText } from "@/lib/expense";
-import { remainingOf } from "@/lib/due-ledger";
+import { remainingOf, normalizePaymentAt } from "@/lib/due-ledger";
+
+const round2 = (n: number) => {
+  const r = Math.round((n + Number.EPSILON) * 100) / 100;
+  return Object.is(r, -0) ? 0 : r;
+};
 
 interface Money { amount: number }
 interface ExpenseLike { id: string; description: string; amount: number; date: string; created_at: string }
@@ -52,12 +57,12 @@ export function buildDailyReport(i: DailyReportInput): string {
   // ---- baki khata ----
   const dueSalesToday = i.dueOn ? i.dues.filter((d) => d.date === i.today).reduce((a, d) => a + d.amount, 0) : 0;
   const collectedToday = i.dueOn
-    ? i.dues.reduce((a, d) => a + d.payments.filter((p) => p.at.startsWith(i.today)).reduce((x, p) => x + p.amount, 0), 0)
+    ? i.dues.reduce((a, d) => a + d.payments.filter((p) => normalizePaymentAt(p.at).startsWith(i.today)).reduce((x, p) => x + p.amount, 0), 0)
     : 0;
   if (i.dueOn) {
     const outstanding = i.dues.reduce((a, d) => a + remainingOf(d.amount, d.payments), 0);
     lines.push(
-      `   💵 ${L("নগদ বিক্রি", "Cash sales")}: ${m(totalSale - dueSalesToday)}`,
+      `   💵 ${L("নগদ বিক্রি", "Cash sales")}: ${m(round2(totalSale - dueSalesToday))}`,
       `   📒 ${L("বাকি বিক্রি", "Credit (baki) sales")}: ${m(dueSalesToday)}`,
       `   ✅ ${L("আজ বাকি আদায়", "Baki collected today")}: ${m(collectedToday)}`,
       `   📕 ${L("এখনো মোট বাকি (সব দিনের)", "Total baki still due (all days)")}: ${m(outstanding)}`
@@ -70,14 +75,12 @@ export function buildDailyReport(i: DailyReportInput): string {
     const expenseList = todays.filter((x) => entryKind(x.id) === "EXPENSE");
     const outList = todays.filter((x) => entryKind(x.id) === "OUT");
     const retList = todays.filter((x) => entryKind(x.id) === "RETURN");
-    const opening = todays
-      .filter((x) => entryKind(x.id) === "OPENING")
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-    const totalExpense = sum(expenseList);
-    const outToday = sum(outList);
-    const returned = sum(retList);
-    const stillOutside =
-      sum(i.expenses.filter((x) => entryKind(x.id) === "OUT")) - sum(i.expenses.filter((x) => entryKind(x.id) === "RETURN"));
+    const totalExpense = round2(sum(expenseList));
+    const outToday = round2(sum(outList));
+    const returned = round2(sum(retList));
+    const stillOutside = round2(
+      sum(i.expenses.filter((x) => entryKind(x.id) === "OUT")) - sum(i.expenses.filter((x) => entryKind(x.id) === "RETURN"))
+    );
 
     // দোকান শুরুর হ্যান্ড ক্যাশ = নগদ ক্যাশ + পাওনা থেকে পরিশোধ হওয়া টাকা (never reset); আজকের ক্যাশ /
     // আজকের হ্যান্ড ক্যাশ are today only — the same rules as the ক্যাশ সামারী page

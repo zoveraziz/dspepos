@@ -44,8 +44,8 @@ export class ESCPOSEncoder {
     return this;
   }
 
-  line(char = "-"): this {
-    return this.text(char.repeat(32));
+  line(char = "-", width = 32): this {
+    return this.text(char.repeat(width));
   }
 
   twoColumn(left: string, right: string, width = 32): this {

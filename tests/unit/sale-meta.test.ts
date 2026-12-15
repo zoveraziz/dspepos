@@ -265,4 +265,51 @@ describe("sale-meta helpers", () => {
     expect(catalog[0].stockQty).toBe(25);
     expect(catalog[0].avgUnitCost).toBe(11.2);
   });
+
+  it("preserves plain supplier notes containing 'দর' substring and isolates multi-month opening stock checkpoints", () => {
+    expect(parsePurchaseMeta("সদর: ঢাকা", 500)).toEqual({
+      supplier: "সদর: ঢাকা",
+      productName: "",
+      qty: null,
+      unitCost: null,
+      unitSalePrice: null,
+      totalSalePrice: null,
+    });
+
+    const novOs: ExpenseRecord = {
+      id: "STI-NOV",
+      description: buildPurchaseNote("প্রাণ", "বোম্বে চিপস", 20, 10, 15, 300),
+      amount: 200,
+      date: "2026-11-01",
+      time: "09:00:00",
+      operator: "অ্যাডমিন",
+      created_at: "2026-11-01T09:00:00.000Z",
+      updated_at: "2026-11-01T09:00:00.000Z",
+    };
+    const novPurchase: TransactionRecord = {
+      id: "P-NOV",
+      date: "2026-11-15",
+      time: "10:00:00",
+      type: "PURCHASE",
+      amount: 110,
+      serial_no: 0,
+      notes: buildPurchaseNote("প্রাণ", "বোম্বে চিপস", 10, 11, 16, 160),
+      created_at: "2026-11-15T10:00:00.000Z",
+      updated_at: "2026-11-15T10:00:00.000Z",
+    };
+    const decOs: ExpenseRecord = {
+      id: "STI-DEC",
+      description: buildPurchaseNote("প্রাণ", "বোম্বে চিপস", 10, 12, 18, 180),
+      amount: 120,
+      date: "2026-12-01",
+      time: "09:00:00",
+      operator: "অ্যাডমিন",
+      created_at: "2026-12-01T09:00:00.000Z",
+      updated_at: "2026-12-01T09:00:00.000Z",
+    };
+    const catalog = buildProductCatalog([novPurchase], [novOs, decOs]);
+    expect(catalog[0].stockQty).toBe(10);
+    expect(catalog[0].avgUnitCost).toBe(12);
+    expect(catalog[0].lastUnitSalePrice).toBe(18);
+  });
 });

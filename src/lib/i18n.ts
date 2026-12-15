@@ -27,8 +27,8 @@ export function formatCurrency(
   mode: DigitMode,
   options: { decimals?: number } = {}
 ): string {
-  const isNegative = val < 0;
   const roundedAbs = Math.round((Math.abs(val) + Number.EPSILON) * 100) / 100;
+  const isNegative = val < 0 && roundedAbs > 0;
   const decimals =
     options.decimals !== undefined
       ? options.decimals

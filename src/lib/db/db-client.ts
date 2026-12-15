@@ -5,6 +5,11 @@ import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, MAX_EXPENSE_DESC
 import { cleanDueName, cleanDuePhone, cleanDueCode, resolveCustomerCode, remainingOf, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
 import { buildSaleNote, parseSaleMeta, parsePurchaseMeta, saleProfit, cleanProductName, parseCostPrice, parseQuantity } from "../sale-meta";
 
+const round2 = (n: number) => {
+  const r = Math.round((n + Number.EPSILON) * 100) / 100;
+  return Object.is(r, -0) ? 0 : r;
+};
+
 class DatabaseManager {
   private worker: Worker | null = null;
   private dbId: string | null = null;
@@ -221,11 +226,20 @@ class DatabaseManager {
                 is_deleted: 0,
               };
               if (sql.includes("ON CONFLICT(id)")) {
-                // Server delta upsert: never resurrect a locally deleted tombstone
+                // Server delta upsert: never resurrect a locally deleted tombstone and never
+                // overwrite a newer local edit (parity with SQLite updated_at >= guard).
                 const getReq = store.get(p[0]);
                 getReq.onsuccess = () => {
                   const existing = getReq.result;
                   if (existing && existing.is_deleted === 1) {
+                    return;
+                  }
+                  if (
+                    existing &&
+                    existing.updated_at &&
+                    recObj.updated_at &&
+                    String(recObj.updated_at) < String(existing.updated_at)
+                  ) {
                     return;
                   }
                   store.put(recObj);
@@ -408,12 +422,14 @@ class DatabaseManager {
     const timeStr = this.getTodayTimeString();
     const nowIso = this.nextTimestamp();
 
+    const cleanAmt = Number.isFinite(Number(amount)) ? round2(Number(amount)) : 0;
+
     const record: TransactionRecord = {
       id: this.generateShortId("S", today),
       date: today,
       time: timeStr,
       type: "SALE",
-      amount: Number(amount),
+      amount: cleanAmt,
       serial_no: nextSerial,
       notes: dueCustomer
         ? makeDueNote(dueCustomer)
@@ -505,7 +521,7 @@ class DatabaseManager {
       const nextQty =
         role === "admin"
           ? (update.quantity !== undefined ? (parsedQty ?? 1) : current.quantity)
-          : (current.quantity > 1 ? current.quantity : (parsedQty ?? current.quantity));
+          : (current.productName || current.quantity > 1 ? current.quantity : (parsedQty ?? current.quantity));
 
       const nextNotes = buildSaleNote(existing.serial_no, nextProduct, nextCost, nextQty);
       const nowIso = this.nextTimestamp();
@@ -796,7 +812,8 @@ class DatabaseManager {
   ): Promise<DueRecord | null> {
     return this.serialize(async () => {
       const cleanedName = cleanDueName(name);
-      const val = Number(amount);
+      const rawVal = Number(amount);
+      const val = Number.isFinite(rawVal) ? round2(rawVal) : 0;
       if (!cleanedName || !(val > 0)) return null;
       const cleanedPhone = cleanDuePhone(phone);
       const existingDues = (await this.query<any>(`SELECT * FROM due_entries`)).map((r) => this.toDueRecord(r));
@@ -910,8 +927,11 @@ class DatabaseManager {
       const allRows = (await this.query<any>(`SELECT * FROM due_entries`))
         .map((r) => this.toDueRecord(r))
         .filter((d) => wanted.has(d.id))
-        .sort((a, b) =>
-          (a.created_at || `${a.date} ${a.time}`).localeCompare(b.created_at || `${b.date} ${b.time}`)
+        .sort(
+          (a, b) =>
+            `${a.date || ""} ${a.time || ""}`.trim().localeCompare(`${b.date || ""} ${b.time || ""}`.trim()) ||
+            (a.created_at || "").localeCompare(b.created_at || "") ||
+            String(a.id).localeCompare(String(b.id))
         );
 
       const totalRemaining = Math.round(
@@ -1055,12 +1075,14 @@ class DatabaseManager {
     const timeStr = this.getTodayTimeString();
     const nowIso = this.nextTimestamp();
 
+    const cleanAmt = Number.isFinite(Number(amount)) ? round2(Number(amount)) : 0;
+
     const record: TransactionRecord = {
       id: this.generateShortId("P", today),
       date: today,
       time: timeStr,
       type: "PURCHASE",
-      amount: Number(amount),
+      amount: cleanAmt,
       serial_no: 0,
       notes: notes || "DSP মাল ক্রয়",
       operator: operator || "অ্যাডমিন",
@@ -1158,7 +1180,11 @@ class DatabaseManager {
 
   // Google Sheets Style Combined Daily/Monthly Table:
   // [তারিখ, শুরুর স্টক (৳), মাল ক্রয় (৳), মোট স্টক (৳), মাল বিক্রি (৳), অবশিষ্ট স্টক (৳)]
-  async getDailySummaries(openingStock: number = 0, openingStockCost: number = 0): Promise<DailySummaryRow[]> {
+  async getDailySummaries(
+    openingStock: number = 0,
+    openingStockCost: number = 0,
+    monthlyOpeningMap?: Record<string, { mrp: number; cost: number }>
+  ): Promise<DailySummaryRow[]> {
     const all = await this.query<TransactionRecord>(
       "SELECT * FROM transactions WHERE is_deleted = 0 ORDER BY date ASC, created_at ASC"
     );
@@ -1201,18 +1227,30 @@ class DatabaseManager {
     }
 
     // Sort Dates Ascending to calculate running cumulative stock starting from Month's Opening Stock
-    const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
     const sortedDates = Array.from(dateMap.keys()).sort();
+    const todayMonth = todayStr.slice(0, 7);
+    const hasMonthlyMap = Boolean(monthlyOpeningMap && Object.keys(monthlyOpeningMap).length > 0);
+    let lastMonth = "";
     let cumulativeStock = Math.max(0, Number(openingStock) || 0);
     let cumulativeMrp = Math.max(0, Number(openingStock) || 0);
     let cumulativeCost = Math.max(0, Number(openingStockCost) || 0);
     const result: DailySummaryRow[] = [];
 
     sortedDates.forEach((date) => {
+      const month = date.slice(0, 7);
+      if (hasMonthlyMap && month !== lastMonth) {
+        const entry = monthlyOpeningMap![month];
+        const fallbackMrp = month === todayMonth ? Number(openingStock) || 0 : 0;
+        const fallbackCost = month === todayMonth ? Number(openingStockCost) || 0 : 0;
+        cumulativeStock = Math.max(0, Number(entry ? entry.mrp : fallbackMrp) || 0);
+        cumulativeMrp = cumulativeStock;
+        cumulativeCost = Math.max(0, Number(entry ? entry.cost : fallbackCost) || 0);
+        lastMonth = month;
+      }
       const data = dateMap.get(date)!;
-      const dayOpening = cumulativeStock;
-      const dayTotalStock = dayOpening + data.purchase;
-      const dayRemaining = dayTotalStock - data.sale;
+      const dayOpening = round2(cumulativeStock);
+      const dayTotalStock = round2(dayOpening + data.purchase);
+      const dayRemaining = round2(dayTotalStock - data.sale);
       cumulativeStock = dayRemaining;
 
       const dayOpeningMrp = round2(cumulativeMrp);
@@ -1227,9 +1265,9 @@ class DatabaseManager {
       result.push({
         date,
         opening_stock: dayOpening,
-        total_purchase: data.purchase,
+        total_purchase: round2(data.purchase),
         total_stock: dayTotalStock,
-        total_sale: data.sale,
+        total_sale: round2(data.sale),
         remaining_stock: dayRemaining,
         sales_count: data.count,
         total_profit: round2(data.profit),
@@ -1343,8 +1381,10 @@ class DatabaseManager {
       const itemId = String(item.id).trim();
       if (!itemId) continue;
 
-      // Never resurrect a record that has a pending local DELETE mutation
-      if (protectedDeleteIds.has(itemId)) {
+      // Never resurrect a record that has a pending local DELETE mutation,
+      // and never overwrite a record that has a pending local INSERT/UPDATE mutation.
+      if (protectedDeleteIds.has(itemId) || protectedInsertIds.has(itemId)) {
+        if (!item.is_deleted) serverActiveIds.add(itemId);
         continue;
       }
 
@@ -1476,13 +1516,15 @@ class DatabaseManager {
 
   getTodayTimeString(): string {
     try {
-      return new Date().toLocaleTimeString("en-US", {
-        timeZone: "Asia/Dhaka",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-      });
+      return new Date()
+        .toLocaleTimeString("en-US", {
+          timeZone: "Asia/Dhaka",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hourCycle: "h23",
+        })
+        .replace(/^24:/, "00:");
     } catch {
       const d = new Date();
       return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });

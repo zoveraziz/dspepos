@@ -139,17 +139,20 @@ export function parsePurchaseMeta(notes: unknown, totalAmount?: number): Purchas
     return { supplier: "", productName: "", qty: null, unitCost: null, unitSalePrice: null, totalSalePrice: null };
   }
   const trimmed = notes.trim();
-  const hasStructured =
-    trimmed.includes(PRODUCT_PREFIX) ||
-    trimmed.includes(QTY_PREFIX) ||
-    trimmed.includes(UNIT_COST_PREFIX) ||
-    UNIT_SALE_PREFIX_RE.test(trimmed) ||
-    trimmed.includes("বিক্রয়দর:") ||
-    trimmed.includes("বিক্রয়দর:") ||
-    TOTAL_SALE_PREFIX_RE.test(trimmed) ||
-    trimmed.includes("মোটবিক্রয়:") ||
-    trimmed.includes("মোটবিক্রয়:") ||
-    trimmed.includes(SUPPLIER_PREFIX);
+  const segs = trimmed.split("|").map((s) => s.trim()).filter(Boolean);
+  const hasStructured = segs.some(
+    (seg) =>
+      seg.startsWith(PRODUCT_PREFIX) ||
+      seg.startsWith(QTY_PREFIX) ||
+      seg.startsWith(UNIT_COST_PREFIX) ||
+      UNIT_SALE_PREFIX_RE.test(seg) ||
+      seg.startsWith("বিক্রয়দর:") ||
+      seg.startsWith("বিক্রয়দর:") ||
+      TOTAL_SALE_PREFIX_RE.test(seg) ||
+      seg.startsWith("মোটবিক্রয়:") ||
+      seg.startsWith("মোটবিক্রয়:") ||
+      seg.startsWith(SUPPLIER_PREFIX)
+  );
   if (!hasStructured) {
     return { supplier: trimmed, productName: "", qty: null, unitCost: null, unitSalePrice: null, totalSalePrice: null };
   }
@@ -259,11 +262,28 @@ export function buildProductCatalog(
   active.sort(
     (a, b) =>
       (a.date || "").localeCompare(b.date || "") ||
+      (a.time || "").localeCompare(b.time || "") ||
       (a.created_at || "").localeCompare(b.created_at || "") ||
       String(a.id).localeCompare(String(b.id))
   );
 
-  const sortedOpening = [...(openingStockItems || [])].sort(
+  // If itemized opening stock entries span multiple months, start the catalog from the
+  // latest month's physical opening stock checkpoint so prior months never double-count.
+  const osMonths = (openingStockItems || [])
+    .map((os) => String((os as { date?: unknown }).date || "").slice(0, 7))
+    .filter((m) => /^\d{4}-\d{2}$/.test(m));
+  const latestOsMonth = osMonths.length > 0 ? [...osMonths].sort().pop()! : "";
+  const scopedOpeningItems = latestOsMonth
+    ? (openingStockItems || []).filter((os) => {
+        const m = String((os as { date?: unknown }).date || "").slice(0, 7);
+        return !m || m === latestOsMonth;
+      })
+    : (openingStockItems || []);
+  const scopedTx = latestOsMonth
+    ? active.filter((r) => !r.date || r.date.slice(0, 7) >= latestOsMonth)
+    : active;
+
+  const sortedOpening = [...scopedOpeningItems].sort(
     (a, b) =>
       (a.created_at || "").localeCompare(b.created_at || "") ||
       String(a.id).localeCompare(String(b.id))
@@ -325,7 +345,7 @@ export function buildProductCatalog(
     applyPurchaseBatch(os.description, os.amount);
   }
 
-  for (const r of active) {
+  for (const r of scopedTx) {
     if (r.type === "PURCHASE") {
       applyPurchaseBatch(r.notes, r.amount);
     } else if (r.type === "SALE" && !isDueNote(r.notes)) {

@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
   makeDueNote, dueNameFromNote, cleanDueName, cleanDuePhone, cleanDueCode, nextDueCode, displayDueCode,
-  buildDueCustomers, resolveCustomerCode, formatCustomerStatementText,
+  buildDueCustomers, resolveCustomerCode, formatCustomerStatementText, normalizePaymentAt,
   legacyPaymentsFromNote, paidTotal, remainingOf, isFullyPaid, withPayment, mergePayments, formatPayments, parsePayments,
 } from "@/lib/due-ledger";
+import { formatCurrency } from "@/lib/i18n";
 
 describe("due-ledger", () => {
   it("display note round-trips the name; strips separator characters", () => {
@@ -94,5 +95,27 @@ describe("due-ledger", () => {
     expect(msg).toContain("2026-12-10 — বাকি: ৳500");
     expect(msg).toContain("2026-12-11 — জমা: ৳200");
     expect(msg).toContain("বর্তমান অবশিষ্ট পাওনা: ৳1100");
+  });
+
+  it("keeps distinct same-name customers with different phones/codes separate, parses Bengali sheet payments, and never emits -৳0", () => {
+    const entries = [
+      { id: "DUE-1", code: "1001", name: "রহিম", phone: "01711111111", amount: 500, date: "2026-12-10", time: "10:00:00", payments: [] },
+      { id: "DUE-2", code: "1002", name: "রহিম", phone: "01822222222", amount: 300, date: "2026-12-11", time: "10:00:00", payments: [] },
+    ];
+    const { customers } = buildDueCustomers(entries);
+    expect(customers.length).toBe(2);
+    expect(customers.map((c) => [c.code, c.phone])).toEqual([
+      ["1001", "01711111111"],
+      ["1002", "01822222222"],
+    ]);
+    expect(resolveCustomerCode(entries, "রহিম", "01933333333").code).toBe("1003");
+
+    expect(parsePayments("৫০০@15/12/2026 11:00:00 | 200@46371")).toEqual([
+      { amount: 500, at: "2026-12-15 11:00:00" },
+      { amount: 200, at: "2026-12-15" },
+    ]);
+    expect(normalizePaymentAt("২০২৬-১২-১৫ ১১:০০:০০")).toBe("2026-12-15 11:00:00");
+    expect(formatCurrency(10.6 - (5.2 + 5.4), "bn")).toBe("৳০");
+    expect(formatCurrency(-1e-14, "en")).toBe("৳0");
   });
 });

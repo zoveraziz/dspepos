@@ -1,3 +1,5 @@
+import { normalizeDate, parseAmount } from "./sync/normalize";
+
 // "বাকি খাতা" (Due Ledger) shared helpers — browser DB layer, Sheets sync and UI.
 //
 // A due is its OWN record (see DueRecord in db/types.ts), independent of the sale it came
@@ -22,6 +24,7 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 export function cleanDueName(name: unknown): string {
   return String(name ?? "")
+    .normalize("NFC")
     .replace(/‖/g, " ")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
@@ -32,6 +35,21 @@ export function cleanDueName(name: unknown): string {
 const BN_DIGIT_OFFSET = "০".charCodeAt(0) - 48;
 function bnToEnDigits(s: string): string {
   return s.replace(/[০-৯]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - BN_DIGIT_OFFSET));
+}
+
+export function normalizePaymentAt(rawAt: unknown): string {
+  const s = bnToEnDigits(String(rawAt ?? "")).trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?$/.test(s)) return s;
+  const match = s.match(/^(\S+)(?:\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AP]M)?))?$/i);
+  if (match) {
+    const dNorm = normalizeDate(match[1]);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dNorm)) {
+      return match[2] ? `${dNorm} ${match[2]}` : dNorm;
+    }
+  }
+  const dFallback = normalizeDate(s);
+  return /^\d{4}-\d{2}-\d{2}$/.test(dFallback) ? dFallback : s;
 }
 
 export function cleanDuePhone(phone: unknown): string {
@@ -136,12 +154,15 @@ interface InternalGroup<T extends DueEntryLike> {
 export function buildDueCustomers<T extends DueEntryLike>(
   entries: T[]
 ): { customers: DueCustomerSummary<T>[]; codeByEntryId: Map<string, string> } {
-  // Sort oldest-first so serial assignment & customer naming stay deterministic.
+  // Sort oldest-first by transaction date/time so serial assignment & customer naming
+  // stay deterministic even when Google Sheets sync replaces created_at with updated_at.
   const ordered = [...entries].sort((a, b) => {
-    const ka = a.created_at || `${a.date} ${a.time}`;
-    const kb = b.created_at || `${b.date} ${b.time}`;
-    const cmp = ka.localeCompare(kb);
-    return cmp !== 0 ? cmp : String(a.id).localeCompare(String(b.id));
+    const dtA = `${a.date || ""} ${a.time || ""}`.trim();
+    const dtB = `${b.date || ""} ${b.time || ""}`.trim();
+    const cmp = dtA.localeCompare(dtB);
+    if (cmp !== 0) return cmp;
+    const cCmp = (a.created_at || "").localeCompare(b.created_at || "");
+    return cCmp !== 0 ? cCmp : String(a.id).localeCompare(String(b.id));
   });
 
   const groups: InternalGroup<T>[] = [];
@@ -158,8 +179,23 @@ export function buildDueCustomers<T extends DueEntryLike>(
 
     let group: InternalGroup<T> | undefined;
     if (eCode) group = byCode.get(eCode);
-    if (!group && phoneKey) group = byPhone.get(phoneKey);
-    if (!group && nameKey) group = byName.get(nameKey);
+    if (!group && phoneKey) {
+      const candidate = byPhone.get(phoneKey);
+      if (candidate && (!eCode || !candidate.explicitCode || candidate.explicitCode === eCode)) {
+        group = candidate;
+      }
+    }
+    if (!group && nameKey) {
+      const candidate = byName.get(nameKey);
+      if (candidate) {
+        const codeConflict = Boolean(eCode && candidate.explicitCode && candidate.explicitCode !== eCode);
+        const candPhoneKey = normalizePhoneKey(candidate.phone);
+        const phoneConflict = Boolean(phoneKey && candPhoneKey && phoneKey !== candPhoneKey);
+        if (!codeConflict && !phoneConflict) {
+          group = candidate;
+        }
+      }
+    }
 
     if (!group) {
       group = {
@@ -286,7 +322,14 @@ export function resolveCustomerCode(
   let matched: DueCustomerSummary | undefined;
   if (codeKey) matched = customers.find((c) => c.code === codeKey);
   if (!matched && phoneKey) matched = customers.find((c) => normalizePhoneKey(c.phone) === phoneKey);
-  if (!matched && nameKey) matched = customers.find((c) => cleanDueName(c.name).toLowerCase() === nameKey);
+  if (!matched && nameKey) {
+    matched = customers.find((c) => {
+      if (cleanDueName(c.name).toLowerCase() !== nameKey) return false;
+      const cPhoneKey = normalizePhoneKey(c.phone);
+      if (phoneKey && cPhoneKey && phoneKey !== cPhoneKey) return false;
+      return true;
+    });
+  }
 
   if (matched) {
     return {
@@ -334,8 +377,10 @@ export function formatCustomerStatementText(
     }
   }
 
+  if (customer.timeline.length > 0) {
+    lines.push(`━━━━━━━━━━━━━━━━━━━━`);
+  }
   lines.push(
-    `━━━━━━━━━━━━━━━━━━━━`,
     lang === "en"
       ? `💳 Total Due: ${fmtMoney(customer.totalDue)}`
       : `💳 মোট বাকি: ${fmtMoney(customer.totalDue)}`,
@@ -448,8 +493,12 @@ export function parsePayments(text: unknown): DuePayment[] {
     const tok = part.trim();
     const i = tok.indexOf("@");
     if (i <= 0) continue;
-    const amount = round2(Number(tok.slice(0, i)));
-    if (Number.isFinite(amount) && amount > 0) out.push({ amount, at: tok.slice(i + 1).trim() });
+    const amtRaw = tok.slice(0, i).trim();
+    if (amtRaw.startsWith("-")) continue;
+    const amount = round2(parseAmount(amtRaw));
+    if (Number.isFinite(amount) && amount > 0) {
+      out.push({ amount, at: normalizePaymentAt(tok.slice(i + 1)) });
+    }
   }
   return out;
 }
