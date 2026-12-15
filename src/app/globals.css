@@ -4747,3 +4747,321 @@ span.mobile-only {
 [data-theme="light"] .kpi-card.cash-closing-card-accent {
   border-color: rgba(124, 58, 237, 0.4) !important;
 }
+
+.due-selected-customer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+[data-theme="light"] .due-selected-customer-pill {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #047857;
+}
+
+.due-selected-clear-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 800;
+  padding: 0 0.15rem;
+}
+
+.due-suggestions-list {
+  margin-top: 0.35rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.due-suggestion-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.6rem 0.85rem;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+
+.due-suggestion-item:last-child {
+  border-bottom: none;
+}
+
+.due-suggestion-item:hover {
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.due-suggestion-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.due-suggestion-phone {
+  font-family: monospace;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.due-suggestion-rem {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+[data-theme="light"] .due-suggestion-rem {
+  color: #b45309;
+}
+
+.due-id-chip {
+  display: inline-block;
+  font-family: monospace;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 0.12rem 0.45rem;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+[data-theme="light"] .due-id-chip {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+.due-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.due-view-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.due-view-tab {
+  padding: 0.45rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.due-view-tab-active {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: #f59e0b;
+  color: #fbbf24;
+}
+
+[data-theme="light"] .due-view-tab-active {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #92400e;
+}
+
+.due-search-wrap {
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.due-search-input {
+  padding: 0.48rem 0.75rem !important;
+  font-size: 0.88rem !important;
+}
+
+.due-customer-name-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--text-main);
+  font-weight: 700;
+  font-size: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: rgba(245, 158, 11, 0.45);
+  text-underline-offset: 3px;
+}
+
+.due-customer-name-btn:hover {
+  color: #fbbf24;
+}
+
+[data-theme="light"] .due-customer-name-btn:hover {
+  color: #b45309;
+}
+
+.due-entry-count-badge {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.due-statement-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.55rem;
+  margin-top: 0.9rem;
+}
+
+.due-statement-kpi {
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: rgba(15, 23, 42, 0.45);
+  text-align: center;
+}
+
+[data-theme="light"] .due-statement-kpi {
+  background: #f8fafc;
+}
+
+.due-statement-kpi-label {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.due-statement-kpi-val {
+  font-size: 1rem;
+  font-weight: 800;
+  margin-top: 0.18rem;
+}
+
+.due-statement-pay-form {
+  margin-top: 0.85rem;
+  padding: 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.07);
+}
+
+.due-timeline-section {
+  margin-top: 0.95rem;
+}
+
+.due-timeline-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 0.35rem 0.7rem;
+}
+
+.due-timeline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.48rem 0;
+  border-bottom: 1px dashed var(--border-color);
+  font-size: 0.86rem;
+}
+
+.due-timeline-row:last-child {
+  border-bottom: none;
+}
+
+.due-timeline-left {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.due-timeline-right {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.due-timeline-date {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.due-timeline-tag-due,
+.due-timeline-tag-pay {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.1rem 0.42rem;
+  border-radius: 6px;
+}
+
+.due-timeline-tag-due {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.due-timeline-tag-pay {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
+[data-theme="light"] .due-timeline-tag-due {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+[data-theme="light"] .due-timeline-tag-pay {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.due-statement-actions {
+  margin-top: 0.95rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.due-statement-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+}
+
+.due-statement-btn-grid > button {
+  justify-content: center;
+  padding: 0.6rem 0.75rem;
+}

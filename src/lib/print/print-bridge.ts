@@ -240,6 +240,59 @@ class PrintBridge {
     window.print();
   }
 
+  printCustomerDueStatement(
+    customer: {
+      code: string;
+      name: string;
+      phone?: string;
+      totalDue: number;
+      totalPaid: number;
+      remaining: number;
+      timeline: { kind: "DUE" | "PAYMENT"; date: string; amount: number }[];
+    },
+    profile?: ReceiptProfile
+  ) {
+    if (typeof document === "undefined") return;
+    const sName = escapeHtml(profile?.shopName || "ডিজিটাল সার্ভিস পয়েন্ট");
+    const sSub = profile?.subtitle ? `<div class="text-center text-xs">${escapeHtml(profile.subtitle)}</div>` : "";
+    const sPhone = profile?.phone ? `<div class="text-center text-xs">${escapeHtml(profile.phone)}</div>` : "";
+    const fmt = (n: number) => `৳${Number.isInteger(n) ? n : n.toFixed(2)}`;
+    const rowsHtml = customer.timeline
+      .map(
+        (item) =>
+          `<div class="flex-between"><span>${escapeHtml(item.date)} (${item.kind === "DUE" ? "বাকি" : "জমা"})</span><span>${fmt(item.amount)}</span></div>`
+      )
+      .join("");
+
+    let mount = document.getElementById("epos-print-mount");
+    if (!mount) {
+      mount = document.createElement("div");
+      mount.id = "epos-print-mount";
+      document.body.appendChild(mount);
+    }
+    mount.innerHTML = `
+      <div class="print-receipt-container">
+        <div class="text-center font-bold text-xl">${sName}</div>
+        ${sSub}
+        <div class="text-center text-xs">বাকি হিসাবের বিবরণী</div>
+        ${sPhone}
+        <div class="print-divider">================================</div>
+        <div class="flex-between"><span>আইডি নং:</span><span class="font-bold">#${escapeHtml(customer.code)}</span></div>
+        <div class="flex-between"><span>ক্রেতা:</span><span class="font-bold">${escapeHtml(customer.name)}</span></div>
+        ${customer.phone ? `<div class="flex-between"><span>মোবাইল:</span><span>${escapeHtml(customer.phone)}</span></div>` : ""}
+        <div class="print-divider">--------------------------------</div>
+        ${rowsHtml}
+        <div class="print-divider">--------------------------------</div>
+        <div class="flex-between"><span>মোট বাকি:</span><span>${fmt(customer.totalDue)}</span></div>
+        <div class="flex-between"><span>মোট পরিশোধ:</span><span>${fmt(customer.totalPaid)}</span></div>
+        <div class="text-center font-bold my-2">${customer.remaining > 0 ? `বর্তমান পাওনা: ${fmt(customer.remaining)}` : "সম্পূর্ণ বাকি পরিশোধিত"}</div>
+        <div class="print-divider">================================</div>
+        <div class="text-center text-xs mt-2">ধন্যবাদ, আবার আসবেন!</div>
+      </div>
+    `;
+    window.print();
+  }
+
   printLedgerReport(
     rows: DailySummaryRow[],
     periodTitle: string,

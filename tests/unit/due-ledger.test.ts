@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   makeDueNote, dueNameFromNote, cleanDueName, cleanDuePhone, cleanDueCode, nextDueCode, displayDueCode,
+  buildDueCustomers, resolveCustomerCode, formatCustomerStatementText,
   legacyPaymentsFromNote, paidTotal, remainingOf, isFullyPaid, withPayment, mergePayments, formatPayments, parsePayments,
 } from "@/lib/due-ledger";
 
@@ -65,5 +66,33 @@ describe("due-ledger", () => {
     const fallback = displayDueCode({ id: "DUE-legacy-abc" });
     expect(fallback).toMatch(/^\d{4}$/);
     expect(displayDueCode({ id: "DUE-legacy-abc" })).toBe(fallback);
+  });
+
+  it("groups repeat customers, assigns strict sequential 4-digit IDs (1001, 1002, ...), and formats statement text", () => {
+    const entries = [
+      { id: "DUE-legacy-1", name: "মিস্টার মাসুম", phone: "01711111111", amount: 500, date: "2026-12-10", time: "10:00:00", payments: [{ amount: 200, at: "2026-12-11 12:00:00" }] },
+      { id: "DUE-legacy-2", name: "মিস্টার আজিজ", phone: "01822222222", amount: 700, date: "2026-12-11", time: "11:00:00", payments: [] },
+      { id: "DUE-legacy-3", name: "মিস্টার মাসুম", phone: "", amount: 800, date: "2026-12-12", time: "09:30:00", payments: [] },
+    ];
+    const { customers, codeByEntryId } = buildDueCustomers(entries);
+    expect(customers.map((c) => [c.code, c.name, c.totalDue, c.totalPaid, c.remaining, c.entryCount])).toEqual([
+      ["1001", "মিস্টার মাসুম", 1300, 200, 1100, 2],
+      ["1002", "মিস্টার আজিজ", 700, 0, 700, 1],
+    ]);
+    expect(codeByEntryId.get("DUE-legacy-1")).toBe("1001");
+    expect(codeByEntryId.get("DUE-legacy-3")).toBe("1001");
+    expect(codeByEntryId.get("DUE-legacy-2")).toBe("1002");
+
+    // Existing customer reuses their ID; new customer gets next sequential ID 1003
+    expect(resolveCustomerCode(entries, "মিস্টার মাসুম", "")).toEqual({ code: "1001", phone: "01711111111" });
+    expect(resolveCustomerCode(entries, "নতুন ক্রেতা", "01933333333")).toEqual({ code: "1003", phone: "01933333333" });
+
+    const msg = formatCustomerStatementText(customers[0], { shopName: "মধুবন স্টোর", phone: "01700000000" }, "bn");
+    expect(msg).toContain("মধুবন স্টোর");
+    expect(msg).toContain("মিস্টার মাসুম");
+    expect(msg).toContain("#1001");
+    expect(msg).toContain("2026-12-10 — বাকি: ৳500");
+    expect(msg).toContain("2026-12-11 — জমা: ৳200");
+    expect(msg).toContain("বর্তমান অবশিষ্ট পাওনা: ৳1100");
   });
 });

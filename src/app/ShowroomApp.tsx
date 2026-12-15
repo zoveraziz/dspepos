@@ -43,7 +43,7 @@ import {
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
 import { cleanExpenseText, handCashFromData, computeHandCash, entryKind, buildLoans, buildReceivables, previousDateString, dayCashSummary } from "@/lib/expense";
-import { cleanDueName, cleanDuePhone, displayDueCode, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
+import { cleanDueName, cleanDuePhone, displayDueCode, buildDueCustomers, formatCustomerStatementText, DueCustomerSummary, dueNameFromNote, isDueNote, paidTotal, remainingOf } from "@/lib/due-ledger";
 
 interface ToastItem {
   id: number;
@@ -165,6 +165,15 @@ export default function ShowroomApp() {
   const [dueSlipPhone, setDueSlipPhone] = useState("");
   const [dueSlipSaving, setDueSlipSaving] = useState(false);
   const dueSlip = dueSlipId ? dueEntries.find((d) => d.id === dueSlipId) || null : null;
+  const [dueViewMode, setDueViewMode] = useState<"customers" | "entries">("customers");
+  const [dueSearchQuery, setDueSearchQuery] = useState("");
+  const [dueNameQuery, setDueNameQuery] = useState("");
+  const [selectedDueCustomerCode, setSelectedDueCustomerCode] = useState("");
+  const [showDueSuggestions, setShowDueSuggestions] = useState(false);
+  const [activeDueCustomerCode, setActiveDueCustomerCode] = useState<string | null>(null);
+  const [customerPayAmount, setCustomerPayAmount] = useState("");
+  const [customerPaySaving, setCustomerPaySaving] = useState(false);
+  const [customerMsgPhone, setCustomerMsgPhone] = useState("");
   const [previewSaleSlip, setPreviewSaleSlip] = useState<TransactionRecord | null>(null);
   const [receiptPaperWidth, setReceiptPaperWidth] = useState<ReceiptPaperWidth>("58mm");
 
@@ -1963,7 +1972,8 @@ export default function ShowroomApp() {
         name,
         val,
         userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার",
-        phone
+        phone,
+        selectedDueCustomerCode
       );
       if (!dueRec) {
         showToast(uiLang === "en" ? "Could not save due." : "বাকি সেভ করা যায়নি।", "error");
@@ -1973,6 +1983,9 @@ export default function ShowroomApp() {
       dueNameInputRef.current.value = "";
       if (duePhoneInputRef.current) duePhoneInputRef.current.value = "";
       dueAmountInputRef.current.value = "";
+      setDueNameQuery("");
+      setSelectedDueCustomerCode("");
+      setShowDueSuggestions(false);
       dueNameInputRef.current.focus();
       await refreshAllData();
       const codeDisp = formatDigitString(displayDueCode(dueRec), digitModeRef.current);
@@ -2081,6 +2094,109 @@ export default function ShowroomApp() {
         ? `https://wa.me/${digits}?text=${text}`
         : `https://api.whatsapp.com/send?text=${text}`;
     window.open(url, "_blank");
+  };
+
+  const openDueCustomerModal = (c: DueCustomerSummary, focusPay = false) => {
+    setCustomerMsgPhone(c.phone || "");
+    setCustomerPayAmount(c.remaining > 0 ? String(c.remaining) : "");
+    setActiveDueCustomerCode(c.code);
+    if (focusPay) {
+      setTimeout(() => {
+        const el = document.querySelector<HTMLInputElement>('[data-testid="customer-due-pay-input"]');
+        el?.focus();
+      }, 60);
+    }
+  };
+
+  const formatWaDigits = (rawPhone: string) => {
+    let digits = toEnglishDigits(rawPhone).replace(/\D/g, "");
+    if (digits.startsWith("00")) digits = digits.slice(2);
+    if (digits.startsWith("0")) digits = "88" + digits;
+    return digits;
+  };
+
+  const getCustomerStatementBody = (c: DueCustomerSummary) =>
+    formatCustomerStatementText(
+      c,
+      { shopName, subtitle: shopSubtitle, phone: shopPhone },
+      uiLang === "en" ? "en" : "bn"
+    );
+
+  const handleCustomerStatementWhatsApp = (c: DueCustomerSummary, overridePhone?: string) => {
+    const digits = formatWaDigits(overridePhone ?? c.phone ?? "");
+    const text = encodeURIComponent(getCustomerStatementBody(c));
+    const url =
+      digits.length >= 11
+        ? `https://wa.me/${digits}?text=${text}`
+        : `https://api.whatsapp.com/send?text=${text}`;
+    window.open(url, "_blank");
+  };
+
+  const handleCustomerStatementSms = (c: DueCustomerSummary, overridePhone?: string) => {
+    const rawDigits = toEnglishDigits(overridePhone ?? c.phone ?? "").replace(/\D/g, "");
+    const body = encodeURIComponent(getCustomerStatementBody(c));
+    const url = rawDigits ? `sms:${rawDigits}?body=${body}` : `sms:?body=${body}`;
+    window.open(url, "_blank");
+  };
+
+  const handleCustomerStatementCopy = async (c: DueCustomerSummary) => {
+    const body = getCustomerStatementBody(c);
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(body);
+      }
+      showToast(uiLang === "en" ? "Statement copied!" : "বাকির হিসাব কপি হয়েছে!", "success");
+    } catch {
+      showToast(uiLang === "en" ? "Copy failed." : "কপি করা যায়নি।", "error");
+    }
+  };
+
+  const handleCustomerStatementPrint = (c: DueCustomerSummary) => {
+    printBridge.printCustomerDueStatement(c, { shopName, subtitle: shopSubtitle, phone: shopPhone });
+  };
+
+  const handleCustomerPaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!activeDueCustomer || customerPaySaving) return;
+    const amt = parseFloat(customerPayAmount);
+    if (!amt || amt <= 0) {
+      showToast(uiLang === "en" ? "Enter the amount received." : "কত টাকা পেয়েছেন তা লিখুন।", "error");
+      return;
+    }
+    if (amt > activeDueCustomer.remaining + 0.001) {
+      showToast(
+        uiLang === "en"
+          ? `Cannot exceed remaining balance (${activeDueCustomer.remaining}).`
+          : `বর্তমান পাওনা ${activeDueCustomer.remaining} টাকা — এর বেশি নেওয়া যাবে না।`,
+        "error"
+      );
+      return;
+    }
+    setCustomerPaySaving(true);
+    try {
+      const updated = await dbManager.addCustomerDuePayment(
+        activeDueCustomer.entries.map((d) => d.id),
+        amt
+      );
+      if (!updated) {
+        showToast(uiLang === "en" ? "Could not save payment." : "পেমেন্ট সেভ করা যায়নি।", "error");
+        return;
+      }
+      playCashChime();
+      await refreshAllData();
+      const newRem = Math.max(0, Math.round((activeDueCustomer.remaining - amt) * 100) / 100);
+      setCustomerPayAmount(newRem > 0 ? String(newRem) : "");
+      syncEngine.triggerSync();
+      showToast(uiLang === "en" ? "Payment recorded." : "টাকা জমা সেভ হয়েছে।", "success");
+    } catch (err: any) {
+      showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      setCustomerPaySaving(false);
+    }
   };
 
   const handleDueSlipPrint = (info: NonNullable<ReturnType<typeof dueReceiptInfo>>) => {
@@ -2628,6 +2744,43 @@ export default function ShowroomApp() {
   const loanLedger = buildLoans(cashMoves);
   const receivables = buildReceivables(expenseEntries);
   const dueOn = featureFlags.addon_due_ledger;
+  const dueGrouping = buildDueCustomers(dueEntries);
+  const dueCustomers = dueGrouping.customers;
+  const dueCodeByEntryId = dueGrouping.codeByEntryId;
+  const activeDueCustomer = activeDueCustomerCode
+    ? dueCustomers.find((c) => c.code === activeDueCustomerCode) || null
+    : null;
+  const normalizedDueNameQuery = toEnglishDigits(dueNameQuery).trim().toLowerCase();
+  const dueFormSuggestions =
+    normalizedDueNameQuery && !selectedDueCustomerCode
+      ? dueCustomers
+          .filter(
+            (c) =>
+              c.name.toLowerCase().includes(normalizedDueNameQuery) ||
+              c.code.includes(normalizedDueNameQuery) ||
+              toEnglishDigits(c.phone).includes(normalizedDueNameQuery)
+          )
+          .slice(0, 5)
+      : [];
+  const normalizedDueSearch = toEnglishDigits(dueSearchQuery).trim().toLowerCase();
+  const filteredDueCustomers = normalizedDueSearch
+    ? dueCustomers.filter(
+        (c) =>
+          c.name.toLowerCase().includes(normalizedDueSearch) ||
+          c.code.includes(normalizedDueSearch) ||
+          toEnglishDigits(c.phone).includes(normalizedDueSearch)
+      )
+    : dueCustomers;
+  const filteredDueEntries = normalizedDueSearch
+    ? dueEntries.filter((d) => {
+        const code = displayDueCode(d, dueCodeByEntryId);
+        return (
+          d.name.toLowerCase().includes(normalizedDueSearch) ||
+          code.includes(normalizedDueSearch) ||
+          toEnglishDigits(d.phone || "").includes(normalizedDueSearch)
+        );
+      })
+    : dueEntries;
   // হ্যান্ড ক্যাশ: running balance from the one "শুরুর ক্যাশ" entry — never reset at day end
   const { handCash, openingCash: openingAmount, openingId, sinceDate: openingDate, receivableTotal, receivableRemaining, totalOpening } = handCashFromData({
     entries: expenseEntries,
@@ -3285,7 +3438,7 @@ export default function ShowroomApp() {
               )}
 
               <form onSubmit={handleDueSubmit} className="space-y-4">
-                <div className="form-group">
+                <div className="form-group" style={{ position: "relative" }}>
                   <label>{uiLang === "en" ? "Customer name" : "ক্রেতার নাম"}</label>
                   <input
                     ref={dueNameInputRef}
@@ -3293,11 +3446,72 @@ export default function ShowroomApp() {
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
                     maxLength={60}
-                    placeholder={uiLang === "en" ? "e.g. Mr. Karim" : "যেমন: করিম সাহেব"}
+                    placeholder={uiLang === "en" ? "e.g. Mr. Karim (or pick existing customer)" : "যেমন: করিম সাহেব (আগের ক্রেতা হলে নাম লিখলেই আসবে)"}
                     className="form-input"
                     required
                     autoComplete="off"
+                    onFocus={() => setShowDueSuggestions(true)}
+                    onBlur={() => setTimeout(() => setShowDueSuggestions(false), 150)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDueNameQuery(val);
+                      setShowDueSuggestions(true);
+                      if (selectedDueCustomerCode) {
+                        setSelectedDueCustomerCode("");
+                      }
+                    }}
                   />
+                  {selectedDueCustomerCode && (
+                    <div className="due-selected-customer-pill" data-testid="due-selected-customer-badge">
+                      <span>
+                        ✓ {uiLang === "en" ? "Existing customer" : "পুরোনো ক্রেতা"} ·{" "}
+                        {uiLang === "en" ? "ID" : "আইডি"} #{formatDigitString(selectedDueCustomerCode, digitMode)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDueCustomerCode("");
+                          if (dueNameInputRef.current) dueNameInputRef.current.value = "";
+                          if (duePhoneInputRef.current) duePhoneInputRef.current.value = "";
+                          setDueNameQuery("");
+                        }}
+                        className="due-selected-clear-btn"
+                        aria-label="Clear selected customer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+                  {showDueSuggestions && dueFormSuggestions.length > 0 && (
+                    <div className="due-suggestions-list" data-testid="due-suggestions-list">
+                      {dueFormSuggestions.map((c) => (
+                        <button
+                          key={c.code}
+                          type="button"
+                          data-testid="due-customer-suggestion"
+                          className="due-suggestion-item"
+                          onMouseDown={(ev) => {
+                            ev.preventDefault();
+                            if (dueNameInputRef.current) dueNameInputRef.current.value = c.name;
+                            if (duePhoneInputRef.current) duePhoneInputRef.current.value = c.phone || "";
+                            setDueNameQuery(c.name);
+                            setSelectedDueCustomerCode(c.code);
+                            setShowDueSuggestions(false);
+                            dueAmountInputRef.current?.focus();
+                          }}
+                        >
+                          <span className="due-suggestion-main">
+                            <span className="due-id-chip">#{formatDigitString(c.code, digitMode)}</span>
+                            <strong>{c.name}</strong>
+                            {c.phone && <span className="due-suggestion-phone">{formatDigitString(c.phone, digitMode)}</span>}
+                          </span>
+                          <span className="due-suggestion-rem">
+                            {uiLang === "en" ? "Due" : "পাওনা"}: {formatCurrency(c.remaining, digitMode)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="form-group">
                   <label>{uiLang === "en" ? "Mobile number" : "মোবাইল নাম্বার"}</label>
@@ -3371,7 +3585,127 @@ export default function ShowroomApp() {
                   </span>
                 </div>
               </div>
+
+              <div className="due-toolbar">
+                <div className="due-view-tabs" role="tablist">
+                  <button
+                    type="button"
+                    data-testid="due-view-customers"
+                    className={`due-view-tab ${dueViewMode === "customers" ? "due-view-tab-active" : ""}`}
+                    onClick={() => setDueViewMode("customers")}
+                  >
+                    👥 {uiLang === "en" ? "Customer Summary" : "কাস্টমার তালিকা"} ({formatDigitString(dueCustomers.length, digitMode)})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="due-view-entries"
+                    className={`due-view-tab ${dueViewMode === "entries" ? "due-view-tab-active" : ""}`}
+                    onClick={() => setDueViewMode("entries")}
+                  >
+                    📋 {uiLang === "en" ? "Date-wise Entries" : "তারিখভিত্তিক তালিকা"} ({formatDigitString(dueEntries.length, digitMode)})
+                  </button>
+                </div>
+                <div className="due-search-wrap">
+                  <input
+                    type="search"
+                    data-testid="due-search-input"
+                    value={dueSearchQuery}
+                    onChange={(e) => setDueSearchQuery(e.target.value)}
+                    placeholder={uiLang === "en" ? "Search name, mobile or ID..." : "🔍 নাম, মোবাইল বা আইডি দিয়ে খুঁজুন..."}
+                    className="form-input due-search-input"
+                    autoComplete="off"
+                  />
+                </div>
+              </div>
+
               <div className="table-wrapper">
+                {dueViewMode === "customers" ? (
+                  <table className="data-table mobile-card-table" data-testid="due-customer-table">
+                    <thead>
+                      <tr>
+                        <th>{uiLang === "en" ? "ID" : "আইডি নং"}</th>
+                        <th>{uiLang === "en" ? "Customer" : "ক্রেতা"}</th>
+                        <th>{uiLang === "en" ? "Mobile" : "মোবাইল নাম্বার"}</th>
+                        <th>{uiLang === "en" ? "Total Due" : "মোট বাকি"}</th>
+                        <th>{uiLang === "en" ? "Paid" : "মোট পরিশোধ"}</th>
+                        <th>{uiLang === "en" ? "Remaining" : "অবশিষ্ট পাওনা"}</th>
+                        <th className="text-right">{t.colAction}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredDueCustomers.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="text-center py-8 text-slate-400 mobile-empty-cell">
+                            {dueEntries.length === 0
+                              ? (uiLang === "en" ? "No dues yet." : "এখনো কোনো বাকি নেই।")
+                              : (uiLang === "en" ? "No matching customer found." : "কোনো ক্রেতা খুঁজে পাওয়া যায়নি।")}
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredDueCustomers.map((c) => (
+                          <tr key={c.code} data-due-customer-code={c.code}>
+                            <td className="font-mono font-bold text-amber-300" data-testid="due-customer-code" data-label={uiLang === "en" ? "ID" : "আইডি নং"}>
+                              {formatDigitString(c.code, digitMode)}
+                            </td>
+                            <td data-label={uiLang === "en" ? "Customer" : "ক্রেতা"}>
+                              <button
+                                type="button"
+                                data-testid="due-customer-name-btn"
+                                onClick={() => openDueCustomerModal(c)}
+                                className="due-customer-name-btn"
+                              >
+                                <span>{c.name}</span>
+                                <span className="due-entry-count-badge">
+                                  {formatDigitString(c.entryCount, digitMode)} {uiLang === "en" ? "entries" : "বার"}
+                                </span>
+                              </button>
+                            </td>
+                            <td className="text-slate-300 font-mono" data-testid="due-customer-phone" data-label={uiLang === "en" ? "Mobile" : "মোবাইল নাম্বার"}>
+                              {c.phone ? formatDigitString(c.phone, digitMode) : "—"}
+                            </td>
+                            <td className="amount-sale" data-label={uiLang === "en" ? "Total Due" : "মোট বাকি"}>{formatCurrency(c.totalDue, digitMode)}</td>
+                            <td className="text-emerald-400" data-label={uiLang === "en" ? "Paid" : "মোট পরিশোধ"}>{formatCurrency(c.totalPaid, digitMode)}</td>
+                            <td className="font-bold text-amber-400" data-label={uiLang === "en" ? "Remaining" : "অবশিষ্ট পাওনা"}>
+                              {c.remaining > 0
+                                ? formatCurrency(c.remaining, digitMode)
+                                : `✔ ${uiLang === "en" ? "Cleared" : "পরিশোধ"}`}
+                            </td>
+                            <td className="text-right" data-label={t.colAction}>
+                              <div className="mobile-cell-actions">
+                                <button
+                                  type="button"
+                                  data-testid="due-customer-detail-btn"
+                                  onClick={() => openDueCustomerModal(c)}
+                                  className="btn-table-action"
+                                >
+                                  👁️ {uiLang === "en" ? "History" : "বিস্তারিত"}
+                                </button>
+                                {c.remaining > 0 && (
+                                  <button
+                                    type="button"
+                                    data-testid="due-customer-pay-btn"
+                                    onClick={() => openDueCustomerModal(c, true)}
+                                    className="btn-table-action"
+                                  >
+                                    ✅ {uiLang === "en" ? "Pay" : "জমা নিন"}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  data-testid="due-customer-msg-btn"
+                                  onClick={() => handleCustomerStatementWhatsApp(c)}
+                                  className="btn-table-action"
+                                >
+                                  💬 {uiLang === "en" ? "Message" : "মেসেজ"}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                ) : (
                 <table className="data-table mobile-card-table" data-testid="due-table">
                   <thead>
                     <tr>
@@ -3387,21 +3721,34 @@ export default function ShowroomApp() {
                     </tr>
                   </thead>
                   <tbody>
-                    {dueEntries.length === 0 ? (
+                    {filteredDueEntries.length === 0 ? (
                       <tr>
                         <td colSpan={9} className="text-center py-8 text-slate-400 mobile-empty-cell">
-                          {uiLang === "en" ? "No dues yet." : "এখনো কোনো বাকি নেই।"}
+                          {dueEntries.length === 0
+                            ? (uiLang === "en" ? "No dues yet." : "এখনো কোনো বাকি নেই।")
+                            : (uiLang === "en" ? "No matching entries found." : "কোনো এন্ট্রি খুঁজে পাওয়া যায়নি।")}
                         </td>
                       </tr>
                     ) : (
-                      dueEntries.map((d) => (
+                      filteredDueEntries.map((d) => {
+                        const rowCode = displayDueCode(d, dueCodeByEntryId);
+                        const custGroup = dueCustomers.find((c) => c.code === rowCode);
+                        return (
                         <tr key={d.id}>
                           <td className="font-mono font-bold text-amber-300" data-testid="due-row-code" data-label={uiLang === "en" ? "ID" : "আইডি নং"}>
-                            {formatDigitString(displayDueCode(d), digitMode)}
+                            {formatDigitString(rowCode, digitMode)}
                           </td>
                           <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(d.date, digitMode)}</td>
                           <td className="text-slate-300" data-label={t.colTime}>{formatDigitString(d.time, digitMode)}</td>
-                          <td className="font-medium text-white" data-label={uiLang === "en" ? "Customer" : "ক্রেতা"}>{d.name}</td>
+                          <td className="font-medium text-white" data-label={uiLang === "en" ? "Customer" : "ক্রেতা"}>
+                            {custGroup ? (
+                              <button type="button" onClick={() => openDueCustomerModal(custGroup)} className="due-customer-name-btn">
+                                {d.name}
+                              </button>
+                            ) : (
+                              d.name
+                            )}
+                          </td>
                           <td className="text-slate-300 font-mono" data-testid="due-row-phone" data-label={uiLang === "en" ? "Mobile" : "মোবাইল নাম্বার"}>
                             {d.phone ? formatDigitString(d.phone, digitMode) : "—"}
                           </td>
@@ -3452,10 +3799,12 @@ export default function ShowroomApp() {
                             </div>
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
+                )}
               </div>
             </div>
           </div>
@@ -5684,6 +6033,190 @@ export default function ShowroomApp() {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* CUSTOMER DUE STATEMENT MODAL (date-wise timeline, FIFO payment, WhatsApp/SMS/Copy/Print) */}
+      {activeDueCustomer && (() => {
+        const cust = activeDueCustomer;
+        const closeCustModal = () => setActiveDueCustomerCode(null);
+        return (
+          <div className="modal-backdrop" onClick={closeCustModal}>
+            <div
+              className="modal-card due-customer-modal-card"
+              data-testid="due-customer-modal"
+              style={{ borderColor: "rgba(245, 158, 11, 0.55)", maxWidth: "560px", width: "95%" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "1.45rem" }}>👤</span>
+                  <div>
+                    <h3 style={{ fontSize: "1.08rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                      <span>{cust.name}</span>
+                      <span className="due-id-chip">#{formatDigitString(cust.code, digitMode)}</span>
+                    </h3>
+                    {cust.phone && (
+                      <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", fontFamily: "monospace" }}>
+                        📱 {formatDigitString(cust.phone, digitMode)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <button type="button" onClick={closeCustModal} className="modal-close-btn">✕</button>
+              </div>
+
+              <div className="due-statement-kpis">
+                <div className="due-statement-kpi">
+                  <div className="due-statement-kpi-label">{uiLang === "en" ? "Total Due" : "মোট বাকি"}</div>
+                  <div className="due-statement-kpi-val text-slate-200">{formatCurrency(cust.totalDue, digitMode)}</div>
+                </div>
+                <div className="due-statement-kpi">
+                  <div className="due-statement-kpi-label">{uiLang === "en" ? "Total Paid" : "মোট পরিশোধ"}</div>
+                  <div className="due-statement-kpi-val text-emerald-400">{formatCurrency(cust.totalPaid, digitMode)}</div>
+                </div>
+                <div className="due-statement-kpi">
+                  <div className="due-statement-kpi-label">{uiLang === "en" ? "Balance Due" : "বর্তমান পাওনা"}</div>
+                  <div className="due-statement-kpi-val text-amber-400">
+                    {cust.remaining > 0 ? formatCurrency(cust.remaining, digitMode) : `✔ ${uiLang === "en" ? "Cleared" : "পরিশোধ"}`}
+                  </div>
+                </div>
+              </div>
+
+              {cust.remaining > 0 && userRole !== "guest" && (
+                <form onSubmit={handleCustomerPaySubmit} data-testid="customer-due-pay-form" className="due-statement-pay-form">
+                  <label style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--text-main)" }}>
+                    💵 {uiLang === "en" ? "Receive payment (৳)" : "টাকা জমা নিন (৳)"}
+                  </label>
+                  <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.35rem" }}>
+                    <input
+                      type="number"
+                      step="any"
+                      min="1"
+                      max={cust.remaining}
+                      data-testid="customer-due-pay-input"
+                      value={customerPayAmount}
+                      onChange={(e) => setCustomerPayAmount(e.target.value)}
+                      placeholder={String(cust.remaining)}
+                      className="form-input text-base font-bold text-emerald-400"
+                      style={{ flex: 1 }}
+                      autoComplete="off"
+                    />
+                    <button
+                      type="submit"
+                      disabled={customerPaySaving}
+                      className="btn-primary cursor-pointer"
+                      style={{ whiteSpace: "nowrap", padding: "0.55rem 0.95rem" }}
+                    >
+                      ✅ {uiLang === "en" ? "Receive" : "জমা নিন"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="due-timeline-section">
+                <div style={{ fontSize: "0.84rem", fontWeight: 700, color: "var(--text-muted)", marginBottom: "0.45rem" }}>
+                  📅 {uiLang === "en" ? "Date-wise History" : "তারিখভিত্তিক সব লেনদেনের বিবরণ"}
+                </div>
+                <div className="due-timeline-list" data-testid="customer-ledger-timeline">
+                  {cust.timeline.map((item, idx) => (
+                    <div key={`${item.kind}-${item.dueId}-${idx}`} className="due-timeline-row">
+                      <div className="due-timeline-left">
+                        <span className={item.kind === "DUE" ? "due-timeline-tag-due" : "due-timeline-tag-pay"}>
+                          {item.kind === "DUE"
+                            ? (uiLang === "en" ? "Due" : "বাকি")
+                            : (uiLang === "en" ? "Paid" : "জমা")}
+                        </span>
+                        <span className="due-timeline-date">
+                          {formatDigitString(item.date, digitMode)}
+                          {item.time ? ` · ${formatDigitString(item.time, digitMode)}` : ""}
+                        </span>
+                      </div>
+                      <div className="due-timeline-right">
+                        <span className={item.kind === "DUE" ? "font-bold text-amber-300" : "font-bold text-emerald-400"}>
+                          {item.kind === "DUE" ? "+" : "−"} {formatCurrency(item.amount, digitMode)}
+                        </span>
+                        {item.kind === "DUE" && userRole === "admin" && (
+                          <button
+                            type="button"
+                            className="btn-table-danger"
+                            style={{ padding: "0.18rem 0.4rem", fontSize: "0.75rem" }}
+                            title={uiLang === "en" ? "Delete entry (Admin)" : "এই এন্ট্রি মুছুন (অ্যাডমিন)"}
+                            onClick={() => {
+                              setDeletePinInput("");
+                              setDeletePinError("");
+                              setPendingDeleteAction({
+                                type: "due",
+                                recordId: item.dueId,
+                                summary:
+                                  uiLang === "en"
+                                    ? `Delete due entry: ${cust.name} (${formatCurrency(item.amount, digitModeRef.current)}).`
+                                    : `বাকি এন্ট্রি মুছুন: ${cust.name} (${formatCurrency(item.amount, digitModeRef.current)})।`,
+                              });
+                            }}
+                          >
+                            🗑️
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="due-statement-actions" data-testid="customer-statement-actions">
+                <div className="form-group" style={{ marginBottom: "0.55rem" }}>
+                  <label style={{ fontSize: "0.8rem" }}>
+                    📱 {uiLang === "en" ? "Mobile number for message (optional)" : "মেসেজ পাঠানোর মোবাইল নাম্বার"}
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    data-testid="customer-statement-phone"
+                    value={customerMsgPhone}
+                    onChange={(e) => setCustomerMsgPhone(e.target.value)}
+                    placeholder="017XXXXXXXX"
+                    className="form-input"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="due-statement-btn-grid">
+                  <button
+                    type="button"
+                    data-testid="customer-statement-wa-btn"
+                    onClick={() => handleCustomerStatementWhatsApp(cust, customerMsgPhone)}
+                    className="btn-share-whatsapp cursor-pointer"
+                  >
+                    💬 {uiLang === "en" ? "WhatsApp" : "হোয়াটসঅ্যাপে পাঠান"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="customer-statement-sms-btn"
+                    onClick={() => handleCustomerStatementSms(cust, customerMsgPhone)}
+                    className="btn-table-action cursor-pointer"
+                  >
+                    📩 {uiLang === "en" ? "SMS" : "SMS পাঠান"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="customer-statement-copy-btn"
+                    onClick={() => handleCustomerStatementCopy(cust)}
+                    className="btn-table-action cursor-pointer"
+                  >
+                    📋 {uiLang === "en" ? "Copy" : "মেসেজ কপি"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="customer-statement-print-btn"
+                    onClick={() => handleCustomerStatementPrint(cust)}
+                    className="btn-table-action cursor-pointer"
+                  >
+                    🖨️ {uiLang === "en" ? "Print" : "প্রিন্ট"}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         );

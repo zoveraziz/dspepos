@@ -46,8 +46,8 @@ describe("Due Ledger UI (real component)", () => {
   });
 
   it("5 customers: add dues, partial + full payments, slip + WhatsApp", async () => {
-    // Existing counter sales of 4750 already recorded on Counter BEFORE entering dues
-    await dbManager.addSale(4750);
+    // Existing counter sales of 5250 already recorded on Counter BEFORE entering dues
+    await dbManager.addSale(5250);
 
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -77,38 +77,86 @@ describe("Due Ledger UI (real component)", () => {
       await submit(nameInput.closest("form")!);
     }
 
-    // Homepage has no KPI cards anymore; entering 5 dues MUST NOT add new sales to সেলস কাউন্টার
-    expect(document.querySelectorAll(".kpi-card").length).toBe(0);
-    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750);
+    // Add a repeat due for রহিম (+500) by typing his name and picking the auto-suggestion
+    await setValue(q<HTMLInputElement>('[data-testid="due-name-input"]')!, "রহিম");
+    const suggestion = q<HTMLElement>('[data-testid="due-customer-suggestion"]')!;
+    expect(suggestion).toBeTruthy();
+    expect(suggestion.textContent).toContain("১০০২");
+    await act(async () => {
+      suggestion.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    await wait(40);
+    expect(q('[data-testid="due-selected-customer-badge"]')!.textContent).toContain("#১০০২");
+    await setValue(q<HTMLInputElement>('[data-testid="due-amount-input"]')!, "500");
+    await submit(q<HTMLInputElement>('[data-testid="due-name-input"]')!.closest("form")!);
 
-    // Table includes আইডি নং (4-digit auto ID) and মোবাইল নাম্বার columns + all 5 rows
+    // Homepage has no KPI cards; entering 6 dues MUST NOT add new sales to সেলস কাউন্টার (stays 5250)
+    expect(document.querySelectorAll(".kpi-card").length).toBe(0);
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(5250);
+    expect((await dbManager.getDueEntries()).length).toBe(6);
+
+    // Default View: Customer Summary Table shows 5 distinct customers with strict sequential IDs (১০০১..১০০৫)
+    const custCodes = Array.from(document.querySelectorAll('[data-testid="due-customer-code"]')).map((e) => (e.textContent || "").trim());
+    expect(custCodes).toEqual(["১০০১", "১০০২", "১০০৩", "১০০৪", "১০০৫"]);
+    const rahimSummaryRow = byText('[data-testid="due-customer-table"] tbody tr', "রহিম")!;
+    expect(rahimSummaryRow.textContent).toContain("২ বার");
+    expect(rahimSummaryRow.textContent).toContain("০১৭১২৩৪৫৬৭৮");
+
+    // Search box filters customer table cleanly
+    await setValue(q<HTMLInputElement>('[data-testid="due-search-input"]')!, "রহিম");
+    expect(document.querySelectorAll('[data-testid="due-customer-table"] tbody tr').length).toBe(1);
+    await setValue(q<HTMLInputElement>('[data-testid="due-search-input"]')!, "");
+    expect(document.querySelectorAll('[data-testid="due-customer-table"] tbody tr').length).toBe(5);
+
+    // Click Rahim's name -> Customer Statement Modal opens showing combined total (1700) & timeline
+    await click(byText('[data-testid="due-customer-name-btn"]', "রহিম")!);
+    const custModal = q('[data-testid="due-customer-modal"]')!;
+    expect(custModal).toBeTruthy();
+    expect(custModal.textContent).toContain("#১০০২");
+    expect(custModal.textContent).toContain("রহিম");
+
+    // Take lump-sum FIFO payment (200) inside Customer Statement Modal
+    await setValue(q<HTMLInputElement>('[data-testid="customer-due-pay-input"]')!, "200");
+    await submit(q('[data-testid="customer-due-pay-form"]')!);
+    expect(q('[data-testid="customer-ledger-timeline"]')!.textContent).toContain("জমা");
+
+    // Send full statement on WhatsApp (auto-prefilled 01712345678) & Print statement
+    expect(q<HTMLInputElement>('[data-testid="customer-statement-phone"]')!.value).toBe("01712345678");
+    await click(q('[data-testid="customer-statement-wa-btn"]')!);
+    const custWaUrl = String((window.open as any).mock.calls.at(-1)[0]);
+    expect(custWaUrl).toContain("wa.me/8801712345678");
+    const custWaMsg = decodeURIComponent(custWaUrl.split("text=")[1]);
+    expect(custWaMsg).toContain("রহিম");
+    expect(custWaMsg).toContain("#1002");
+    expect(custWaMsg).toContain("৳1500");
+
+    await click(q('[data-testid="customer-statement-print-btn"]')!);
+    expect((window.print as any).mock.calls.length).toBe(1);
+    await click(q('[data-testid="due-customer-modal"] .modal-close-btn')!);
+
+    // Switch to Date-wise Entries view -> check আইডি নং, মোবাইল নাম্বার, individual slip & payment
+    await click(q('[data-testid="due-view-entries"]')!);
     const headers = Array.from(document.querySelectorAll('[data-testid="due-table"] th')).map((h) => (h.textContent || "").trim());
     expect(headers).toContain("আইডি নং");
     expect(headers).toContain("মোবাইল নাম্বার");
+    const entryCodes = Array.from(document.querySelectorAll('[data-testid="due-row-code"]')).map((e) => (e.textContent || "").trim());
+    expect(entryCodes).toContain("১০০১");
+    expect(entryCodes).toContain("১০০৫");
 
-    let text = document.body.textContent || "";
-    for (const [name] of customers) expect(text).toContain(name);
-    const codes = Array.from(document.querySelectorAll('[data-testid="due-row-code"]')).map((e) => (e.textContent || "").trim());
-    expect(codes).toContain("১০০১");
-    expect(codes).toContain("১০০৫");
-    const phones = Array.from(document.querySelectorAll('[data-testid="due-row-phone"]')).map((e) => (e.textContent || "").trim());
-    expect(phones).toContain("০১৭১২৩৪৫৬৭৮");
-    expect((await dbManager.getDueEntries()).length).toBe(5);
-
-    // Rahim pays 200 of 1200 through the slip (phone number auto-pre-filled from Rahim's due record)
-    const rahimRow = byText("tbody tr", "রহিম")!;
-    await click(rahimRow.querySelector("button")!);
+    // Take remaining 1000 on Rahim's first 1200 entry via individual slip modal + WhatsApp + Print
+    const rahimRow = Array.from(document.querySelectorAll('[data-testid="due-table"] tbody tr')).find(
+      (r) => (r.textContent || "").includes("রহিম") && (r.textContent || "").includes("১,২০০")
+    )!;
+    const payBtn = Array.from(rahimRow.querySelectorAll("button")).find((b) => (b.textContent || "").includes("বাকি পাইলাম"))!;
+    await click(payBtn);
     expect(document.body.textContent).toContain("বাকি টাকা গ্রহণ");
     let amountInput = document.querySelector<HTMLInputElement>('.modal-card input[type="number"]')!;
-    expect(amountInput.value).toBe("1200"); // defaults to what is still owed
-    await setValue(amountInput, "200");
+    expect(amountInput.value).toBe("1000"); // 200 already paid via FIFO
+    await setValue(amountInput, "1000");
     await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
 
-    // receipt view with the new balance + WhatsApp / print buttons
     expect(document.body.textContent).toContain("বাকি পরিশোধ রসিদ");
-    expect(document.body.textContent).toContain("এখনো বাকি");
     const wa = byText(".modal-card button", "হোয়াটসঅ্যাপে পাঠান")!;
-    expect(wa).toBeTruthy();
     const tel = document.querySelector<HTMLInputElement>('.modal-card input[type="tel"]')!;
     expect(tel.value).toBe("01712345678");
     await click(wa);
@@ -116,32 +164,17 @@ describe("Due Ledger UI (real component)", () => {
     expect(url).toContain("wa.me/8801712345678");
     const msg = decodeURIComponent(url.split("text=")[1]);
     expect(msg).toContain("রহিম");
-    expect(msg).toContain("200.00");
-    expect(msg).toContain("1000.00"); // still due
+    expect(msg).toContain("1000.00");
 
     await click(byText(".modal-card button", "রসিদ প্রিন্ট")!);
-    expect((window.print as any).mock.calls.length).toBe(1);
+    expect((window.print as any).mock.calls.length).toBe(2);
 
-    // over-payment is refused (the amount box is validated before saving)
-    await click(byText(".modal-card button", "আরেকটি পেমেন্ট নিন")!);
-    amountInput = document.querySelector<HTMLInputElement>('.modal-card input[type="number"]')!;
-    await setValue(amountInput, "5000");
-    await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
-    const rahimAfter = (await dbManager.getDueEntries()).find((d) => d.name === "রহিম")!;
-    expect(rahimAfter.payments.length).toBe(1); // still just the one payment
-
-    // the remainder (1000) in full
-    await setValue(amountInput, "1000");
-    await click(byText(".modal-card button", "হ্যাঁ, টাকা পেয়েছি")!);
-    expect(document.body.textContent).toContain("সম্পূর্ণ পরিশোধিত");
-    // close slip → sales untouched by payments
+    // close slip -> Rahim paid 200 + 1000 today → ক্যাশ সামারী today's cash = 1200 (5250 - 5250 + 1200)
     await click(document.querySelector(".modal-card .modal-close-btn")!);
-    // Rahim paid 200 + 1000 today → ক্যাশ সামারী today's cash = 1200 (4750 counter sale - 4750 credit + 1200 collected)
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(document.querySelector('[data-testid="today-cash-value"]')!.textContent).toContain(formatCurrency(1200, "bn"));
     await click(byText("button.tab-btn", "বাকি খাতা")!);
-    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750);
-    expect(document.body.textContent).toContain("✔ পরিশোধ");
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(5250);
 
     // manager sees NO delete button; admin does, and needs the admin PIN
     expect(document.querySelector("tbody .btn-table-danger")).toBeNull();
@@ -154,6 +187,7 @@ describe("Due Ledger UI (real component)", () => {
     await act(async () => { root2.render(React.createElement(ShowroomApp)); });
     await wait(400);
     await click(byText("button.tab-btn", "বাকি খাতা")!);
+    await click(q('[data-testid="due-view-entries"]')!);
     const delBtn = byText("tbody tr", "জব্বার")!.querySelector<HTMLElement>(".btn-table-danger")!;
     expect(delBtn).toBeTruthy();
     await click(delBtn);
@@ -161,15 +195,15 @@ describe("Due Ledger UI (real component)", () => {
     const pin = document.querySelector<HTMLInputElement>(".modal-card input")!;
     await setValue(pin, "0000"); // wrong PIN → refused
     await submit(pin.closest("form")!);
-    expect((await dbManager.getDueEntries()).length).toBe(5);
+    expect((await dbManager.getDueEntries()).length).toBe(6);
     const adminPin = localStorage.getItem("dsp_admin_pin") || "7788";
     await setValue(document.querySelector<HTMLInputElement>(".modal-card input")!, adminPin);
     await submit(document.querySelector(".modal-card form")!);
-    expect((await dbManager.getDueEntries()).length).toBe(4);
+    expect((await dbManager.getDueEntries()).length).toBe(5);
     expect((await dbManager.getDueEntries()).some((d) => d.name === "জব্বার")).toBe(false);
-    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(4750); // sale untouched
+    expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(5250); // sale untouched
     await act(async () => { root2.unmount(); });
-  });
+  }, 15000);
 
   it("the tab is hidden when the flag is OFF", async () => {
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: false }));

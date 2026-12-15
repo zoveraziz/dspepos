@@ -381,4 +381,24 @@ describe("Due Ledger (local DB)", () => {
     // a NEWER sale (v2) that carries a due note is never converted — its due may have been deleted on purpose
     expect(dues.some((d) => d.sale_id === sale.id)).toBe(false);
   });
+
+  it("addDue keeps strict sequential customer IDs across repeat dues, adds zero counter sales, and distributes customer payments FIFO", async () => {
+    const d1 = (await dbManager.addDue("মিস্টার মাসুম", 500, "ম্যানেজার", "01711111111"))!;
+    const d2 = (await dbManager.addDue("মিস্টার আজিজ", 700, "ম্যানেজার", "01822222222"))!;
+    const d3 = (await dbManager.addDue("মিস্টার মাসুম", 800, "ম্যানেজার", ""))!;
+    expect(d1.code).toBe("1001");
+    expect(d2.code).toBe("1002");
+    expect(d3.code).toBe("1001");
+    expect(d3.phone).toBe("01711111111"); // inherited from repeat customer
+    expect((await dbManager.getTodaySales()).length).toBe(0); // standalone dues do not create sales
+
+    // Over-payment rejected; lump-sum 700 clears d1 (500) completely and takes 200 from d3
+    expect(await dbManager.addCustomerDuePayment([d1.id, d3.id], 1500)).toBeNull();
+    const updated = await dbManager.addCustomerDuePayment([d1.id, d3.id], 700);
+    expect(updated).not.toBeNull();
+    const fresh = await dbManager.getDueEntries();
+    const masumEntries = fresh.filter((d) => d.code === "1001").sort((a, b) => a.amount - b.amount);
+    expect(masumEntries[0].payments.reduce((s, p) => s + p.amount, 0)).toBe(500);
+    expect(masumEntries[1].payments.reduce((s, p) => s + p.amount, 0)).toBe(200);
+  });
 });

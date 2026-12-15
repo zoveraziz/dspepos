@@ -67,7 +67,12 @@ export function nextDueCode(existingCodes: (string | undefined)[]): string {
   return String(1000 + (existingCodes.length % 9000));
 }
 
-export function displayDueCode(d: { id: string; code?: string }): string {
+export function displayDueCode(
+  d: { id: string; code?: string },
+  codeByEntryId?: Map<string, string>
+): string {
+  const mapped = codeByEntryId?.get(d.id);
+  if (mapped) return mapped;
   const explicit = cleanDueCode(d.code);
   if (explicit) return explicit;
   let hash = 0;
@@ -76,6 +81,279 @@ export function displayDueCode(d: { id: string; code?: string }): string {
     hash = (hash * 31 + s.charCodeAt(i)) % 9000;
   }
   return String(1000 + ((hash + 9000) % 9000));
+}
+
+export function normalizePhoneKey(phone: unknown): string {
+  const digits = bnToEnDigits(String(phone ?? "")).replace(/\D/g, "");
+  if (digits.length < 8) return "";
+  return digits.slice(-10);
+}
+
+export interface DueEntryLike {
+  id: string;
+  code?: string;
+  name: string;
+  phone?: string;
+  amount: number;
+  date: string;
+  time: string;
+  payments: DuePayment[];
+  created_at?: string;
+}
+
+export interface DueTimelineItem {
+  kind: "DUE" | "PAYMENT";
+  dueId: string;
+  date: string;
+  time: string;
+  at: string;
+  amount: number;
+}
+
+export interface DueCustomerSummary<T extends DueEntryLike = DueEntryLike> {
+  key: string;
+  code: string;
+  name: string;
+  phone: string;
+  entryCount: number;
+  totalDue: number;
+  totalPaid: number;
+  remaining: number;
+  lastActivity: string;
+  entries: T[];
+  timeline: DueTimelineItem[];
+}
+
+interface InternalGroup<T extends DueEntryLike> {
+  explicitCode: string;
+  phoneKeys: Set<string>;
+  nameKeys: Set<string>;
+  name: string;
+  phone: string;
+  entries: T[];
+}
+
+export function buildDueCustomers<T extends DueEntryLike>(
+  entries: T[]
+): { customers: DueCustomerSummary<T>[]; codeByEntryId: Map<string, string> } {
+  // Sort oldest-first so serial assignment & customer naming stay deterministic.
+  const ordered = [...entries].sort((a, b) => {
+    const ka = a.created_at || `${a.date} ${a.time}`;
+    const kb = b.created_at || `${b.date} ${b.time}`;
+    const cmp = ka.localeCompare(kb);
+    return cmp !== 0 ? cmp : String(a.id).localeCompare(String(b.id));
+  });
+
+  const groups: InternalGroup<T>[] = [];
+  const byCode = new Map<string, InternalGroup<T>>();
+  const byPhone = new Map<string, InternalGroup<T>>();
+  const byName = new Map<string, InternalGroup<T>>();
+
+  for (const e of ordered) {
+    const eCode = cleanDueCode(e.code);
+    const ePhone = cleanDuePhone(e.phone);
+    const phoneKey = normalizePhoneKey(ePhone);
+    const eName = cleanDueName(e.name);
+    const nameKey = eName.toLowerCase();
+
+    let group: InternalGroup<T> | undefined;
+    if (eCode) group = byCode.get(eCode);
+    if (!group && phoneKey) group = byPhone.get(phoneKey);
+    if (!group && nameKey) group = byName.get(nameKey);
+
+    if (!group) {
+      group = {
+        explicitCode: eCode,
+        phoneKeys: new Set<string>(),
+        nameKeys: new Set<string>(),
+        name: eName || e.name || "",
+        phone: ePhone,
+        entries: [],
+      };
+      groups.push(group);
+    }
+
+    group.entries.push(e);
+    if (eName) group.name = eName;
+    if (ePhone) group.phone = ePhone;
+    if (eCode && !group.explicitCode) group.explicitCode = eCode;
+    if (group.explicitCode) byCode.set(group.explicitCode, group);
+    if (phoneKey) {
+      group.phoneKeys.add(phoneKey);
+      byPhone.set(phoneKey, group);
+    }
+    if (nameKey) {
+      group.nameKeys.add(nameKey);
+      byName.set(nameKey, group);
+    }
+  }
+
+  // Assign strict sequential 4-digit IDs starting from 1001 to any group missing an explicit code.
+  const usedCodes = new Set<number>();
+  for (const g of groups) {
+    if (g.explicitCode) usedCodes.add(Number(g.explicitCode));
+  }
+  let nextSeq = 1001;
+  const takeNextSeqCode = (): string => {
+    while (usedCodes.has(nextSeq) && nextSeq <= 9999) nextSeq++;
+    if (nextSeq > 9999) {
+      for (let n = 1001; n <= 9999; n++) {
+        if (!usedCodes.has(n)) {
+          usedCodes.add(n);
+          return String(n);
+        }
+      }
+      return "9999";
+    }
+    usedCodes.add(nextSeq);
+    return String(nextSeq++);
+  };
+
+  const codeByEntryId = new Map<string, string>();
+  const customers: DueCustomerSummary<T>[] = groups.map((g) => {
+    const code = g.explicitCode || takeNextSeqCode();
+    let totalDue = 0;
+    let totalPaid = 0;
+    let lastActivity = "";
+    const timeline: DueTimelineItem[] = [];
+
+    for (const e of g.entries) {
+      codeByEntryId.set(e.id, code);
+      totalDue = round2(totalDue + (Number(e.amount) || 0));
+      const pSum = paidTotal(e.payments || []);
+      totalPaid = round2(totalPaid + pSum);
+      const dueStamp = `${e.date} ${e.time}`;
+      if (dueStamp > lastActivity) lastActivity = dueStamp;
+      timeline.push({
+        kind: "DUE",
+        dueId: e.id,
+        date: e.date,
+        time: e.time,
+        at: dueStamp,
+        amount: Number(e.amount) || 0,
+      });
+      for (const p of e.payments || []) {
+        const payAt = String(p.at || "");
+        if (payAt > lastActivity) lastActivity = payAt;
+        timeline.push({
+          kind: "PAYMENT",
+          dueId: e.id,
+          date: payAt.slice(0, 10),
+          time: payAt.slice(11, 19),
+          at: payAt,
+          amount: Number(p.amount) || 0,
+        });
+      }
+    }
+
+    timeline.sort((a, b) => a.at.localeCompare(b.at));
+    const entriesNewest = [...g.entries].sort((a, b) =>
+      (b.created_at || `${b.date} ${b.time}`).localeCompare(a.created_at || `${a.date} ${a.time}`)
+    );
+
+    return {
+      key: code,
+      code,
+      name: g.name,
+      phone: g.phone,
+      entryCount: g.entries.length,
+      totalDue,
+      totalPaid,
+      remaining: Math.max(0, round2(totalDue - totalPaid)),
+      lastActivity,
+      entries: entriesNewest,
+      timeline,
+    };
+  });
+
+  // Keep customers sorted strictly by sequential ID ascending (1001, 1002, 1003...).
+  customers.sort((a, b) => Number(a.code) - Number(b.code));
+  return { customers, codeByEntryId };
+}
+
+export function resolveCustomerCode(
+  existingEntries: DueEntryLike[],
+  name: string,
+  phone: string,
+  explicitCode?: string
+): { code: string; phone: string } {
+  const { customers } = buildDueCustomers(existingEntries);
+  const cleanPhone = cleanDuePhone(phone);
+  const phoneKey = normalizePhoneKey(cleanPhone);
+  const nameKey = cleanDueName(name).toLowerCase();
+  const codeKey = cleanDueCode(explicitCode);
+
+  let matched: DueCustomerSummary | undefined;
+  if (codeKey) matched = customers.find((c) => c.code === codeKey);
+  if (!matched && phoneKey) matched = customers.find((c) => normalizePhoneKey(c.phone) === phoneKey);
+  if (!matched && nameKey) matched = customers.find((c) => cleanDueName(c.name).toLowerCase() === nameKey);
+
+  if (matched) {
+    return {
+      code: matched.code,
+      phone: cleanPhone || matched.phone,
+    };
+  }
+  return {
+    code: nextDueCode(customers.map((c) => c.code)),
+    phone: cleanPhone,
+  };
+}
+
+export function formatCustomerStatementText(
+  customer: DueCustomerSummary,
+  shop: { shopName: string; subtitle?: string; phone?: string },
+  lang: "bn" | "en" = "bn"
+): string {
+  const fmtMoney = (n: number) => `৳${Number.isInteger(n) ? n : n.toFixed(2)}`;
+  const lines: string[] = [
+    `🏪 *${shop.shopName}*${shop.subtitle ? ` (${shop.subtitle})` : ""}`,
+    shop.phone ? `📞 ${shop.phone}` : "",
+    lang === "en" ? `📋 *Customer Due Statement*` : `📋 *বাকি হিসাবের বিবরণী*`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    lang === "en"
+      ? `👤 Customer: ${customer.name} (ID: #${customer.code})`
+      : `👤 ক্রেতা: ${customer.name} (আইডি: #${customer.code})`,
+    customer.phone ? `📱 ${customer.phone}` : "",
+    `━━━━━━━━━━━━━━━━━━━━`,
+  ];
+
+  for (const item of customer.timeline) {
+    if (item.kind === "DUE") {
+      lines.push(
+        lang === "en"
+          ? `• ${item.date} — Due: ${fmtMoney(item.amount)}`
+          : `• ${item.date} — বাকি: ${fmtMoney(item.amount)}`
+      );
+    } else {
+      lines.push(
+        lang === "en"
+          ? `• ${item.date} — Paid: ${fmtMoney(item.amount)}`
+          : `• ${item.date} — জমা: ${fmtMoney(item.amount)}`
+      );
+    }
+  }
+
+  lines.push(
+    `━━━━━━━━━━━━━━━━━━━━`,
+    lang === "en"
+      ? `💳 Total Due: ${fmtMoney(customer.totalDue)}`
+      : `💳 মোট বাকি: ${fmtMoney(customer.totalDue)}`,
+    lang === "en"
+      ? `✅ Total Paid: ${fmtMoney(customer.totalPaid)}`
+      : `✅ মোট পরিশোধ: ${fmtMoney(customer.totalPaid)}`,
+    customer.remaining > 0
+      ? lang === "en"
+        ? `⏳ *Current Balance Due: ${fmtMoney(customer.remaining)}*`
+        : `⏳ *বর্তমান অবশিষ্ট পাওনা: ${fmtMoney(customer.remaining)}*`
+      : lang === "en"
+      ? `🎉 *All Dues Cleared*`
+      : `🎉 *সম্পূর্ণ বাকি পরিশোধিত*`,
+    `━━━━━━━━━━━━━━━━━━━━`,
+    lang === "en" ? `Thank you!` : `ধন্যবাদ! আবার আসবেন।`
+  );
+
+  return lines.filter(Boolean).join("\n");
 }
 
 // ---- the display note kept on the SALE row -------------------------------------------
