@@ -4124,9 +4124,6 @@ export default function ShowroomApp() {
               {/* Row 2: Merged (Today's Cash + Hand Cash) & Closing / Opening Cash */}
               <div className="kpi-grid kpi-grid-2 cash-today-grid mb-4" data-testid="today-cash-boxes">
                 <div className="kpi-card kpi-card-teal" data-testid="today-cash-box">
-                  <div className="kpi-label">
-                    1. {uiLang === "en" ? "Today's Cash & Hand Cash" : "আজকের ক্যাশ ও হ্যান্ড ক্যাশ"}
-                  </div>
                   <div className="today-cash-merged-rows">
                     <div className="today-cash-merged-item">
                       <div className="today-cash-merged-head">
@@ -4158,9 +4155,6 @@ export default function ShowroomApp() {
                   </div>
                 </div>
                 <div className="kpi-card kpi-card-purple" data-testid="closing-opening-cash-box">
-                  <div className="kpi-label">
-                    2. {uiLang === "en" ? "Closing Cash / Opening Cash" : "ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ"}
-                  </div>
                   <div className="today-cash-merged-rows">
                     <div className="today-cash-merged-item">
                       <div className="today-cash-merged-head">

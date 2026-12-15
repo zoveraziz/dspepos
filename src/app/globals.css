@@ -4003,7 +4003,6 @@ span.mobile-only {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
-  margin-top: 0.35rem;
 }
 
 .today-cash-merged-item {

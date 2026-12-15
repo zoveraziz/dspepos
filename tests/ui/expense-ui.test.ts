@@ -829,7 +829,8 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
     expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(450));
 
     const box3 = q('[data-testid="closing-opening-cash-box"]')!;
-    expect(box3.textContent).toContain("ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ");
+    expect(box3.textContent).toContain("ক্লোজিং / ওপেনিং ক্যাশ");
+    expect(box3.textContent).toContain("ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ");
     expect(q('[data-testid="closing-opening-date"]')!.textContent).toContain(formatLedgerDate(yesterday, "bn"));
     expect(q('[data-testid="closing-cash-value"]')!.textContent).toContain(money(1400));
     expect(q('[data-testid="closing-hand-cash-value"]')!.textContent).toContain(money(1250));
