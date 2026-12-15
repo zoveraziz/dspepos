@@ -1862,11 +1862,11 @@ export default function ShowroomApp() {
     }
   };
 
-  // শুরুর পাওনা: someone owes the shop money at the start (name + amount). A manager can add; only an admin can delete.
+  // শুরুর পাওনা: someone owes the shop money at the start (name + amount). Admin-only add/delete; Manager can only record repayments ("টাকা পাইছি").
   const handleRecvSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
-      openLoginModal("manager");
+    if (userRoleRef.current !== "admin") {
+      showToast(uiLang === "en" ? "Only Admin can add receivables." : "নতুন পাওনা শুধুমাত্র অ্যাডমিন যুক্ত করতে পারবেন।", "error");
       return;
     }
     if (!recvNameInputRef.current || !recvAmountInputRef.current || isSavingCashRef.current) return;
@@ -1903,8 +1903,8 @@ export default function ShowroomApp() {
 
   const handleOpeningSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
-      openLoginModal("manager");
+    if (userRoleRef.current !== "admin") {
+      showToast(uiLang === "en" ? "Only Admin can set opening cash." : "দোকান শুরুর নগদ ক্যাশ শুধুমাত্র অ্যাডমিন সেট করতে পারবেন।", "error");
       return;
     }
     if (!featureFlags.addon_expense || !openingInputRef.current) return;
@@ -4382,22 +4382,25 @@ export default function ShowroomApp() {
                           </button>
                       )}
                     </div>
-                  ) : (
+                  ) : userRole === "admin" ? (
                     <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="flex gap-2 items-center flex-wrap">
                       <input
                         ref={openingInputRef}
                         type="number"
                         step="any"
                         min="1"
-                        disabled={userRole === "guest"}
                         placeholder={uiLang === "en" ? "write the amount" : "টাকা লিখুন"}
                         className="form-input"
                         style={{ width: "7.5rem" }}
                       />
-                      <button type="submit" disabled={userRole === "guest"} className="btn-table-action">
+                      <button type="submit" className="btn-table-action">
                         {uiLang === "en" ? "Set" : "সেট করুন"}
                       </button>
                     </form>
+                  ) : (
+                    <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view" style={{ whiteSpace: "nowrap", minWidth: 0, fontSize: "clamp(1.05rem, 4.6vw, 1.5rem)" }}>
+                      {formatCurrency(0, digitMode)}
+                    </div>
                   )}
                 </div>
 
@@ -4424,48 +4427,46 @@ export default function ShowroomApp() {
 
               <p className="text-slate-400 text-xs mt-3">
                 {uiLang === "en"
-                  ? "Nothing here ever resets (not at the end of the day, not on a fresh start). Once saved, a manager cannot delete an entry; only an admin can (with the PIN)."
-                  : "এখানকার কিছুই কখনো রিসেট হয় না (দিনের শেষে বা নতুন করে শুরু করলেও না)। সেভ করার পর ম্যানেজার কিছু মুছতে পারবেন না; শুধু অ্যাডমিন (পিন দিয়ে) মুছতে পারবেন।"}
+                  ? "Nothing here ever resets (not at the end of the day, not on a fresh start). Only Admin can add or delete opening cash & new receivables; Manager can only record payments ('Received money') from the receivable list."
+                  : "এখানকার কিছুই কখনো রিসেট হয় না (দিনের শেষে বা নতুন করে শুরু করলেও না)। শুরুর নগদ ক্যাশ ও নতুন পাওনা শুধু অ্যাডমিন যুক্ত বা মুছতে পারবেন; ম্যানেজার শুধু পাওনা তালিকা থেকে ‘টাকা পাইছি’ এন্ট্রি দিতে পারবেন।"}
               </p>
             </div>
 
-            {/* 2. পাওনা ক্যাশ — same layout as ক্যাশ সামারী: name / amount form, then a table */}
-            <div className="table-card p-6 border-2 border-amber-500/40">
-              <h2 className="table-title mb-3">💰 {uiLang === "en" ? "2. Receivable Cash" : "২. পাওনা ক্যাশ"}</h2>
-              <div className="cash-summary-meta-strip">
-                <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Total receivable" : "মোট পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableTotal, digitMode)}</b></span>
-                <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive" : "এখনো পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableRemaining, digitMode)}</b></span>
+            {/* 2. পাওনা ক্যাশ — Admin-only new receivable form; Manager sees only the table below with "টাকা পাইছি" */}
+            {userRole === "admin" && (
+              <div className="table-card p-6 border-2 border-amber-500/40">
+                <h2 className="table-title mb-3">💰 {uiLang === "en" ? "2. Receivable Cash" : "২. পাওনা ক্যাশ"}</h2>
+                <div className="cash-summary-meta-strip">
+                  <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Total receivable" : "মোট পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableTotal, digitMode)}</b></span>
+                  <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive" : "এখনো পাওনা"}: </span><b className="text-amber-300">{formatCurrency(receivableRemaining, digitMode)}</b></span>
+                </div>
+                <form onSubmit={handleRecvSubmit} data-testid="recv-form" className="space-y-4">
+                  <div className="form-group">
+                    <label>{uiLang === "en" ? "Name" : "নাম"}</label>
+                    <input
+                      ref={recvNameInputRef}
+                      maxLength={40}
+                      placeholder={uiLang === "en" ? "e.g. Masud Saheb" : "যেমন: মাসুদ সাহেব"}
+                      className="form-input"
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</label>
+                    <input
+                      ref={recvAmountInputRef}
+                      type="number"
+                      step="any"
+                      min="1"
+                      className="form-input text-lg font-bold text-amber-400"
+                    />
+                  </div>
+                  <button type="submit" className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
+                    {uiLang === "en" ? "+ Save" : "+ সেভ করুন"}
+                  </button>
+                </form>
               </div>
-              <form onSubmit={handleRecvSubmit} data-testid="recv-form" className="space-y-4">
-                <div className="form-group">
-                  <label>{uiLang === "en" ? "Name" : "নাম"}</label>
-                  <input
-                    ref={recvNameInputRef}
-                    maxLength={40}
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder={uiLang === "en" ? "e.g. Masud Saheb" : "যেমন: মাসুদ সাহেব"}
-                    className="form-input"
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="form-group">
-                  <label>{uiLang === "en" ? "Amount (৳)" : "টাকা (৳)"}</label>
-                  <input
-                    ref={recvAmountInputRef}
-                    type="number"
-                    step="any"
-                    min="1"
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    className="form-input text-lg font-bold text-amber-400"
-                  />
-                </div>
-                <button type="submit" disabled={userRole === "guest"} className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
-                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "+ Save" : "+ সেভ করুন"}
-                </button>
-              </form>
-            </div>
+            )}
 
             <div className="table-card">
               <div className="table-header">

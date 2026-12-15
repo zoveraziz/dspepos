@@ -249,8 +249,8 @@ describe("Daily Expense UI (real component)", () => {
         params: [old!.id, old!.description, old!.amount, "2020-01-01", "10:00:00", "ম্যানেজার", old!.created_at, old!.updated_at] },
     ]);
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
-    sessionStorage.setItem("dsp_session_role", "manager");
-    const root = await mount();
+    sessionStorage.setItem("dsp_session_role", "admin");
+    let root = await mount();
     const drawer = () => q('[data-testid="today-hand-cash-value"]')!.textContent || ""; // আজকের হ্যান্ড ক্যাশ (on the ক্যাশ সামারী page)
 
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
@@ -260,10 +260,15 @@ describe("Daily Expense UI (real component)", () => {
     // the tab section is called "শুরুর ক্যাশ" and has 2 options: 1 শুরুর ক্যাশ, 2 হ্যান্ড ক্যাশ
     expect(q('[data-testid="cash-box-tab"]')!.textContent).toContain("শুরুর ক্যাশ");
     expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain("হ্যান্ড ক্যাশ");
-    // opening cash 2000 (the cash that was in the drawer when the shop started using the app)
+    // opening cash 2000 (Admin sets it; Manager cannot set/delete it)
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "2000");
     await submit(q('[data-testid="opening-form"]')!);
     expect(q('[data-testid="opening-hand-cash-value"]')!.textContent).toContain(money(2000));
+    await act(async () => { root.unmount(); });
+
+    sessionStorage.setItem("dsp_session_role", "manager");
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     // set once: the form is gone, a manager cannot change it and only an admin gets the delete button
     expect(q('[data-testid="opening-form"]')).toBeNull();
     expect(q('[data-testid="opening-delete"]')).toBeNull();
@@ -332,7 +337,7 @@ describe("Daily Expense UI (real component)", () => {
     await dbManager.addSale(500, "ম্যানেজার", "করিম");
     await dbManager.addExpense("চা", 50);
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true }));
-    sessionStorage.setItem("dsp_session_role", "manager");
+    sessionStorage.setItem("dsp_session_role", "admin");
     let root = await mount();
     expect(document.querySelectorAll(".kpi-card").length).toBe(0);
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
@@ -453,14 +458,15 @@ describe("ক্যাশ সামারী page: শুরুর ক্যা�
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
-    sessionStorage.setItem("dsp_session_role", "manager");
+    // Admin enters opening cash and initial receivable; Manager sees only repayment button ("💵 টাকা পাইছি")
+    sessionStorage.setItem("dsp_session_role", "admin");
     let root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
 
-    // the cash in hand at the start (typed once)
+    // the cash in hand at the start (Admin-only)
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "100000");
     await submit(q('[data-testid="opening-form"]')!);
-    // Masud Saheb owes 50000
+    // Masud Saheb owes 50000 (Admin-only)
     const f = q('[data-testid="recv-form"]')!;
     const inputs = f.querySelectorAll<HTMLInputElement>("input");
     await setValue(inputs[0], "মাসুদ সাহেব");
@@ -468,6 +474,14 @@ describe("ক্যাশ সামারী page: শুরুর ক্যা�
     await submit(f);
     expect(q('[data-testid="opening-total"]')!.textContent).toContain(money(150000));
     expect(q('[data-testid="hand-cash-tab"]')!.textContent).toContain(money(100000)); // Masud's money is not in hand yet
+    await act(async () => { root.unmount(); });
+
+    // Switch to Manager: NO opening-form, NO recv-form, NO delete buttons; ONLY "💵 টাকা পাইছি" works
+    sessionStorage.setItem("dsp_session_role", "manager");
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="opening-form"]')).toBeNull();
+    expect(q('[data-testid="recv-form"]')).toBeNull();
     let heads = Array.from(document.querySelectorAll('[data-testid="recv-table"] th')).map((h) => (h.textContent || "").trim());
     expect(heads).toEqual(["তারিখ", "নাম", "টাকার পরিমাণ", "পরিশোধিত টাকার পরিমাণ", "অবশিষ্ট পাওনা", "অ্যাকশন"]);
     let row = document.querySelector<HTMLElement>("[data-recv-id]")!;
@@ -525,7 +539,7 @@ describe("দোকান শুরুর ক্যাশ = নগদ ক্য�
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
-    sessionStorage.setItem("dsp_session_role", "manager");
+    sessionStorage.setItem("dsp_session_role", "admin");
     const root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     const box = q('[data-testid="cash-box-tab"]')!;
@@ -919,11 +933,21 @@ describe("Manager RBAC: works in counter, expense, cash, purchase & due; zero-cl
     await submit(expForm);
     expect((await dbManager.getExpenseEntries()).some((e) => e.amount === 80 && e.description === "চা-নাস্তা")).toBe(true);
 
-    // 3. ক্যাশ সামারী (workable)
+    // Seed one receivable before testing Manager permissions in ক্যাশ সামারী
+    await dbManager.addReceivable("করিম উদ্দিন", 10000, "অ্যাডমিন");
+
+    // 3. ক্যাশ সামারী (upper section workable; lower দোকান শুরুর ক্যাশ allows ONLY 'টাকা পাইছি' for Manager — no opening-form / recv-form)
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="cash-move-form"]')).not.toBeNull();
     expect(q<HTMLInputElement>('[data-testid="cash-move-form"] input')!.disabled).toBe(false);
-    expect(q('[data-testid="opening-form"]')).not.toBeNull();
+    expect(q('[data-testid="opening-form"]')).toBeNull();
+    expect(q('[data-testid="recv-form"]')).toBeNull();
+    const recvPayBtn = q('[data-testid="recv-repay-btn"]');
+    expect(recvPayBtn).not.toBeNull();
+    await click(recvPayBtn!);
+    await setValue(q('[data-testid="repay-modal"] input')!, "2500");
+    await submit(q('[data-testid="repay-modal"] form')!);
+    expect(q('[data-testid="opening-hand-cash-value"]')!.textContent).toContain(money(2500));
 
     // 4. পণ্য ক্রয় (workable for Manager; deletes still Admin-only)
     await click(byText("button.tab-btn", "পণ্য ক্রয়")!);
