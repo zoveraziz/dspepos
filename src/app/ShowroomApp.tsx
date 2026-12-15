@@ -88,8 +88,8 @@ export default function ShowroomApp() {
   const t = translations[uiLang];
 
   // Store / Showroom Profile (Custom branding for multiple shops)
-  const [shopName, setShopName] = useState<string>("সব খাতা");
-  const [shopSubtitle, setShopSubtitle] = useState<string>("SobKhata");
+  const [shopName, setShopName] = useState<string>("ডিজিটাল সার্ভিস পয়েন্ট");
+  const [shopSubtitle, setShopSubtitle] = useState<string>("DSP ePOS");
   const [shopPhone, setShopPhone] = useState<string>("");
   const [profileSavedMsg, setProfileSavedMsg] = useState<boolean>(false);
   const [isPrefMenuOpen, setIsPrefMenuOpen] = useState<boolean>(false);
@@ -2876,8 +2876,8 @@ export default function ShowroomApp() {
       <header className="app-header">
         <div className="header-inner">
           <div className="header-brand">
-            <span className="brand-logo-wrap" title="সব খাতা — SobKhata">
-              <img src="/sobkhata-logo-mark.png" alt="SobKhata Logo" className="brand-logo-img" />
+            <span className="brand-logo-wrap" title="Digital Service Point — DSP ePOS">
+              <img src="/dsp-logo-mark.png" alt="DSP Logo" className="brand-logo-img" />
             </span>
             <div className="header-brand-text">
               <h1 className="header-brand-name">{shopName}</h1>
