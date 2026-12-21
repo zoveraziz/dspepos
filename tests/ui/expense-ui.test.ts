@@ -583,8 +583,9 @@ describe("Owner exact scenario: ওপেনিং 50000 + পাওনা উ�
     await setValue(inputs[1], "1000");
     await submit(q('[data-testid="cash-move-form"]')!);
 
-    // Before Karim pays: cash = 50000 + 1000 - 500 = 50500; handCash = 50500 - 1000 = 49500
-    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(50500));
+    // Before Karim pays: cash = 50000 + 1000 (receivable) + 1000 (sale) - 500 (exp) = 51500;
+    // handCash = 51500 - 1000 (unpaid recv) - 1000 (out) = 49500
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(51500));
     expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(49500));
 
     // Karim pays 1000 -> receivable box 0, opening box 51000, meta pill 1000, cash 51500, handCash 50500
@@ -670,7 +671,8 @@ describe("ওপেনিং নগদ ক্যাশ = শুরুর নগ�
     expect(calc).toContain(money(500000));
     expect(calc).toContain(money(50000));
     expect(q('[data-testid="receivable-cash-value"]')!.textContent).toContain(money(50000));
-    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(556700)); // 550000 + 7000 - 300
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(606700)); // 550000 + 50000 (recv) + 7000 - 300
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(556700)); // 606700 - 50000 (unpaid recv)
     await act(async () => { root.unmount(); });
 
     await dbManager.clearAllData(); // "নতুন করে শুরু": wipes all data including opening cash
@@ -694,8 +696,8 @@ describe("ক্যাশ সামারী counts পাওনা payments und
     sessionStorage.setItem("dsp_session_role", "manager");
     const root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
-    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(551500));
-    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(551500));
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(601500)); // 550000 + 50000 (unpaid recv) + 1500
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(551500)); // 601500 - 50000 (unpaid recv)
     expect(q('[data-testid="today-receivable-collected-value"]')!.textContent).toContain(money(50000));
     expect(q('[data-testid="today-hand-cash-calc"]')).toBeNull();
     expect(q('[data-testid="cash-move-totals"]')!.textContent).toContain(money(0)); // আজ ফেরত এসেছে stays 0

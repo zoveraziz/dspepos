@@ -449,6 +449,7 @@ export function dayCashSummary(opts: {
   salesPart: number;
   openingCash: number;
   receivableCollected: number;
+  receivableRemaining: number;
   expenses: number;
   out: number;
   returned: number;
@@ -473,14 +474,17 @@ export function dayCashSummary(opts: {
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   const baseOpening = d && openingEntry && openingEntry.date <= d ? openingEntry.amount : 0;
   const receivables = buildReceivables(opts.entries as unknown as CashRowLike[]);
+  const receivablesUpTo = d ? receivables.filter((r) => !r.date || r.date <= d) : [];
+  const receivableTotalUpTo = d ? round2(receivablesUpTo.reduce((s, r) => s + r.amount, 0)) : 0;
   const receivablePaidUpTo = d
     ? round2(
-        receivables.reduce(
+        receivablesUpTo.reduce(
           (s, r) => s + r.payments.filter((p) => p.date <= d).reduce((a, p) => a + p.amount, 0),
           0
         )
       )
     : 0;
+  const receivableRemaining = Math.max(0, round2(receivableTotalUpTo - receivablePaidUpTo));
   const receivableCollected = d
     ? round2(
         receivables.reduce(
@@ -491,11 +495,27 @@ export function dayCashSummary(opts: {
     : 0;
   const openingCash = round2(baseOpening + receivablePaidUpTo);
 
-  // আজকের ক্যাশ = ওপেনিং নগদ ক্যাশ (পাওনা উত্তোলনসহ) + আজকের বিক্রি − আজকের খরচ
-  // আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − বাকি বিক্রি + বাকি উত্তোলন − আজ বের হওয়া + আজ ফেরত এসেছে
-  const cash = computeHandCash({ openingCash, sales, creditSales: 0, collected: 0, expenses, out: 0, returned: 0 });
-  const handCash = computeHandCash({ openingCash: 0, sales: cash, creditSales, collected, expenses: 0, out, returned });
+  // আজকের ক্যাশ = ওপেনিং নগদ ক্যাশ + অবশিষ্ট পাওনা ক্যাশ + আজকের বিক্রি − আজকের খরচ
+  // আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − অবশিষ্ট পাওনা ক্যাশ − বাকি বিক্রি + বাকি উত্তোলন − আজ বের হওয়া + আজ ফেরত এসেছে
+  const cash = computeHandCash({
+    openingCash: round2(openingCash + receivableRemaining),
+    sales,
+    creditSales: 0,
+    collected: 0,
+    expenses,
+    out: 0,
+    returned: 0,
+  });
+  const handCash = computeHandCash({
+    openingCash: 0,
+    sales: cash,
+    creditSales: round2(creditSales + receivableRemaining),
+    collected,
+    expenses: 0,
+    out,
+    returned,
+  });
   const salesPart = round2(sales);
-  return { date: d, cash, handCash, salesPart, openingCash, receivableCollected, expenses, out, returned, creditSales, collected };
+  return { date: d, cash, handCash, salesPart, openingCash, receivableCollected, receivableRemaining, expenses, out, returned, creditSales, collected };
 }
 

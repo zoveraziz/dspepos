@@ -458,11 +458,13 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
       ],
       dueOn: true,
     });
-    // openingCash = 50000 + 9000 = 59000; cash = 59000 + 1500 - 100 = 60400
-    // handCash = 60400 - 200 (due) + 50 (collected) - 200 (out) + 50 (ret) = 60100
+    // openingCash = 50000 + 9000 = 59000; receivableRemaining = 10000 - 9000 = 1000
+    // cash = 59000 + 1000 + 1500 - 100 = 61400
+    // handCash = 61400 - 1000 (unpaid recv) - 200 (due) + 50 (collected) - 200 (out) + 50 (ret) = 60100
     expect(res.openingCash).toBe(59000);
     expect(res.receivableCollected).toBe(9000);
-    expect(res.cash).toBe(60400);
+    expect(res.receivableRemaining).toBe(1000);
+    expect(res.cash).toBe(61400);
     expect(res.handCash).toBe(60100);
     expect(res.creditSales).toBe(200);
     expect(res.collected).toBe(50);
@@ -539,5 +541,38 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
     });
     expect(r2.cash).toBe(80);
     expect(r2.handCash).toBe(120);
+  });
+
+  it("owner example: opening 250000 + receivable 100000 + sale 10000 -> cash 360000, handCash 260000; partial/full collection keeps cash 360000 and grows handCash", () => {
+    const base = [
+      { id: "OPN-1", description: "শুরুর ক্যাশ", amount: 250000, date: "2026-12-22", time: "09:00:00", created_at: "2026-12-22T09:00:00Z" },
+      { id: "RCV-1", description: "করিম [#1001]", amount: 100000, date: "2026-12-22", time: "09:05:00", created_at: "2026-12-22T09:05:00Z" },
+    ];
+    const s1 = dayCashSummary({ date: "2026-12-22", entries: base, salesByDate: [{ date: "2026-12-22", total: 10000 }], dues: [], dueOn: false });
+    expect([s1.openingCash, s1.receivableRemaining, s1.cash, s1.handCash]).toEqual([250000, 100000, 360000, 260000]);
+
+    // 40000 paid from receivable -> cash stays 360000, handCash becomes 300000, openingCash becomes 290000
+    const s2 = dayCashSummary({
+      date: "2026-12-22",
+      entries: [...base, { id: "RCP-1.1", description: "করিম", amount: 40000, date: "2026-12-22", time: "12:00:00", created_at: "2026-12-22T12:00:00Z" }],
+      salesByDate: [{ date: "2026-12-22", total: 10000 }],
+      dues: [],
+      dueOn: false,
+    });
+    expect([s2.openingCash, s2.receivableRemaining, s2.cash, s2.handCash]).toEqual([290000, 60000, 360000, 300000]);
+
+    // Remaining 60000 paid -> cash stays 360000, handCash becomes 360000, openingCash becomes 350000
+    const s3 = dayCashSummary({
+      date: "2026-12-22",
+      entries: [
+        ...base,
+        { id: "RCP-1.1", description: "করিম", amount: 40000, date: "2026-12-22", time: "12:00:00", created_at: "2026-12-22T12:00:00Z" },
+        { id: "RCP-1.2", description: "করিম", amount: 60000, date: "2026-12-22", time: "15:00:00", created_at: "2026-12-22T15:00:00Z" },
+      ],
+      salesByDate: [{ date: "2026-12-22", total: 10000 }],
+      dues: [],
+      dueOn: false,
+    });
+    expect([s3.openingCash, s3.receivableRemaining, s3.cash, s3.handCash]).toEqual([350000, 0, 360000, 360000]);
   });
 });
