@@ -110,13 +110,14 @@ describe("বাকি_খাতা server sync", () => {
     expect(rows()[1][2]).toBe("ক");
   });
 
-  it("'clear all data' on the server leaves বাকি_খাতা untouched", async () => {
+  it("'clear all data' on the server clears বাকি_খাতা rows while keeping headers & totals formulas", async () => {
     await syncDues(SHEET, [due("DUE-1", "ক", 100)], false);
     await batchSync(SHEET, [{ mutation_id: "s", record_id: "DSP-261211-S1", action: "INSERT", payload: { date: "2026-12-11", time: "10:00:00", type: "SALE", amount: 50, serial_no: 1 } }], "");
     const r = await clearAllData(SHEET, "7788");
     expect(r.ok).toBe(true);
     expect(fake._sheets.get(TABS.LOG)!.rows.length).toBe(1); // sales gone
-    expect(rows().length).toBe(2); // due kept
+    expect(rows().slice(1).filter((row) => row && row[10]).length).toBe(0); // due data rows gone
+    expect(rows()[0].slice(12, 18)).toEqual(["মোট বাকি (সব)", "=SUM(D:D)", "মোট পরিশোধিত", "=SUM(F:F)", "এখনো বাকি", "=SUM(G:G)"]);
   });
 
   it("round-trips 4-digit customer ID (code) and mobile phone in S:T while keeping A:K and M1:R1 totals intact", async () => {

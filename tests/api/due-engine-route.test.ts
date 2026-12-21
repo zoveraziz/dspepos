@@ -56,19 +56,21 @@ describe("sync engine ⇄ route ⇄ Sheet: বাকি খাতা", () => {
     expect(await syncEngine.triggerSync()).toBe(true);
     expect(dueTab().map((r) => [r[5], r[6]])).toEqual([[200, 300]]);
 
-    // full reset, then sync: due survives locally AND in the sheet
-    await dbManager.clearAllData();
-    expect(await syncEngine.triggerSync()).toBe(true);
-    expect((await dbManager.getDueEntries()).length).toBe(1);
-    expect(dueTab().length).toBe(1);
-
     // admin deletes the row in the Sheet → next sync (after the 20s pull window) drops it in the app
     const t = fake._sheets.get("বাকি_খাতা")!;
     t.rows.splice(1, 1);
     (syncEngine as any).lastDuePullAt = 0;
-    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: true })); // (in a real shop the Sheet's settings say ON)
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_due_ledger: true }));
     expect(await syncEngine.triggerSync()).toBe(true);
     expect((await dbManager.getDueEntries()).length).toBe(0);
+
+    // full reset wipes dues locally AND in the Sheet
+    await dbManager.addDue("রনি", 400, "ম্যানেজার", "");
+    expect(await syncEngine.triggerSync()).toBe(true);
+    expect(dueTab().length).toBe(1);
+    expect(await syncEngine.clearRemoteAndLocalData("7788")).toBe(true);
+    expect((await dbManager.getDueEntries()).length).toBe(0);
+    expect(dueTab().length).toBe(0);
   });
 
   it("on the Apps-Script (GAS) backend dues are never sent (they would be recorded as sales)", async () => {

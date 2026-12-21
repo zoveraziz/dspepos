@@ -566,9 +566,13 @@ class SyncEngine {
       // Remote clear confirmed (or no endpoint configured at all) -- now safe to clear local state.
       await dbManager.clearAllData();
       this.lastSyncTime = "";
+      this.lastDuePullAt = 0;
+      this.lastExpensePullAt = 0;
       if (typeof window !== "undefined") {
         localStorage.removeItem("madhuban_last_sync_time");
         localStorage.removeItem("dsp_opening_stock");
+        window.dispatchEvent(new CustomEvent("dsp-dues-updated"));
+        window.dispatchEvent(new CustomEvent("dsp-expenses-updated"));
       }
       this.emit("synced", "ডাটাবেজ ও গুগল শিট সম্পূর্ণ ফ্রেশ করা হয়েছে");
       return true;

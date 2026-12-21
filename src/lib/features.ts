@@ -20,7 +20,7 @@ export interface FeatureFlags {
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   purchase_tab: true,
   monthly_tab: true,
-  addon_due_ledger: false,
+  addon_due_ledger: true,
   addon_expense: true, // দৈনিক খরচ is now part of the core app: ON for every shop, no switch
   addon_multi_counter: false,
   counter_product_name: false,
@@ -42,16 +42,6 @@ export interface FeatureDefinition {
 
 export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
   {
-    key: "addon_due_ledger",
-    icon: "📒",
-    labelBn: "বাকি খাতা (অ্যাড-অন ১)",
-    labelEn: "Due Ledger (Add-on 1)",
-    descBn: "বাই-ডিফল্ট OFF — প্রিমিয়াম ক্লায়েন্টের জন্য ON রাখুন",
-    descEn: "Default OFF — turn ON for clients who unlock Due Ledger",
-    category: "addon",
-    defaultOn: false,
-  },
-  {
     key: "addon_multi_counter",
     icon: "🖥️",
     labelBn: "মাল্টি-কাউন্টার (অ্যাড-অন ৩)",
@@ -64,6 +54,16 @@ export const FEATURE_DEFINITIONS: FeatureDefinition[] = [
 ];
 
 export const COUNTER_OPTION_DEFINITIONS: FeatureDefinition[] = [
+  {
+    key: "addon_due_ledger",
+    icon: "📒",
+    labelBn: "বাকি খাতা",
+    labelEn: "Due Ledger",
+    descBn: "বাই-ডিফল্ট ON — অ্যাডমিন চাইলে বাকি খাতা চালু বা বন্ধ রাখতে পারবেন",
+    descEn: "Default ON — Admin can turn Due Ledger ON or OFF",
+    category: "core",
+    defaultOn: true,
+  },
   {
     key: "counter_product_name",
     icon: "🏷️",

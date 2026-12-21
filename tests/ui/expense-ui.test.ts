@@ -530,15 +530,6 @@ describe("ক্যাশ সামারী unified: ওপেনিং নগ�
     expect(document.querySelector("main .btn-table-danger")).toBeNull();
     await act(async () => { root.unmount(); });
 
-    // "সব ডাটা মুছে নতুন করে শুরু" does not touch it
-    await dbManager.clearAllData();
-    root = await mount();
-    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
-    expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(150000));
-    await click(q('[data-testid="cash-view-entries"]')!);
-    expect(document.querySelector("[data-recv-id]")).not.toBeNull();
-    await act(async () => { root.unmount(); });
-
     // an admin can delete the পাওনা entry (PIN), its payments go with it
     sessionStorage.setItem("dsp_session_role", "admin");
     root = await mount();
@@ -549,6 +540,14 @@ describe("ক্যাশ সামারী unified: ওপেনিং নগ�
     await submit(q(".modal-card form")!);
     expect(document.querySelector("[data-recv-id]")).toBeNull();
     expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("RCV-") || x.id.startsWith("RCP-")).length).toBe(0);
+    await act(async () => { root.unmount(); });
+
+    // "সব ডাটা মুছে নতুন করে শুরু" wipes opening cash & all data cleanly (opening form reappears, receivable box is 0)
+    await dbManager.clearAllData();
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="opening-form"]')).not.toBeNull();
+    expect(q('[data-testid="receivable-cash-value"]')!.textContent).toContain(money(0));
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
   });
@@ -674,10 +673,11 @@ describe("ওপেনিং নগদ ক্যাশ = শুরুর নগ�
     expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(556700)); // 550000 + 7000 - 300
     await act(async () => { root.unmount(); });
 
-    await dbManager.clearAllData(); // "নতুন করে শুরু": sales and expenses go, this stays
+    await dbManager.clearAllData(); // "নতুন করে শুরু": wipes all data including opening cash
     root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
-    expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(550000));
+    expect(q('[data-testid="opening-form"]')).not.toBeNull();
+    expect(q('[data-testid="receivable-cash-value"]')!.textContent).toContain(money(0));
     await act(async () => { root.unmount(); });
   });
 });
@@ -801,7 +801,7 @@ describe("স্টক ও সামারি হিসাব tab: unified 5-box
     expect(document.querySelector(".opening-stock-card")).toBeNull();
     const grid = q('[data-testid="monthly-kpi-grid"]')!;
     const cards = Array.from(grid.querySelectorAll(".monthly-kpi-card"));
-    expect(cards.length).toBe(5);
+    expect(cards.length).toBe(6); // includes বাকি খাতা card now that addon_due_ledger defaults to ON
     expect(cards[0].textContent).toContain("মাস শুরুর স্টক");
     expect(cards[0].querySelector(".opening-stock-input")).not.toBeNull();
     expect(cards[1].textContent).toContain("মাসের সর্বমোট পণ্য ক্রয়");
@@ -868,7 +868,7 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
 
     const overviewGrid = q('[data-testid="cash-daily-overview-boxes"]')!;
-    expect(overviewGrid.querySelectorAll(".kpi-card").length).toBe(3);
+    expect(overviewGrid.querySelectorAll(".kpi-card").length).toBe(4); // includes আজকের বাকি বিক্রি (addon_due_ledger defaults to ON)
 
     const grid = q('[data-testid="today-cash-boxes"]')!;
     expect(grid.querySelectorAll(".kpi-card").length).toBe(4);

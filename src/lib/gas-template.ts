@@ -481,6 +481,21 @@ function doPost(e) {
         summarySheet.getRange(2, 1, currentSummaryLastRow - 1, maxSumCols).clearContent();
       }
 
+      var extraTabsToClear = [
+        { name: "বাকি_খাতা", cols: 20 },
+        { name: "খরচ_খাতা", cols: 8 },
+        { name: "ক্যাশ_সামারী", cols: 8 }
+      ];
+      for (var et = 0; et < extraTabsToClear.length; et++) {
+        var extraSheet = ss.getSheetByName(extraTabsToClear[et].name);
+        if (extraSheet) {
+          var extraLastRow = extraSheet.getLastRow();
+          if (extraLastRow > 1) {
+            extraSheet.getRange(2, 1, extraLastRow - 1, extraTabsToClear[et].cols).clearContent();
+          }
+        }
+      }
+
       return ContentService.createTextOutput(
         JSON.stringify({
           success: true,

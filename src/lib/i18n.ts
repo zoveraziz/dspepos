@@ -188,7 +188,7 @@ export const translations = {
     forceUpdateBtn: "ক্যাশ ক্লিয়ার ও আপডেট",
     syncCard4Title: "সিস্টেম ফ্রেশ রিসেট (নতুন করে শুরু)",
     syncCard4Badge: "বিপদজনক অঞ্চল",
-    syncCard4Desc: "সমস্ত বিক্রি ও ক্রয়ের হিসাব গুগল শিট এবং লোকাল ডাটাবেজ থেকে মুছে কাস্টমার সিরিয়াল ও স্টক হিসাব #১ থেকে নতুনভাবে শুরু করতে নিচের বাটনে চাপ দিন।",
+    syncCard4Desc: "সমস্ত বিক্রি, পণ্য ক্রয়, দৈনিক খরচ, বাকি খাতা, ক্যাশ সামারী (ওপেনিং ক্যাশ, পাওনা, বের হওয়া টাকা), শুরুর স্টক ও গুগল শিটের সব ডাটা মুছে #১ থেকে নতুনভাবে শুরু করতে নিচের বাটনে চাপ দিন। (দোকানের নাম, পাসওয়ার্ড ও সেটিংস সুরক্ষিত থাকবে)",
     resetBtn: "⚠️ সমস্ত ডাটা মুছে নতুন করে শুরু করুন",
 
     // Proprietor & Support
@@ -324,7 +324,7 @@ export const translations = {
     forceUpdateBtn: "Clear Cache & Update",
     syncCard4Title: "System Fresh Reset (Start Fresh)",
     syncCard4Badge: "Danger Zone",
-    syncCard4Desc: "Wipe all sales and purchases from Google Sheets and local storage to start serial numbers and stock fresh from #1.",
+    syncCard4Desc: "Wipe all sales, purchases, expenses, Due Ledger, Cash Summary (opening cash, receivables, cash out), opening stock, and Google Sheet data to start completely fresh from #1. (Shop info, passwords & settings stay safe)",
     resetBtn: "⚠️ Wipe All Data & Start Fresh",
 
     // Proprietor & Support

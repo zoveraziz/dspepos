@@ -144,16 +144,8 @@ describe("ক্যাশ সামারী: cash-out + repayments through the 
     expect(rows.find((r) => r[7] === "শুরুর পাওনা")![2]).toBe("মাসুদ সাহেব [#1001]");
     expect(tab().length).toBe(0);
 
-    // "সব ডাটা মুছে নতুন করে শুরু": sales / expenses go, the cash summary stays (app AND Sheet)
-    await dbManager.addExpense("ভাড়া", 100);
-    await syncEngine.triggerSync();
-    expect(tab().length).toBe(1);
-    expect(await syncEngine.clearRemoteAndLocalData("7788")).toBe(true);
-    expect(tab().length).toBe(0);
-    expect(cashTab().length).toBe(4);
-    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-") || x.id.startsWith("RCV-") || x.id.startsWith("RCP-")).length).toBe(4);
-
-    await dbManager.clearEverything(); // a brand-new phone
+    // a brand-new phone reads the synced ক্যাশ_সামারী back from the Sheet BEFORE full reset
+    await dbManager.clearEverything();
     (syncEngine as any).lastExpensePullAt = 0;
     await syncEngine.triggerSync();
     const { handCashFromData, buildReceivables } = await import("@/lib/expense");
@@ -162,6 +154,15 @@ describe("ক্যাশ সামারী: cash-out + repayments through the 
     expect([r.openingCash, r.receivableTotal, r.receivableRemaining, r.totalOpening]).toEqual([100000, 50000, 0, 150000]);
     expect(r.handCash).toBe(150000); // 100000 in hand + 50000 Masud paid back
     expect(buildReceivables(all)[0].payments.length).toBe(2);
+
+    // "সব ডাটা মুছে নতুন করে শুরু": wipes sales, expenses AND ক্যাশ_সামারী (app AND Sheet)
+    await dbManager.addExpense("ভাড়া", 100);
+    await syncEngine.triggerSync();
+    expect(tab().length).toBe(1);
+    expect(await syncEngine.clearRemoteAndLocalData("7788")).toBe(true);
+    expect(tab().length).toBe(0);
+    expect(cashTab().length).toBe(0);
+    expect((await dbManager.getExpenseEntries()).length).toBe(0);
   });
 });
 

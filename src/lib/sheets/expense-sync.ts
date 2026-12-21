@@ -367,11 +367,16 @@ async function applyMutations(
   }
 }
 
-// "Clear all data" empties the খরচ_খাতা rows (expenses, opening stock) — the day-to-day accounts.
-// ক্যাশ_সামারী is permanent and is NOT touched. A shop that never used the add-on has no tab: nothing to do.
+// "Clear all data" empties BOTH খরচ_খাতা (expenses, opening stock) AND ক্যাশ_সামারী
+// (opening cash, receivables, cash out/return) while preserving headers & J1:O2 totals formulas.
 export async function clearExpenseRows(sheetId: string): Promise<void> {
   const sheets = await getSheetsClient();
   const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
-  if (!(meta.data.sheets || []).some((s) => s.properties?.title === TABS.EXPENSE)) return;
-  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: EXPENSE_SPEC.range });
+  const titles = new Set((meta.data.sheets || []).map((s) => s.properties?.title || ""));
+  if (titles.has(TABS.EXPENSE)) {
+    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: EXPENSE_SPEC.range });
+  }
+  if (titles.has(TABS.CASH)) {
+    await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: CASH_SPEC.range });
+  }
 }

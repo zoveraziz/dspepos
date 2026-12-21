@@ -197,16 +197,16 @@ describe("খরচ_খাতা server sync", () => {
     expect(fake._sheets.has(TABS.EXPENSE)).toBe(true);
   });
 
-  it("'clear all data' empties খরচ_খাতা but NEVER ক্যাশ_সামারী (permanent)", async () => {
+  it("'clear all data' empties both খরচ_খাতা and ক্যাশ_সামারী while keeping headers & formulas", async () => {
     await syncExpenses(SHEET, [exp("EXP-1", "ভাড়া", 5000), exp("OPN-1", "শুরুর ক্যাশ", 100000), exp("RCV-1", "মাসুদ সাহেব", 50000), exp("OUT-1", "মালিক", 300)], false);
     const auth = (await import("@/lib/sheets/settings")).readAuthConfig;
     expect((await clearAllData(SHEET, (await auth(SHEET)).adminPin)).ok).toBe(true);
     expect(rows().slice(1).filter((r) => r[6]).length).toBe(0);
-    const cash = fake._sheets.get(TABS.CASH)!.rows.slice(1).filter((r) => r[6]);
-    expect(cash.map((r) => r[6]).sort()).toEqual(["OPN-1", "OUT-1", "RCV-1"]);
-    // a pull still returns them (union of both tabs)
+    const cash = fake._sheets.get(TABS.CASH)!.rows;
+    expect(cash.slice(1).filter((r) => r[6]).length).toBe(0);
+    expect(cash[1][9]).toBe('=SUMIF(H:H,"ড্রয়ারের বাইরে",D:D)'); // row 2 formulas survive
     const snap = await syncExpenses(SHEET, [], true);
-    expect(snap!.map((x) => x.id).sort()).toEqual(["OPN-1", "OUT-1", "RCV-1"]);
+    expect(snap!.length).toBe(0);
   });
 
   it("clear-all on a shop with no expense tab does not create or break anything", async () => {

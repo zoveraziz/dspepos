@@ -89,21 +89,6 @@ describe("Due Ledger — 5 customers end to end", () => {
     expect(dueRow("নাসরিন").slice(5, 7)).toEqual([1999.5, 0.5]);
     expect(String(dueRow("রহিম")[7])).toMatch(/200@.*\|.*400@/);
 
-    // ===== FULL RESET (app + server) =====
-    expect((await clearAllData(SHEET, "7788")).ok).toBe(true);
-    await dbManager.clearAllData();
-    await syncNow();
-    expect((await dbManager.getTodaySales()).length).toBe(0);
-    expect(fake._sheets.get(TABS.LOG)!.rows.length).toBe(1); // sales sheet: header only
-    expect(dueRows().length).toBe(5); // dues untouched in the Sheet …
-    const dues = await dbManager.getDueEntries();
-    expect(dues.length).toBe(5); // … and in the app
-    expect(dues.find((d) => d.name === "রহিম")!.payments.length).toBe(2);
-    // and they stay usable after the reset: Jabbar pays 250 now
-    expect(await dbManager.addDuePayment(D(jabbar), 250)).not.toBeNull();
-    await syncNow();
-    expect(dueRow("জব্বার").slice(5, 7)).toEqual([250, 500]);
-
     // ===== admin deletes ONE due inside the app =====
     await dbManager.deleteDue(D(karim));
     await syncNow();
@@ -116,15 +101,29 @@ describe("Due Ledger — 5 customers end to end", () => {
     await syncNow();
     expect((await dbManager.getDueEntries()).map((d) => d.name).sort()).toEqual(["জব্বার", "রহিম", "সালমা বেগম"].sort());
 
-    // totals the app shows
+    // totals the app shows (before full reset)
     const all = await dbManager.getDueEntries();
-    expect(all.reduce((s, d) => s + remainingOf(d.amount, d.payments), 0)).toBe(600 + 200 + 500);
-    expect(all.reduce((s, d) => s + paidTotal(d.payments), 0)).toBe(600 + 100 + 250);
+    expect(all.reduce((s, d) => s + remainingOf(d.amount, d.payments), 0)).toBe(600 + 200 + 750);
+    expect(all.reduce((s, d) => s + paidTotal(d.payments), 0)).toBe(600 + 100 + 0);
 
     // a second sync with nothing new changes nothing
     const before = JSON.stringify(dueRows().map((r) => r.slice(0, 9)));
     await syncNow();
     expect(JSON.stringify(dueRows().map((r) => r.slice(0, 9)))).toBe(before);
+
+    // ===== FULL RESET (app + server): wipes BOTH sales and dues =====
+    expect((await clearAllData(SHEET, "7788")).ok).toBe(true);
+    await dbManager.clearAllData();
+    await syncNow();
+    expect((await dbManager.getTodaySales()).length).toBe(0);
+    expect(fake._sheets.get(TABS.LOG)!.rows.length).toBe(1); // sales sheet: header only
+    expect(dueRows().length).toBe(0); // dues wiped in the Sheet
+    expect((await dbManager.getDueEntries()).length).toBe(0); // dues wiped in the app
+    // fresh dues can be added cleanly after reset
+    const freshSale = await dbManager.addSale(300, "ম্যানেজার", "নতুন বাকি");
+    expect(await dbManager.addDuePayment(D(freshSale), 100)).not.toBeNull();
+    await syncNow();
+    expect(dueRow("নতুন বাকি").slice(5, 7)).toEqual([100, 200]);
   });
 
   it("two devices paying the same due at the same time — both payments survive", async () => {

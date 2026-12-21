@@ -79,6 +79,21 @@ describe("homepage & Cash Summary 2-row cards", () => {
   });
 
   it("unified header menu (2 themes + role login/logout) & 3 primary tabs + 'আরও' dropdown work seamlessly", async () => {
+    // Default (addon_due_ledger ON): 4 front direct tabs (Counter, Expense, Purchase, Due Ledger) + 'আরও'
+    localStorage.removeItem("dsp_feature_flags");
+    sessionStorage.setItem("dsp_session_role", "admin");
+    const rootDefault = await mount();
+    const defaultDirectTabs = Array.from(document.querySelectorAll(".tab-nav-inner > button.tab-btn"));
+    expect(defaultDirectTabs.length).toBe(4);
+    expect(defaultDirectTabs[3].textContent).toContain("বাকি খাতা");
+    const defaultMoreMenu = document.querySelector('[data-testid="nav-more-menu"]')!;
+    expect(defaultMoreMenu.textContent).not.toContain("বাকি খাতা");
+    // Due Ledger switch lives inside Admin Options card
+    await click(byText('[data-testid="nav-more-menu"] button.tab-btn', "সিঙ্ক")!);
+    expect(document.querySelector('[data-testid="counter-options-card"] [data-testid="toggle-addon-due-ledger"]')).not.toBeNull();
+    await act(async () => { rootDefault.unmount(); });
+
+    // When Due Ledger is toggled OFF: 3 direct primary tabs (Counter, Expense, Purchase) + nav-more-btn dropdown trigger
     localStorage.setItem("dsp_epos_theme", "obsidian"); // legacy theme migrates cleanly to dark
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ purchase_tab: true, monthly_tab: true, addon_due_ledger: false }));
     sessionStorage.setItem("dsp_session_role", "manager");
@@ -86,7 +101,6 @@ describe("homepage & Cash Summary 2-row cards", () => {
     const root = await mount();
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
 
-    // Nav bar has 3 direct primary tabs (Counter, Expense, Purchase) + nav-more-btn dropdown trigger
     const directTabs = Array.from(document.querySelectorAll(".tab-nav-inner > button.tab-btn"));
     expect(directTabs.length).toBe(3);
     expect(directTabs[0].textContent).toContain("সেলস কাউন্টার");

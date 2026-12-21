@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeFeatureFlags, DEFAULT_FEATURE_FLAGS, FEATURE_DEFINITIONS } from "@/lib/features";
+import { normalizeFeatureFlags, DEFAULT_FEATURE_FLAGS, FEATURE_DEFINITIONS, COUNTER_OPTION_DEFINITIONS } from "@/lib/features";
 
 describe("normalizeFeatureFlags", () => {
   it("returns defaults when given nothing", () => {
@@ -36,9 +36,16 @@ describe("normalizeFeatureFlags", () => {
     expect(normalizeFeatureFlags({ addon_due_ledger: "বন্ধ" }).addon_due_ledger).toBe(false);
   });
 
+  it("addon_due_ledger defaults to ON and lives in Admin options (not Super Admin)", () => {
+    expect(DEFAULT_FEATURE_FLAGS.addon_due_ledger).toBe(true);
+    expect(COUNTER_OPTION_DEFINITIONS.map((f) => f.key)).toContain("addon_due_ledger");
+    expect(FEATURE_DEFINITIONS.map((f) => f.key)).not.toContain("addon_due_ledger");
+  });
+
   it("ignores unrecognized string values rather than corrupting the flag", () => {
-    const result = normalizeFeatureFlags({ addon_due_ledger: "maybe" });
-    expect(result.addon_due_ledger).toBe(false); // falls back to default, not clobbered to a bad value
+    const result = normalizeFeatureFlags({ addon_due_ledger: "maybe", addon_multi_counter: "maybe" });
+    expect(result.addon_due_ledger).toBe(true); // falls back to default (ON)
+    expect(result.addon_multi_counter).toBe(false); // falls back to default (OFF)
   });
 
   it("preserves unknown add-on keys for forward compatibility", () => {

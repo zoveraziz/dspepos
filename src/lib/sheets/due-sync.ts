@@ -313,3 +313,11 @@ export async function syncDues(
   if (!wantSnapshot) return null;
   return (await readDueRows(sheetId)).map((r) => r.record);
 }
+
+// "Clear all data" empties all বাকি_খাতা data rows (A2:T) while preserving Row 1 headers & totals formulas.
+export async function clearDueRows(sheetId: string): Promise<void> {
+  const sheets = await getSheetsClient();
+  const meta = await sheets.spreadsheets.get({ spreadsheetId: sheetId });
+  if (!(meta.data.sheets || []).some((s) => s.properties?.title === TABS.DUE)) return;
+  await sheets.spreadsheets.values.clear({ spreadsheetId: sheetId, range: RANGE });
+}

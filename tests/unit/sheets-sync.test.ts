@@ -296,7 +296,7 @@ describe("Feature flags round-trip through the Settings tab", () => {
     const flags = await readFeatureFlags(SHEET_ID);
     expect(flags.purchase_tab).toBe(true);
     expect(flags.monthly_tab).toBe(true);
-    expect(flags.addon_due_ledger).toBe(false);
+    expect(flags.addon_due_ledger).toBe(true);
   });
 });
 

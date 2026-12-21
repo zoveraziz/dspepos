@@ -2997,8 +2997,8 @@ export default function ShowroomApp() {
     setPendingDeleteAction({
       type: "clear_all",
       summary: uiLang === "en"
-        ? "ALL sales, purchases, expenses & Google Sheet data (Full System Reset). The Due Ledger and the Cash Summary (opening cash, receivables, cash taken out) are kept."
-        : "সমস্ত বিক্রি, পণ্য ক্রয়, খরচ ও গুগল শিটের ডাটা (সিস্টেম ফ্রেশ রিসেট)। বাকি খাতা ও ক্যাশ সামারী (শুরুর ক্যাশ, পাওনা, বের হওয়া টাকা) মুছবে না — সুরক্ষিত থাকবে।",
+        ? "ALL sales, purchases, expenses, Due Ledger, Cash Summary (opening cash, receivables, cash out), opening stock & Google Sheet data will be permanently deleted. (Shop info, passwords & settings stay safe.)"
+        : "সমস্ত বিক্রি, পণ্য ক্রয়, দৈনিক খরচ, বাকি খাতা, ক্যাশ সামারী (ওপেনিং ক্যাশ, পাওনা, বের হওয়া টাকা), শুরুর স্টক ও গুগল শিটের সব ডাটা স্থায়ীভাবে মুছে যাবে। (দোকানের নাম, পাসওয়ার্ড ও সেটিংস সুরক্ষিত থাকবে।)",
     });
   };
 
@@ -3424,7 +3424,6 @@ export default function ShowroomApp() {
           cash: { icon: "👛", labelBn: "ক্যাশ", labelEn: "Cash" },
           monthly: { icon: "📊", labelBn: t.tabMonthlyShort, labelEn: t.tabMonthlyShort },
           sync: { icon: "⚙️", labelBn: t.tabSyncShort, labelEn: t.tabSyncShort },
-          due: { icon: "📒", labelBn: "বাকি", labelEn: "Due" },
         };
         const activeSec = secondaryMeta[activeTab];
         const isSecondaryTab = Boolean(activeSec);
@@ -3460,6 +3459,17 @@ export default function ShowroomApp() {
                   <span className="tab-icon">📦</span>
                   <span className="desktop-only">{t.tabPurchase}</span>
                   <span className="mobile-only">{t.tabPurchaseShort}</span>
+                </button>
+              )}
+              {featureFlags.addon_due_ledger && (
+                <button
+                  type="button"
+                  onClick={() => handleTabClick("due")}
+                  className={`tab-btn ${activeTab === "due" ? "tab-btn-active" : ""}`}
+                >
+                  <span className="tab-icon">📒</span>
+                  <span className="desktop-only">{uiLang === "en" ? "Due Ledger" : "বাকি খাতা"}</span>
+                  <span className="mobile-only">{uiLang === "en" ? "Due" : "বাকি"}</span>
                 </button>
               )}
 
@@ -3505,16 +3515,6 @@ export default function ShowroomApp() {
                       <span className="tab-icon">📊</span>
                       <span>{t.tabMonthly}</span>
                       {userRole === "guest" && <span className="tab-lock-icon">🔒</span>}
-                    </button>
-                  )}
-                  {featureFlags.addon_due_ledger && (
-                    <button
-                      type="button"
-                      onClick={() => handleTabClick("due")}
-                      className={`tab-btn tab-more-item ${activeTab === "due" ? "tab-btn-active" : ""}`}
-                    >
-                      <span className="tab-icon">📒</span>
-                      <span>{uiLang === "en" ? "Due Ledger" : "বাকি খাতা"}</span>
                     </button>
                   )}
                   <button
@@ -5675,12 +5675,12 @@ export default function ShowroomApp() {
                   </div>
                   <div>
                     <h3 className="sync-card-title" style={{ color: "#34d399" }}>
-                      {uiLang === "en" ? "Sales Counter Options (Admin Control)" : "সেল কাউন্টার অপশন কন্ট্রোল (অ্যাডমিন)"}
+                      {uiLang === "en" ? "Admin Options Control (Due Ledger & Counter)" : "অ্যাডমিন অপশন কন্ট্রোল (বাকি খাতা ও কাউন্টার)"}
                     </h3>
                     <p className="sync-card-desc">
                       {uiLang === "en"
-                        ? "Turn Product Name and Cost Price ON/OFF for Manager & Counter. Profit is always visible to Admin only."
-                        : "প্রয়োজন অনুযায়ী কাউন্টারে পণ্যের নাম ও ক্রয়মূল্য চালু/বন্ধ করুন। লাভের হিসাব শুধু অ্যাডমিন দেখতে পারবেন।"}
+                        ? "Turn Due Ledger, Product Name, Cost Price, Itemized Purchase & Opening Stock ON/OFF. Profit is always visible to Admin only."
+                        : "প্রয়োজন অনুযায়ী বাকি খাতা এবং কাউন্টার/ক্রয়/স্টক অপশনগুলো চালু বা বন্ধ করুন। লাভের হিসাব শুধু অ্যাডমিন দেখতে পারবেন।"}
                     </p>
                   </div>
                 </div>

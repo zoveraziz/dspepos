@@ -1630,46 +1630,51 @@ class DatabaseManager {
   }
 
   async clearAllData(): Promise<void> {
-    return this.serialize(() => this._clearAllDataUnsafe());
+    return this.serialize(() => this._clearAllDataUnsafe(false));
   }
 
-  // Wipes literally everything, including the permanent ক্যাশ সামারী records (opening cash, পাওনা,
-  // cash taken out / back). Not reachable from the app's UI; used by tests and by a full device reset.
+  // Wipes literally everything, including transactions, due_entries, expense_entries (expenses,
+  // opening stock, opening cash, receivables, cash out/return), and sync_outbox.
   async clearEverything(): Promise<void> {
     return this.serialize(() => this._clearAllDataUnsafe(false));
   }
 
-  private async _clearAllDataUnsafe(keepCashSummary: boolean = true): Promise<void> {
+  private async _clearAllDataUnsafe(keepCashSummary: boolean = false): Promise<void> {
     await this.init();
     if (!this.isFallbackMode && this.worker && this.dbId) {
-      // বাকি খাতা and ক্যাশ সামারী (opening cash, পাওনা, cash taken out / back) are deliberately NOT
-      // cleared: their rows and their pending sync mutations stay.
       await this.post("exec", {
         sql: keepCashSummary
           ? `DELETE FROM transactions; DELETE FROM expense_entries WHERE NOT (${keepCashSummarySql("id")}); DELETE FROM sync_outbox WHERE payload NOT LIKE '%"kind":"DUE"%' AND NOT (${keepCashSummarySql("record_id")});`
-          : `DELETE FROM transactions; DELETE FROM expense_entries; DELETE FROM sync_outbox WHERE payload NOT LIKE '%"kind":"DUE"%';`,
+          : `DELETE FROM transactions; DELETE FROM due_entries; DELETE FROM expense_entries; DELETE FROM sync_outbox;`,
       });
     }
     if (this.idb) {
       await new Promise<void>((resolve, reject) => {
-        const tx = this.idb!.transaction(["transactions", "sync_outbox", "expense_entries"], "readwrite");
+        const tx = this.idb!.transaction(["transactions", "due_entries", "sync_outbox", "expense_entries"], "readwrite");
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.objectStore("transactions").clear();
-        const ee = tx.objectStore("expense_entries");
-        const eReq = ee.getAll();
-        eReq.onsuccess = () => {
-          for (const x of eReq.result as any[]) if (!keepCashSummary || !isCashSummaryId(x.id)) ee.delete(x.id);
-        };
-        const ob = tx.objectStore("sync_outbox");
-        const req = ob.getAll();
-        req.onsuccess = () => {
-          for (const m of req.result as any[]) if (!this.idbIsDueOutbox(m) && !(keepCashSummary && isCashSummaryId(m.record_id))) ob.delete(m.mutation_id);
-        };
+        if (!keepCashSummary) {
+          tx.objectStore("due_entries").clear();
+          tx.objectStore("expense_entries").clear();
+          tx.objectStore("sync_outbox").clear();
+        } else {
+          const ee = tx.objectStore("expense_entries");
+          const eReq = ee.getAll();
+          eReq.onsuccess = () => {
+            for (const x of eReq.result as any[]) if (!isCashSummaryId(x.id)) ee.delete(x.id);
+          };
+          const ob = tx.objectStore("sync_outbox");
+          const req = ob.getAll();
+          req.onsuccess = () => {
+            for (const m of req.result as any[]) if (!this.idbIsDueOutbox(m) && !isCashSummaryId(m.record_id)) ob.delete(m.mutation_id);
+          };
+        }
       });
     }
     if (typeof localStorage !== "undefined") {
       localStorage.removeItem("madhuban_last_sync_time");
+      localStorage.removeItem("dsp_opening_stock");
     }
   }
 

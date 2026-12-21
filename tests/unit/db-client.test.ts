@@ -330,15 +330,18 @@ describe("Due Ledger (local DB)", () => {
     expect((await dbManager.getDueEntries()).length).toBe(1);
   });
 
-  it("'clear all data' wipes sales but KEEPS dues and their pending sync", async () => {
+  it("'clear all data' wipes sales, dues, expenses, cash summary, and all pending outbox mutations", async () => {
     await dbManager.addSale(100); // ordinary sale
-    const sale = await dbManager.addSale(500, "ম্যানেজার", "জব্বার");
+    await dbManager.addSale(500, "ম্যানেজার", "জব্বার");
+    await dbManager.addExpense("চা", 50);
+    await dbManager.setOpeningCash(1000);
+    await dbManager.addReceivable("করিম", 200);
+    await dbManager.addLoanOut("বাদশা", "", 300);
     await dbManager.clearAllData();
     expect((await dbManager.getTodaySales()).length).toBe(0);
-    expect((await dbManager.getDueEntries()).length).toBe(1);
-    const pending = await dbManager.getPendingMutations(100);
-    expect(pending.some((m) => m.record_id === `DUE-${sale.id}`)).toBe(true); // due still queued
-    expect(pending.some((m) => m.record_id === sale.id)).toBe(false); // sale's gone
+    expect((await dbManager.getDueEntries()).length).toBe(0);
+    expect((await dbManager.getExpenseEntries()).length).toBe(0);
+    expect((await dbManager.getPendingMutations(100)).length).toBe(0);
   });
 
   it("admin delete removes only that due and queues a DELETE", async () => {
