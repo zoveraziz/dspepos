@@ -490,3 +490,43 @@ describe("Due Ledger (local DB)", () => {
     expect(curRow.opening_stock_cost).toBe(4200);
   });
 });
+
+describe("Cash Summary person IDs & FIFO lump-sum repayments (local DB)", () => {
+  beforeEach(async () => {
+    await dbManager.init();
+    await dbManager.clearEverything();
+  });
+
+  it("assigns sequential 4-digit IDs, reuses IDs for repeat names, and allocates OUT & RCV payments FIFO", async () => {
+    const o1 = (await dbManager.addLoanOut("মোহাম্মদ আলী বাদশা", "", 5000))!;
+    const o2 = (await dbManager.addLoanOut("মোহাম্মদ আলী বাদশা", "", 10000))!;
+    const o3 = (await dbManager.addLoanOut("রহিম", "", 3000))!;
+    expect(o1.description).toContain("[#1001]");
+    expect(o2.description).toContain("[#1001]");
+    expect(o3.description).toContain("[#1002]");
+
+    // Overpayment rejected
+    expect(await dbManager.addPersonLoanRepayment([o1.id, o2.id], 15001)).toBeNull();
+
+    // Lump-sum 7000 settles o1 (5000) completely and puts 2000 on o2
+    const pays = (await dbManager.addPersonLoanRepayment([o1.id, o2.id], 7000))!;
+    expect(pays.length).toBe(2);
+    expect(pays[0].id.startsWith(`RET-${o1.id.slice(4)}.`)).toBe(true);
+    expect(pays[0].amount).toBe(5000);
+    expect(pays[1].id.startsWith(`RET-${o2.id.slice(4)}.`)).toBe(true);
+    expect(pays[1].amount).toBe(2000);
+
+    // Receivable namespace starts independently at #1001
+    const r1 = (await dbManager.addReceivable("করিম উদ্দিন", 4000))!;
+    const r2 = (await dbManager.addReceivable("করিম উদ্দিন", 6000))!;
+    expect(r1.description).toContain("[#1001]");
+    expect(r2.description).toContain("[#1001]");
+    expect(await dbManager.addPersonReceivablePayment([r1.id, r2.id], 10001)).toBeNull();
+    const rPays = (await dbManager.addPersonReceivablePayment([r1.id, r2.id], 5500))!;
+    expect(rPays.length).toBe(2);
+    expect(rPays[0].id.startsWith(`RCP-${r1.id.slice(4)}.`)).toBe(true);
+    expect(rPays[0].amount).toBe(4000);
+    expect(rPays[1].id.startsWith(`RCP-${r2.id.slice(4)}.`)).toBe(true);
+    expect(rPays[1].amount).toBe(1500);
+  });
+});

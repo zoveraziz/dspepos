@@ -42,7 +42,7 @@ import {
   toEnglishDigits,
 } from "@/lib/i18n";
 import { escapeHtml } from "@/lib/sanitize";
-import { cleanExpenseText, handCashFromData, entryKind, buildLoans, buildReceivables, previousDateString, dayCashSummary } from "@/lib/expense";
+import { cleanExpenseText, handCashFromData, entryKind, buildLoans, buildReceivables, buildCashPeople, CashPersonSummary, previousDateString, dayCashSummary } from "@/lib/expense";
 import { cleanDueName, cleanDuePhone, displayDueCode, buildDueCustomers, formatCustomerStatementText, DueCustomerSummary, dueNameFromNote, isDueNote, paidTotal, remainingOf, normalizePaymentAt } from "@/lib/due-ledger";
 
 interface ToastItem {
@@ -155,6 +155,15 @@ export default function ShowroomApp() {
   const repayAmountInputRef = useRef<HTMLInputElement>(null);
   const outNameInputRef = useRef<HTMLInputElement>(null);
   const [cashEntryType, setCashEntryType] = useState<"out" | "receivable">("out");
+  const [cashViewMode, setCashViewMode] = useState<"out" | "receivable" | "entries">("out");
+  const [cashSearchQuery, setCashSearchQuery] = useState("");
+  const [cashNameQuery, setCashNameQuery] = useState("");
+  const [selectedCashPersonCode, setSelectedCashPersonCode] = useState("");
+  const [showCashSuggestions, setShowCashSuggestions] = useState(false);
+  const [activeCashPerson, setActiveCashPerson] = useState<{ kind: "out" | "receivable"; code: string } | null>(null);
+  const [cashPersonPayAmount, setCashPersonPayAmount] = useState("");
+  const [cashPersonPaySaving, setCashPersonPaySaving] = useState(false);
+  const prevCashPersonRemRef = useRef<number | null>(null);
   const openingInputRef = useRef<HTMLInputElement>(null);
   const isSavingCashRef = useRef(false);
   // Payment-received slip (opens when the manager taps "বাকি পাইলাম" / "রসিদ")
@@ -566,6 +575,12 @@ export default function ShowroomApp() {
     setEditingSaleMeta(null);
     setDueSlipId(null);
     setActiveDueCustomerCode(null);
+    setActiveCashPerson(null);
+    setCashPersonPayAmount("");
+    setCashSearchQuery("");
+    setCashNameQuery("");
+    setSelectedCashPersonCode("");
+    setShowCashSuggestions(false);
     setRepayLoanId(null);
     setPreviewSaleSlip(null);
     setDiagText("");
@@ -817,6 +832,22 @@ export default function ShowroomApp() {
     }
     prevCustomerRemRef.current = c ? c.remaining : null;
   }, [activeDueCustomerCode, dueEntries]);
+
+  useEffect(() => {
+    if (!activeCashPerson) {
+      prevCashPersonRemRef.current = null;
+      return;
+    }
+    const entries =
+      activeCashPerson.kind === "receivable"
+        ? buildReceivables(expenseEntries)
+        : buildLoans(expenseEntries.filter((x) => entryKind(x.id) === "OUT" || entryKind(x.id) === "RETURN")).loans;
+    const p = buildCashPeople(entries, activeCashPerson.kind).people.find((x) => x.code === activeCashPerson.code);
+    if (p && prevCashPersonRemRef.current !== null && prevCashPersonRemRef.current !== p.remaining) {
+      setCashPersonPayAmount(p.remaining > 0 ? String(p.remaining) : "");
+    }
+    prevCashPersonRemRef.current = p ? p.remaining : null;
+  }, [activeCashPerson, expenseEntries]);
 
   // If a currently active tab is disabled remotely or via Super Admin toggle, safely return to counter
   useEffect(() => {
@@ -1954,14 +1985,20 @@ export default function ShowroomApp() {
       const by = userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার";
       const rec =
         cashEntryType === "receivable"
-          ? await dbManager.addReceivable(who, val, by)
-          : await dbManager.addLoanOut(who, "", val, by);
+          ? await dbManager.addReceivable(who, val, by, selectedCashPersonCode)
+          : await dbManager.addLoanOut(who, "", val, by, selectedCashPersonCode);
       if (!rec) {
         showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
         return;
       }
       outNameInputRef.current.value = "";
       outAmountInputRef.current.value = "";
+      setCashNameQuery("");
+      setSelectedCashPersonCode("");
+      setShowCashSuggestions(false);
+      if (cashViewMode !== "entries") {
+        setCashViewMode(cashEntryType);
+      }
       await refreshAllData();
       showToast(
         cashEntryType === "receivable"
@@ -1978,6 +2015,63 @@ export default function ShowroomApp() {
       showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
     } finally {
       isSavingCashRef.current = false;
+    }
+  };
+
+  const openCashPersonModal = (person: CashPersonSummary) => {
+    setCashPersonPayAmount(person.remaining > 0 ? String(person.remaining) : "");
+    prevCashPersonRemRef.current = person.remaining;
+    setActiveCashPerson({ kind: person.kind, code: person.code });
+  };
+
+  const handleCashPersonPaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (userRoleRef.current === "guest") {
+      openLoginModal("manager");
+      return;
+    }
+    if (!activeCashPersonSummary || cashPersonPaySaving) return;
+    const amt = parseFloat(toEnglishDigits(cashPersonPayAmount));
+    if (!amt || amt <= 0) {
+      showToast(uiLang === "en" ? "Enter the amount received." : "কত টাকা পেয়েছেন তা লিখুন।", "error");
+      return;
+    }
+    if (amt > activeCashPersonSummary.remaining + 0.001) {
+      showToast(
+        uiLang === "en"
+          ? `Cannot exceed remaining balance (${formatCurrency(activeCashPersonSummary.remaining, digitModeRef.current)}).`
+          : `বাকি পাওনার (${formatCurrency(activeCashPersonSummary.remaining, digitModeRef.current)}) বেশি হতে পারবে না।`,
+        "error"
+      );
+      return;
+    }
+    setCashPersonPaySaving(true);
+    try {
+      const by = userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার";
+      const ids = activeCashPersonSummary.entries.map((x) => x.id);
+      const updated =
+        activeCashPersonSummary.kind === "receivable"
+          ? await dbManager.addPersonReceivablePayment(ids, amt, by)
+          : await dbManager.addPersonLoanRepayment(ids, amt, by);
+      if (!updated) {
+        showToast(uiLang === "en" ? "Could not save payment." : "পেমেন্ট সেভ করা যায়নি।", "error");
+        return;
+      }
+      playCashChime();
+      await refreshAllData();
+      const newRem = Math.max(0, round2State(activeCashPersonSummary.remaining - amt));
+      setCashPersonPayAmount(newRem > 0 ? String(newRem) : "");
+      syncEngine.triggerSync();
+      showToast(
+        uiLang === "en"
+          ? `Received ${amt} from ${activeCashPersonSummary.name}.`
+          : `${activeCashPersonSummary.name}-এর কাছ থেকে ${amt} টাকা পাওয়া গেছে।`,
+        "success"
+      );
+    } catch (err: any) {
+      showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
+    } finally {
+      setCashPersonPaySaving(false);
     }
   };
 
@@ -2930,6 +3024,38 @@ export default function ShowroomApp() {
   const stillOutside = round2State(sumKind("OUT", false) - sumKind("RETURN", false));
   const loanLedger = buildLoans(cashMoves);
   const receivables = buildReceivables(expenseEntries);
+  const outPeopleLedger = buildCashPeople(loanLedger.loans, "out");
+  const recvPeopleLedger = buildCashPeople(receivables, "receivable");
+  const outPeople = outPeopleLedger.people;
+  const recvPeople = recvPeopleLedger.people;
+  const outCodeByEntryId = outPeopleLedger.codeByEntryId;
+  const recvCodeByEntryId = recvPeopleLedger.codeByEntryId;
+  const activeCashPersonSummary = activeCashPerson
+    ? (activeCashPerson.kind === "receivable" ? recvPeople : outPeople).find((p) => p.code === activeCashPerson.code) || null
+    : null;
+  const activeCashPeopleForForm = cashEntryType === "receivable" ? recvPeople : outPeople;
+  const normalizedCashNameQuery = toEnglishDigits(cashNameQuery).trim().toLowerCase();
+  const cashNameSuggestions =
+    normalizedCashNameQuery && !selectedCashPersonCode
+      ? activeCashPeopleForForm
+          .filter(
+            (p) =>
+              p.name.toLowerCase().includes(normalizedCashNameQuery) ||
+              p.code.includes(normalizedCashNameQuery)
+          )
+          .slice(0, 5)
+      : [];
+  const normalizedCashSearch = toEnglishDigits(cashSearchQuery).trim().toLowerCase();
+  const filteredOutPeople = normalizedCashSearch
+    ? outPeople.filter(
+        (p) => p.name.toLowerCase().includes(normalizedCashSearch) || p.code.includes(normalizedCashSearch)
+      )
+    : outPeople;
+  const filteredRecvPeople = normalizedCashSearch
+    ? recvPeople.filter(
+        (p) => p.name.toLowerCase().includes(normalizedCashSearch) || p.code.includes(normalizedCashSearch)
+      )
+    : recvPeople;
   const dueOn = featureFlags.addon_due_ledger;
   const dueGrouping = buildDueCustomers(dueEntries);
   const dueCustomers = dueGrouping.customers;
@@ -2981,9 +3107,17 @@ export default function ShowroomApp() {
   const receivablePaid = round2State(receivables.reduce((sum, r) => sum + r.paid, 0));
   const effectiveOpeningCash = round2State(openingAmount + receivablePaid);
   const combinedCashRows = [
-    ...loanLedger.loans.map((l) => ({ ...l, rowType: "out" as const })),
-    ...receivables.map((r) => ({ ...r, rowType: "receivable" as const })),
+    ...loanLedger.loans.map((l) => ({ ...l, rowType: "out" as const, entryCode: outCodeByEntryId.get(l.id) || "" })),
+    ...receivables.map((r) => ({ ...r, rowType: "receivable" as const, entryCode: recvCodeByEntryId.get(r.id) || "" })),
   ].sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  const filteredCombinedCashRows = normalizedCashSearch
+    ? combinedCashRows.filter(
+        (r) =>
+          (r.name || "").toLowerCase().includes(normalizedCashSearch) ||
+          (r.detail || "").toLowerCase().includes(normalizedCashSearch) ||
+          r.entryCode.includes(normalizedCashSearch)
+      )
+    : combinedCashRows;
   // ক্যাশ সামারী page:
   //   1. আজকের ক্যাশ = ওপেনিং নগদ ক্যাশ (পাওনা উত্তোলনসহ) + আজকের বিক্রি − আজকের খরচ
   //   2. আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − বাকি বিক্রি + বাকি উত্তোলন − আজ বের হয়েছে + আজ ফেরত এসেছে
@@ -4843,7 +4977,11 @@ export default function ShowroomApp() {
                     aria-checked={cashEntryType === "out"}
                     data-testid="cash-type-out"
                     disabled={userRole === "guest"}
-                    onClick={() => setCashEntryType("out")}
+                    onClick={() => {
+                      setCashEntryType("out");
+                      setSelectedCashPersonCode("");
+                      setShowCashSuggestions(false);
+                    }}
                     className={`cash-type-option ${cashEntryType === "out" ? "active active-out" : ""}`}
                   >
                     <span className="cash-type-check" aria-hidden="true">{cashEntryType === "out" ? "✓" : ""}</span>
@@ -4855,24 +4993,94 @@ export default function ShowroomApp() {
                     aria-checked={cashEntryType === "receivable"}
                     data-testid="cash-type-receivable"
                     disabled={userRole === "guest"}
-                    onClick={() => setCashEntryType("receivable")}
+                    onClick={() => {
+                      setCashEntryType("receivable");
+                      setSelectedCashPersonCode("");
+                      setShowCashSuggestions(false);
+                    }}
                     className={`cash-type-option ${cashEntryType === "receivable" ? "active active-recv" : ""}`}
                   >
                     <span className="cash-type-check" aria-hidden="true">{cashEntryType === "receivable" ? "✓" : ""}</span>
                     <span>{uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}</span>
                   </button>
                 </div>
-                <div className="form-group">
+                <div className="form-group" style={{ position: "relative" }}>
                   <label>{cashEntryType === "receivable" ? (uiLang === "en" ? "Name (who owes)" : "কার কাছে পাওনা (নাম)") : (uiLang === "en" ? "Who took it" : "কে নিয়েছেন (নাম)")}</label>
                   <input
                     ref={outNameInputRef}
+                    data-testid="cash-name-input"
                     maxLength={40}
                     disabled={userRole === "guest"}
                     readOnly={userRole === "guest"}
-                    placeholder={cashEntryType === "receivable" ? (uiLang === "en" ? "e.g. Karim Uddin" : "যেমন: করিম উদ্দিন") : (uiLang === "en" ? "e.g. Owner" : "যেমন: মালিক")}
+                    placeholder={
+                      cashEntryType === "receivable"
+                        ? (uiLang === "en" ? "e.g. Karim Uddin (or pick existing)" : "যেমন: করিম উদ্দিন (আগের নাম লিখলেই আসবে)")
+                        : (uiLang === "en" ? "e.g. Owner (or pick existing)" : "যেমন: মালিক (আগের নাম লিখলেই আসবে)")
+                    }
                     className="form-input"
                     autoComplete="off"
+                    onFocus={() => setShowCashSuggestions(true)}
+                    onBlur={() => setTimeout(() => setShowCashSuggestions(false), 150)}
+                    onChange={(e) => {
+                      setCashNameQuery(e.target.value);
+                      setShowCashSuggestions(true);
+                      if (selectedCashPersonCode) {
+                        setSelectedCashPersonCode("");
+                      }
+                    }}
                   />
+                  {selectedCashPersonCode && (
+                    <div className="due-selected-customer-pill" data-testid="cash-selected-person-badge">
+                      <span>
+                        ✓ {uiLang === "en" ? "Existing person" : "আগের ব্যক্তি"} ·{" "}
+                        {uiLang === "en" ? "ID" : "আইডি"} #{formatDigitString(selectedCashPersonCode, digitMode)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCashPersonCode("");
+                          if (outNameInputRef.current) outNameInputRef.current.value = "";
+                          setCashNameQuery("");
+                        }}
+                        className="due-selected-clear-btn"
+                        aria-label="Clear selected person"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+                  {showCashSuggestions && cashNameSuggestions.length > 0 && (
+                    <div className="due-suggestions-list" data-testid="cash-suggestions-list">
+                      {cashNameSuggestions.map((p) => (
+                        <button
+                          key={`${p.kind}-${p.code}`}
+                          type="button"
+                          data-testid="cash-person-suggestion"
+                          className="due-suggestion-item"
+                          onMouseDown={(ev) => {
+                            ev.preventDefault();
+                            if (outNameInputRef.current) outNameInputRef.current.value = p.name;
+                            setCashNameQuery(p.name);
+                            setSelectedCashPersonCode(p.code);
+                            setShowCashSuggestions(false);
+                            outAmountInputRef.current?.focus();
+                          }}
+                        >
+                          <span className="due-suggestion-main">
+                            <span className={p.kind === "out" ? "due-id-chip cash-id-chip-teal" : "due-id-chip"}>
+                              #{formatDigitString(p.code, digitMode)}
+                            </span>
+                            <strong>{p.name}</strong>
+                          </span>
+                          <span className="due-suggestion-rem">
+                            {p.remaining > 0
+                              ? `${uiLang === "en" ? "Due" : "বাকি"}: ${formatCurrency(p.remaining, digitMode)}`
+                              : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="form-group">
                   <label>{uiLang === "en" ? "Amount (৳)" : "টাকার পরিমাণ (৳)"}</label>
@@ -4894,73 +5102,254 @@ export default function ShowroomApp() {
 
             <div className="table-card">
               <div className="table-header">
-                <h3 className="table-title">{uiLang === "en" ? "Cash Summary — taken out & receivables" : "ক্যাশ সামারী তালিকা — ক্যাশ থেকে নেওয়া ও পাওনা ক্যাশ"}</h3>
+                <h3 className="table-title">{uiLang === "en" ? "Cash Summary — People & Entries" : "ক্যাশ সামারী তালিকা — ব্যক্তিভিত্তিক ও তারিখভিত্তিক"}</h3>
+              </div>
+              <div className="due-toolbar" data-testid="cash-toolbar">
+                <div className="due-view-tabs">
+                  <button
+                    type="button"
+                    data-testid="cash-view-out"
+                    onClick={() => setCashViewMode("out")}
+                    className={`due-view-tab ${cashViewMode === "out" ? "due-view-tab-teal-active" : ""}`}
+                  >
+                    📤 {uiLang === "en" ? "Cash Taken Out" : "ক্যাশ থেকে নেওয়া"} ({formatDigitString(outPeople.length, digitMode)})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cash-view-receivable"
+                    onClick={() => setCashViewMode("receivable")}
+                    className={`due-view-tab ${cashViewMode === "receivable" ? "due-view-tab-active" : ""}`}
+                  >
+                    💰 {uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"} ({formatDigitString(recvPeople.length, digitMode)})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cash-view-entries"
+                    onClick={() => setCashViewMode("entries")}
+                    className={`due-view-tab ${cashViewMode === "entries" ? "due-view-tab-active" : ""}`}
+                  >
+                    📋 {uiLang === "en" ? "All Entries" : "তারিখভিত্তিক সব এন্ট্রি"} ({formatDigitString(combinedCashRows.length, digitMode)})
+                  </button>
+                </div>
+                <div className="due-search-wrap">
+                  <input
+                    type="text"
+                    data-testid="cash-search-input"
+                    value={cashSearchQuery}
+                    onChange={(e) => setCashSearchQuery(e.target.value)}
+                    placeholder={uiLang === "en" ? "Search name or 4-digit ID..." : "নাম বা ৪ সংখ্যার আইডি দিয়ে খুঁজুন..."}
+                    className="form-input due-search-input"
+                    autoComplete="off"
+                  />
+                </div>
               </div>
               <div className="table-wrapper">
-                <table className="data-table mobile-card-table" data-testid="cash-move-table">
-                  <thead>
-                    <tr>
-                      <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
-                      <th>{uiLang === "en" ? "Name" : "নাম"}</th>
-                      <th>{uiLang === "en" ? "Cash Taken Out" : "ক্যাশ থেকে নেওয়া"}</th>
-                      <th>{uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}</th>
-                      <th>{uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}</th>
-                      <th>{uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}</th>
-                      <th className="text-right">{uiLang === "en" ? "Action" : "অ্যাকশন"}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {combinedCashRows.length === 0 && loanLedger.legacyReturns.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="text-center py-8 text-slate-400 mobile-empty-cell">
-                          {uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।"}
-                        </td>
-                      </tr>
-                    ) : (
-                      <>
-                        {combinedCashRows.map((l) => {
-                          const isRecv = l.rowType === "receivable";
-                          return (
-                            <tr key={l.id} data-loan-id={isRecv ? undefined : l.id} data-recv-id={isRecv ? l.id : undefined}>
-                              <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(l.date, digitMode)}</td>
-                              <td className="font-medium text-white" data-label={uiLang === "en" ? "Name" : "নাম"}>{l.name || l.detail || "—"}</td>
-                              <td className={isRecv ? "text-slate-400" : "font-bold text-teal-300"} data-label={uiLang === "en" ? "Cash Taken Out" : "ক্যাশ থেকে নেওয়া"}>
-                                {isRecv ? "—" : formatCurrency(l.amount, digitMode)}
+                {cashViewMode !== "entries" ? (() => {
+                  const isRecvTab = cashViewMode === "receivable";
+                  const rows = isRecvTab ? filteredRecvPeople : filteredOutPeople;
+                  return (
+                    <table className="data-table mobile-card-table" data-testid="cash-person-table">
+                      <thead>
+                        <tr>
+                          <th>{uiLang === "en" ? "ID" : "আইডি নং"}</th>
+                          <th>{uiLang === "en" ? "Name" : "নাম"}</th>
+                          <th>{isRecvTab ? (uiLang === "en" ? "Total Receivable" : "মোট পাওনা") : (uiLang === "en" ? "Total Taken" : "মোট নিয়েছেন")}</th>
+                          <th>{uiLang === "en" ? "Total Repaid" : "মোট পরিশোধ"}</th>
+                          <th>{uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}</th>
+                          <th className="text-right">{uiLang === "en" ? "Action" : "অ্যাকশন"}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="text-center py-8 text-slate-400 mobile-empty-cell">
+                              {normalizedCashSearch
+                                ? (uiLang === "en" ? "No matching person found." : "এই নাম বা আইডিতে কাউকে পাওয়া যায়নি।")
+                                : (uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।")}
+                            </td>
+                          </tr>
+                        ) : (
+                          rows.map((p) => (
+                            <tr key={`${p.kind}-${p.code}`} data-cash-person-code={p.code} data-cash-person-kind={p.kind}>
+                              <td data-label={uiLang === "en" ? "ID" : "আইডি নং"}>
+                                <span className={isRecvTab ? "due-id-chip" : "due-id-chip cash-id-chip-teal"}>
+                                  #{formatDigitString(p.code, digitMode)}
+                                </span>
                               </td>
-                              <td className={isRecv ? "font-bold text-amber-300" : "text-slate-400"} data-label={uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}>
-                                {isRecv ? formatCurrency(l.amount, digitMode) : "—"}
+                              <td data-label={uiLang === "en" ? "Name" : "নাম"}>
+                                <button
+                                  type="button"
+                                  data-testid="cash-person-name-btn"
+                                  onClick={() => openCashPersonModal(p)}
+                                  className="due-customer-name-btn"
+                                >
+                                  <span>{p.name}</span>
+                                  <span className="due-entry-count-badge">
+                                    {formatDigitString(p.entryCount, digitMode)} {uiLang === "en" ? (p.entryCount === 1 ? "time" : "times") : "বার"}
+                                  </span>
+                                </button>
                               </td>
-                              <td data-label={uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}>
-                                <div className="mobile-cell-stack">
-                                  <div className="font-bold text-emerald-300">{formatCurrency(l.paid, digitMode)}</div>
-                                  {l.payments.map((p) => (
-                                    <div key={p.id} className="table-sub-note">
-                                      {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode)}
-                                    </div>
-                                  ))}
-                                </div>
+                              <td className={`font-bold ${isRecvTab ? "text-amber-300" : "text-teal-300"}`} data-label={isRecvTab ? (uiLang === "en" ? "Total Receivable" : "মোট পাওনা") : (uiLang === "en" ? "Total Taken" : "মোট নিয়েছেন")}>
+                                {formatCurrency(p.totalTaken, digitMode)}
                               </td>
-                              <td className={`font-bold ${l.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`} data-label={uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}>
-                                {l.remaining > 0 ? formatCurrency(l.remaining, digitMode) : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
+                              <td className="font-bold text-emerald-300" data-label={uiLang === "en" ? "Total Repaid" : "মোট পরিশোধ"}>
+                                {formatCurrency(p.totalPaid, digitMode)}
+                              </td>
+                              <td className={`font-bold ${p.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`} data-label={uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}>
+                                {p.remaining > 0 ? formatCurrency(p.remaining, digitMode) : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
                               </td>
                               <td className="text-right" data-label={uiLang === "en" ? "Action" : "অ্যাকশন"}>
-                                <div className="mobile-cell-actions">
-                                  {l.remaining > 0 && (
+                                <div className="mobile-cell-actions cash-person-actions">
+                                  <button
+                                    type="button"
+                                    data-testid="cash-person-detail-btn"
+                                    onClick={() => openCashPersonModal(p)}
+                                    className="btn-table-action cursor-pointer"
+                                  >
+                                    👁️ {uiLang === "en" ? "Details" : "বিস্তারিত"}
+                                  </button>
+                                  {p.remaining > 0 && (
                                     <button
                                       type="button"
-                                      data-testid={isRecv ? "recv-repay-btn" : "repay-btn"}
+                                      data-testid="cash-person-pay-btn"
                                       onClick={() => {
                                         if (userRole === "guest") {
                                           openLoginModal("manager");
                                           return;
                                         }
-                                        setRepayLoanId(l.id);
+                                        openCashPersonModal(p);
                                       }}
                                       className="btn-table-action cursor-pointer"
                                     >
                                       💵 {uiLang === "en" ? "Received money" : "টাকা পাইছি"}
                                     </button>
                                   )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  );
+                })() : (
+                  <table className="data-table mobile-card-table" data-testid="cash-move-table">
+                    <thead>
+                      <tr>
+                        <th>{uiLang === "en" ? "Date" : "তারিখ"}</th>
+                        <th>{uiLang === "en" ? "ID" : "আইডি নং"}</th>
+                        <th>{uiLang === "en" ? "Name" : "নাম"}</th>
+                        <th>{uiLang === "en" ? "Cash Taken Out" : "ক্যাশ থেকে নেওয়া"}</th>
+                        <th>{uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}</th>
+                        <th>{uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}</th>
+                        <th>{uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}</th>
+                        <th className="text-right">{uiLang === "en" ? "Action" : "অ্যাকশন"}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredCombinedCashRows.length === 0 && (normalizedCashSearch || loanLedger.legacyReturns.length === 0) ? (
+                        <tr>
+                          <td colSpan={8} className="text-center py-8 text-slate-400 mobile-empty-cell">
+                            {normalizedCashSearch
+                              ? (uiLang === "en" ? "No matching entry found." : "এই নাম বা আইডিতে কোনো এন্ট্রি পাওয়া যায়নি।")
+                              : (uiLang === "en" ? "Nothing recorded." : "কিছু লেখা হয়নি।")}
+                          </td>
+                        </tr>
+                      ) : (
+                        <>
+                          {filteredCombinedCashRows.map((l) => {
+                            const isRecv = l.rowType === "receivable";
+                            return (
+                              <tr key={l.id} data-loan-id={isRecv ? undefined : l.id} data-recv-id={isRecv ? l.id : undefined}>
+                                <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(l.date, digitMode)}</td>
+                                <td data-testid="cash-row-code" data-label={uiLang === "en" ? "ID" : "আইডি নং"}>
+                                  <span className={isRecv ? "due-id-chip" : "due-id-chip cash-id-chip-teal"}>
+                                    #{formatDigitString(l.entryCode, digitMode)}
+                                  </span>
+                                </td>
+                                <td className="font-medium text-white" data-label={uiLang === "en" ? "Name" : "নাম"}>{l.name || l.detail || "—"}</td>
+                                <td className={isRecv ? "text-slate-400" : "font-bold text-teal-300"} data-label={uiLang === "en" ? "Cash Taken Out" : "ক্যাশ থেকে নেওয়া"}>
+                                  {isRecv ? "—" : formatCurrency(l.amount, digitMode)}
+                                </td>
+                                <td className={isRecv ? "font-bold text-amber-300" : "text-slate-400"} data-label={uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}>
+                                  {isRecv ? formatCurrency(l.amount, digitMode) : "—"}
+                                </td>
+                                <td data-label={uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}>
+                                  <div className="mobile-cell-stack">
+                                    <div className="font-bold text-emerald-300">{formatCurrency(l.paid, digitMode)}</div>
+                                    {l.payments.map((p) => (
+                                      <div key={p.id} className="table-sub-note">
+                                        {formatDigitString(p.date, digitMode)} · {formatCurrency(p.amount, digitMode)}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </td>
+                                <td className={`font-bold ${l.remaining > 0 ? "text-amber-300" : "text-emerald-300"}`} data-label={uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}>
+                                  {l.remaining > 0 ? formatCurrency(l.remaining, digitMode) : (uiLang === "en" ? "Settled" : "পরিশোধিত")}
+                                </td>
+                                <td className="text-right" data-label={uiLang === "en" ? "Action" : "অ্যাকশন"}>
+                                  <div className="mobile-cell-actions">
+                                    {l.remaining > 0 && (
+                                      <button
+                                        type="button"
+                                        data-testid={isRecv ? "recv-repay-btn" : "repay-btn"}
+                                        onClick={() => {
+                                          if (userRole === "guest") {
+                                            openLoginModal("manager");
+                                            return;
+                                          }
+                                          setRepayLoanId(l.id);
+                                        }}
+                                        className="btn-table-action cursor-pointer"
+                                      >
+                                        💵 {uiLang === "en" ? "Received money" : "টাকা পাইছি"}
+                                      </button>
+                                    )}
+                                    {userRole === "admin" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDeletePinInput("");
+                                          setDeletePinError("");
+                                          setPendingDeleteAction({
+                                            type: "expense",
+                                            recordId: l.id,
+                                            summary: isRecv
+                                              ? uiLang === "en"
+                                                ? `Delete this receivable (and its payments): ${l.name} (${formatCurrency(l.amount, digitModeRef.current)}).`
+                                                : `এই পাওনা (ও এর পরিশোধগুলো) মুছুন: ${l.name} (${formatCurrency(l.amount, digitModeRef.current)})।`
+                                              : uiLang === "en"
+                                                ? `Delete this entry (and its repayments): ${l.name} ${l.detail} (${formatCurrency(l.amount, digitModeRef.current)}).`
+                                                : `এই এন্ট্রি (ও এর পরিশোধগুলো) মুছুন: ${l.name} ${l.detail} (${formatCurrency(l.amount, digitModeRef.current)})।`,
+                                          });
+                                        }}
+                                        className="btn-table-danger"
+                                        title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                                      >
+                                        🗑️
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {!normalizedCashSearch && loanLedger.legacyReturns.map((x) => (
+                            <tr key={x.id}>
+                              <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(x.date, digitMode)}</td>
+                              <td className="text-slate-400" data-label={uiLang === "en" ? "ID" : "আইডি নং"}>—</td>
+                              <td className="text-slate-400" data-label={uiLang === "en" ? "Name" : "নাম"}>—</td>
+                              <td className="text-slate-400" data-label={uiLang === "en" ? "Cash Taken Out" : "ক্যাশ থেকে নেওয়া"}>—</td>
+                              <td className="text-slate-400" data-label={uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}>—</td>
+                              <td data-label={uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}>
+                                <div className="mobile-cell-stack">
+                                  <div className="font-bold text-emerald-300">{formatCurrency(x.amount, digitMode)}</div>
+                                  <div className="table-sub-note">{formatDigitString(x.date, digitMode)}</div>
+                                </div>
+                              </td>
+                              <td className="text-slate-400" data-label={uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}>—</td>
+                              <td className="text-right" data-label={uiLang === "en" ? "Action" : "অ্যাকশন"}>
+                                <div className="mobile-cell-actions">
                                   {userRole === "admin" && (
                                     <button
                                       type="button"
@@ -4969,14 +5358,8 @@ export default function ShowroomApp() {
                                         setDeletePinError("");
                                         setPendingDeleteAction({
                                           type: "expense",
-                                          recordId: l.id,
-                                          summary: isRecv
-                                            ? uiLang === "en"
-                                              ? `Delete this receivable (and its payments): ${l.name} (${formatCurrency(l.amount, digitModeRef.current)}).`
-                                              : `এই পাওনা (ও এর পরিশোধগুলো) মুছুন: ${l.name} (${formatCurrency(l.amount, digitModeRef.current)})।`
-                                            : uiLang === "en"
-                                              ? `Delete this entry (and its repayments): ${l.name} ${l.detail} (${formatCurrency(l.amount, digitModeRef.current)}).`
-                                              : `এই এন্ট্রি (ও এর পরিশোধগুলো) মুছুন: ${l.name} ${l.detail} (${formatCurrency(l.amount, digitModeRef.current)})।`,
+                                          recordId: x.id,
+                                          summary: uiLang === "en" ? `Delete this entry: ${x.description}.` : `এই এন্ট্রি মুছুন: ${x.description}।`,
                                         });
                                       }}
                                       className="btn-table-danger"
@@ -4988,49 +5371,12 @@ export default function ShowroomApp() {
                                 </div>
                               </td>
                             </tr>
-                          );
-                        })}
-                        {loanLedger.legacyReturns.map((x) => (
-                          <tr key={x.id}>
-                            <td className="text-slate-300" data-label={uiLang === "en" ? "Date" : "তারিখ"}>{formatDigitString(x.date, digitMode)}</td>
-                            <td className="text-slate-400" data-label={uiLang === "en" ? "Name" : "নাম"}>—</td>
-                            <td className="text-slate-400" data-label={uiLang === "en" ? "Cash Taken Out" : "ক্যাশ থেকে নেওয়া"}>—</td>
-                            <td className="text-slate-400" data-label={uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}>—</td>
-                            <td data-label={uiLang === "en" ? "Amount Repaid" : "পরিশোধিত টাকার পরিমাণ"}>
-                              <div className="mobile-cell-stack">
-                                <div className="font-bold text-emerald-300">{formatCurrency(x.amount, digitMode)}</div>
-                                <div className="table-sub-note">{formatDigitString(x.date, digitMode)}</div>
-                              </div>
-                            </td>
-                            <td className="text-slate-400" data-label={uiLang === "en" ? "Outstanding Balance" : "অবশিষ্ট পাওনা"}>—</td>
-                            <td className="text-right" data-label={uiLang === "en" ? "Action" : "অ্যাকশন"}>
-                              <div className="mobile-cell-actions">
-                                {userRole === "admin" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDeletePinInput("");
-                                      setDeletePinError("");
-                                      setPendingDeleteAction({
-                                        type: "expense",
-                                        recordId: x.id,
-                                        summary: uiLang === "en" ? `Delete this entry: ${x.description}.` : `এই এন্ট্রি মুছুন: ${x.description}।`,
-                                      });
-                                    }}
-                                    className="btn-table-danger"
-                                    title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
-                                  >
-                                    🗑️
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </>
-                    )}
-                  </tbody>
-                </table>
+                          ))}
+                        </>
+                      )}
+                    </tbody>
+                  </table>
+                )}
               </div>
             </div>
           </div>
@@ -6333,6 +6679,176 @@ export default function ShowroomApp() {
                   >
                     🖨️ {uiLang === "en" ? "Print" : "প্রিন্ট"}
                   </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* CASH SUMMARY PERSON DETAIL & FIFO PAYMENT MODAL */}
+      {activeCashPersonSummary && (() => {
+        const person = activeCashPersonSummary;
+        const isRecvPerson = person.kind === "receivable";
+        const closeCashModal = () => setActiveCashPerson(null);
+        return (
+          <div className="modal-backdrop" onClick={closeCashModal}>
+            <div
+              className="modal-card due-customer-modal-card"
+              data-testid="cash-person-modal"
+              style={{
+                borderColor: isRecvPerson ? "rgba(245, 158, 11, 0.55)" : "rgba(20, 184, 166, 0.55)",
+                maxWidth: "560px",
+                width: "95%",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="modal-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "1.45rem" }}>{isRecvPerson ? "💰" : "📤"}</span>
+                  <div>
+                    <h3 style={{ fontSize: "1.08rem", fontWeight: 700, display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                      <span>{person.name}</span>
+                      <span className={isRecvPerson ? "due-id-chip" : "due-id-chip cash-id-chip-teal"}>
+                        #{formatDigitString(person.code, digitMode)}
+                      </span>
+                    </h3>
+                    <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                      {isRecvPerson
+                        ? (uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ")
+                        : (uiLang === "en" ? "Cash Taken Out" : "ক্যাশ থেকে নেওয়া")}
+                      {" · "}
+                      {formatDigitString(person.entryCount, digitMode)} {uiLang === "en" ? (person.entryCount === 1 ? "entry" : "entries") : "বার"}
+                    </div>
+                  </div>
+                </div>
+                <button type="button" onClick={closeCashModal} className="modal-close-btn">✕</button>
+              </div>
+
+              <div className="due-statement-kpis">
+                <div className="due-statement-kpi">
+                  <div className="due-statement-kpi-label">
+                    {isRecvPerson
+                      ? (uiLang === "en" ? "Total Receivable" : "মোট পাওনা")
+                      : (uiLang === "en" ? "Total Taken" : "মোট নিয়েছেন")}
+                  </div>
+                  <div className={`due-statement-kpi-val ${isRecvPerson ? "text-amber-300" : "text-teal-300"}`}>
+                    {formatCurrency(person.totalTaken, digitMode)}
+                  </div>
+                </div>
+                <div className="due-statement-kpi">
+                  <div className="due-statement-kpi-label">{uiLang === "en" ? "Total Repaid" : "মোট পরিশোধ"}</div>
+                  <div className="due-statement-kpi-val text-emerald-400">{formatCurrency(person.totalPaid, digitMode)}</div>
+                </div>
+                <div className="due-statement-kpi">
+                  <div className="due-statement-kpi-label">{uiLang === "en" ? "Outstanding" : "অবশিষ্ট পাওনা"}</div>
+                  <div className={`due-statement-kpi-val ${person.remaining > 0 ? "text-amber-400" : "text-emerald-400"}`}>
+                    {person.remaining > 0 ? formatCurrency(person.remaining, digitMode) : `✔ ${uiLang === "en" ? "Settled" : "পরিশোধিত"}`}
+                  </div>
+                </div>
+              </div>
+
+              {person.remaining > 0 && userRole !== "guest" && (
+                <form onSubmit={handleCashPersonPaySubmit} data-testid="cash-person-pay-form" className="due-statement-pay-form">
+                  <label style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--text-main)" }}>
+                    💵 {uiLang === "en" ? "Received money (৳)" : "টাকা পাইছি / জমা নিন (৳)"}
+                  </label>
+                  <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.35rem" }}>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0.01"
+                      max={person.remaining}
+                      data-testid="cash-person-pay-input"
+                      value={cashPersonPayAmount}
+                      onChange={(e) => setCashPersonPayAmount(e.target.value)}
+                      placeholder={String(person.remaining)}
+                      className="form-input text-base font-bold text-emerald-400"
+                      style={{ flex: 1 }}
+                      autoComplete="off"
+                    />
+                    <button
+                      type="submit"
+                      disabled={cashPersonPaySaving}
+                      className="btn-primary cursor-pointer"
+                      style={{ whiteSpace: "nowrap", padding: "0.55rem 0.95rem" }}
+                    >
+                      ✅ {uiLang === "en" ? "Save" : "জমা দিন"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="due-timeline-section">
+                <div style={{ fontSize: "0.84rem", fontWeight: 700, color: "var(--text-muted)", marginBottom: "0.45rem" }}>
+                  📅 {uiLang === "en" ? "Date-wise History" : "তারিখভিত্তিক সব লেনদেনের বিবরণ"}
+                </div>
+                <div className="due-timeline-list" data-testid="cash-person-timeline">
+                  {person.timeline.map((item, idx) => (
+                    <div key={`${item.kind}-${item.paymentId || item.entryId}-${idx}`} className="due-timeline-row">
+                      <div className="due-timeline-left">
+                        <span
+                          className={
+                            item.kind === "PAYMENT"
+                              ? "due-timeline-tag-pay"
+                              : isRecvPerson
+                                ? "due-timeline-tag-due"
+                                : "cash-timeline-tag-out"
+                          }
+                        >
+                          {item.kind === "PAYMENT"
+                            ? (uiLang === "en" ? "Paid" : "জমা")
+                            : isRecvPerson
+                              ? (uiLang === "en" ? "Receivable" : "পাওনা")
+                              : (uiLang === "en" ? "Taken" : "নিয়েছেন")}
+                        </span>
+                        <span className="due-timeline-date">
+                          {formatDigitString(item.date, digitMode)}
+                          {item.time ? ` · ${formatDigitString(item.time, digitMode)}` : ""}
+                          {item.detail ? ` · ${item.detail}` : ""}
+                        </span>
+                      </div>
+                      <div className="due-timeline-right">
+                        <span
+                          className={
+                            item.kind === "PAYMENT"
+                              ? "font-bold text-emerald-400"
+                              : isRecvPerson
+                                ? "font-bold text-amber-300"
+                                : "font-bold text-teal-300"
+                          }
+                        >
+                          {item.kind === "PAYMENT" ? "−" : "+"} {formatCurrency(item.amount, digitMode)}
+                        </span>
+                        {item.kind === "TAKEN" && userRole === "admin" && (
+                          <button
+                            type="button"
+                            data-testid="cash-person-delete-entry"
+                            className="btn-table-danger"
+                            style={{ padding: "0.18rem 0.4rem", fontSize: "0.75rem" }}
+                            title={uiLang === "en" ? "Delete entry (Admin)" : "এই এন্ট্রি মুছুন (অ্যাডমিন)"}
+                            onClick={() => {
+                              setDeletePinInput("");
+                              setDeletePinError("");
+                              setPendingDeleteAction({
+                                type: "expense",
+                                recordId: item.entryId,
+                                summary: isRecvPerson
+                                  ? uiLang === "en"
+                                    ? `Delete this receivable (and its payments): ${person.name} (${formatCurrency(item.amount, digitModeRef.current)}).`
+                                    : `এই পাওনা (ও এর পরিশোধগুলো) মুছুন: ${person.name} (${formatCurrency(item.amount, digitModeRef.current)})।`
+                                  : uiLang === "en"
+                                    ? `Delete this entry (and its repayments): ${person.name} (${formatCurrency(item.amount, digitModeRef.current)}).`
+                                    : `এই এন্ট্রি (ও এর পরিশোধগুলো) মুছুন: ${person.name} (${formatCurrency(item.amount, digitModeRef.current)})।`,
+                              });
+                            }}
+                          >
+                            🗑️
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>

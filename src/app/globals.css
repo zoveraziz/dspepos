@@ -5198,3 +5198,49 @@ span.mobile-only {
   justify-content: center;
   padding: 0.6rem 0.75rem;
 }
+
+.cash-id-chip-teal {
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+  border-color: rgba(20, 184, 166, 0.35);
+}
+
+[data-theme="light"] .cash-id-chip-teal {
+  background: #ccfbf1;
+  color: #0f766e;
+  border-color: #14b8a6;
+}
+
+.due-view-tab-teal-active {
+  background: rgba(20, 184, 166, 0.16);
+  border-color: #14b8a6;
+  color: #5eead4;
+}
+
+[data-theme="light"] .due-view-tab-teal-active {
+  background: #ccfbf1;
+  border-color: #0d9488;
+  color: #0f766e;
+}
+
+.cash-timeline-tag-out {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.1rem 0.42rem;
+  border-radius: 6px;
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+}
+
+[data-theme="light"] .cash-timeline-tag-out {
+  background: #ccfbf1;
+  color: #0f766e;
+}
+
+.cash-person-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  flex-wrap: nowrap;
+}

@@ -301,15 +301,22 @@ describe("খরচ_খাতা: kinds and old-tab upgrade", () => {
   });
 });
 
-import { makeOutText, parseOutText, retLoanId, repaymentId, buildLoans } from "@/lib/expense";
+import { makeOutText, parseOutText, retLoanId, repaymentId, buildLoans, buildReceivables, extractCashPerson, formatCashPersonLabel, buildCashPeople, resolveCashPersonCode } from "@/lib/expense";
 describe("ক্যাশ সামারী helpers", () => {
   it("name ‖ details round-trips; separator characters are stripped; long text is capped", () => {
     expect(makeOutText("মালিক", "বিকাশে")).toBe("মালিক ‖ বিকাশে");
-    expect(parseOutText("মালিক ‖ বিকাশে")).toEqual({ name: "মালিক", detail: "বিকাশে" });
-    expect(parseOutText("পুরোনো লেখা")).toEqual({ name: "", detail: "পুরোনো লেখা" });
+    expect(parseOutText("মালিক ‖ বিকাশে")).toEqual({ name: "মালিক", detail: "বিকাশে", code: "" });
+    expect(parseOutText("পুরোনো লেখা")).toEqual({ name: "", detail: "পুরোনো লেখা", code: "" });
+    expect(makeOutText("মালিক", "বিকাশে", "1001")).toBe("মালিক [#1001] ‖ বিকাশে");
+    expect(parseOutText("মালিক [#1001] ‖ বিকাশে")).toEqual({ name: "মালিক", detail: "বিকাশে", code: "1001" });
+    expect(parseOutText("মালিক [#1001]")).toEqual({ name: "", detail: "মালিক", code: "1001" });
+    expect(extractCashPerson("মোহাম্মদ আলী বাদশা [#১০০২]")).toEqual({ name: "মোহাম্মদ আলী বাদশা", code: "1002" });
+    expect(formatCashPersonLabel("মোহাম্মদ আলী বাদশা [#1001]", "1001")).toBe("মোহাম্মদ আলী বাদশা [#1001]");
     expect(makeOutText("ক ‖ খ", "গ‖ঘ")).not.toMatch(/‖.*‖/);
     expect(makeOutText("মালিক", "")).toBe("মালিক");
-    expect(makeOutText("x".repeat(100), "y".repeat(200)).length).toBeLessThanOrEqual(30 + 3 + 80);
+    const longText = makeOutText("x".repeat(100), "y".repeat(200), "1009");
+    expect(longText.length).toBeLessThanOrEqual(120);
+    expect(longText).toContain("[#1009]");
   });
   it("repayment ids point at their cash-out entry; standalone returns do not", () => {
     const id = repaymentId("OUT-abc", "uuid1");
@@ -332,6 +339,40 @@ describe("ক্যাশ সামারী helpers", () => {
     expect([a.paid, a.remaining, a.payments.map((p) => p.amount)]).toEqual([500, 500, [200, 300]]);
     expect(loans.find((l) => l.id === "OUT-b")!.remaining).toBe(50);
     expect(legacyReturns.map((x) => x.id)).toEqual(["RET-old-1"]);
+  });
+
+  it("buildCashPeople groups repeat entries across days with sequential 4-digit IDs and separate OUT/RCV namespaces", () => {
+    const r = (id: string, description: string, amount: number, date: string, time = "10:00:00") => ({ id, description, amount, date, time });
+    const outRows = [
+      r("OUT-1", "মোহাম্মদ আলী বাদশা", 5000, "2026-12-10", "09:00:00"),
+      r("OUT-2", "মোহাম্মদ আলী বাদশা", 5000, "2026-12-10", "16:00:00"),
+      r("OUT-3", "মোহাম্মদ আলী বাদশা", 5000, "2026-12-11", "11:00:00"),
+      r("OUT-4", "মোহাম্মদ আলী বাদশা", 10000, "2026-12-12", "12:00:00"),
+      r("OUT-5", "করিম উদ্দিন", 2000, "2026-12-11", "15:00:00"),
+      r("RET-1.p1", "মোহাম্মদ আলী বাদশা", 4000, "2026-12-12", "18:00:00"),
+    ];
+    const rcvRows = [
+      r("RCV-1", "মাসুদ সাহেব", 15000, "2026-12-10", "10:00:00"),
+    ];
+    const { loans } = buildLoans(outRows);
+    const outLedger = buildCashPeople(loans, "out");
+    expect(outLedger.people.length).toBe(2);
+    const badsha = outLedger.people.find((p) => p.name === "মোহাম্মদ আলী বাদশা")!;
+    const karim = outLedger.people.find((p) => p.name === "করিম উদ্দিন")!;
+    expect(badsha.code).toBe("1001");
+    expect(badsha.entryCount).toBe(4);
+    expect(badsha.totalTaken).toBe(25000);
+    expect(badsha.totalPaid).toBe(4000);
+    expect(badsha.remaining).toBe(21000);
+    expect(badsha.timeline.length).toBe(5);
+    expect(badsha.timeline[0].kind).toBe("PAYMENT");
+    expect(karim.code).toBe("1002");
+    expect(resolveCashPersonCode(loans, "মোহাম্মদ আলী বাদশা")).toBe("1001");
+    expect(resolveCashPersonCode(loans, "নতুন ব্যক্তি")).toBe("1003");
+
+    const recvLedger = buildCashPeople(buildReceivables(rcvRows), "receivable");
+    expect(recvLedger.people[0].code).toBe("1001");
+    expect(recvLedger.people[0].name).toBe("মাসুদ সাহেব");
   });
 });
 

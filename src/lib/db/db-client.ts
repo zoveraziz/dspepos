@@ -1,7 +1,7 @@
 import { TransactionRecord, DailySummaryRow, SyncMutation, DbTransactionStatement, DueRecord, ExpenseRecord } from "./types";
 import { DB_SCHEMA_SQL } from "./schema";
 import { normalizeDate, normalizeTime } from "../sync/normalize";
-import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, MAX_EXPENSE_DESC_LENGTH, MAX_STOCK_ITEM_DESC_LENGTH, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId, buildReceivables, recvIdOfPayment, recvPaymentId } from "../expense";
+import { isCashSummaryId, keepCashSummarySql, cleanExpenseText, MAX_EXPENSE_DESC_LENGTH, MAX_STOCK_ITEM_DESC_LENGTH, CashEntryKind, KIND_PREFIX, makeOutText, buildLoans, retLoanId, repaymentId, buildReceivables, recvIdOfPayment, recvPaymentId, formatCashPersonLabel, resolveCashPersonCode } from "../expense";
 import { cleanDueName, cleanDuePhone, cleanDueCode, resolveCustomerCode, remainingOf, isDueNote, makeDueNote, dueNameFromNote, legacyPaymentsFromNote, withPayment, DuePayment } from "../due-ledger";
 import { buildSaleNote, parseSaleMeta, parsePurchaseMeta, saleProfit, cleanProductName, parseCostPrice, parseQuantity } from "../sale-meta";
 
@@ -606,17 +606,44 @@ class DatabaseManager {
     });
   }
 
-  // ক্যাশ সামারী: money that left the drawer, with the person who took it ("নাম ‖ বিবরণ").
-  async addLoanOut(name: string, detail: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
-    if (!cleanExpenseText(name)) return null;
-    const text = makeOutText(name, detail);
-    return this.addCashEntry("OUT", text, amount, operator);
+  // ক্যাশ সামারী: money that left the drawer, with the person who took it ("নাম [#1001] ‖ বিবরণ").
+  async addLoanOut(name: string, detail: string, amount: number, operator: string = "ম্যানেজার", explicitCode?: string): Promise<ExpenseRecord | null> {
+    const who = cleanExpenseText(name);
+    const amt = round2(Number(amount));
+    if (!who || !Number.isFinite(amt) || amt <= 0) return null;
+    return this.serialize(async () => {
+      await this.init();
+      const rows = await this.query<any>(`SELECT * FROM expense_entries`);
+      const existing = rows.map((r) => this.toExpenseRecord(r));
+      const code = resolveCashPersonCode(buildLoans(existing).loans, who, explicitCode);
+      const desc = cleanExpenseText(makeOutText(who, detail, code), MAX_EXPENSE_DESC_LENGTH);
+      if (!desc) return null;
+      const nowIso = this.nextTimestamp();
+      const rec: ExpenseRecord = {
+        id: `${KIND_PREFIX.OUT}${crypto.randomUUID()}`,
+        description: desc,
+        amount: amt,
+        date: this.getTodayDateString(),
+        time: this.getTodayTimeString(),
+        operator,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      await this.executeTransaction([
+        { sql: this.expenseUpsertSql, params: this.expenseParams(rec) },
+        {
+          sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+          params: [crypto.randomUUID(), rec.id, "INSERT", JSON.stringify({ kind: "EXPENSE", ...rec })],
+        },
+      ]);
+      return rec;
+    });
   }
 
   // "টাকা পাইছি": a (possibly partial) repayment against one OUT entry, dated today. Never more than
   // what is still owed; returns null when the entry is missing / already settled / amount too big.
   async addRepayment(outId: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
-    const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
+    const amt = round2(Number(amount));
     if (!Number.isFinite(amt) || amt <= 0) return null;
     const { loans } = buildLoans(await this.getExpenseEntries());
     const loan = loans.find((l) => l.id === outId);
@@ -624,20 +651,167 @@ class DatabaseManager {
     return this.addCashEntry("RETURN", loan.name || loan.detail, amt, operator, repaymentId(outId, crypto.randomUUID()));
   }
 
-  // শুরুর পাওনা: money someone owes the shop at the start (e.g. "মাসুদ সাহেব" 50,000).
-  async addReceivable(name: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
+  // Atomic FIFO lump-sum repayment across a person's open OUT entries (oldest entry settled first).
+  async addPersonLoanRepayment(outIds: string[], amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord[] | null> {
+    const amt = round2(Number(amount));
+    if (!Number.isFinite(amt) || amt <= 0 || outIds.length === 0) return null;
+    const idSet = new Set(outIds);
+    return this.serialize(async () => {
+      await this.init();
+      const rows = await this.query<any>(`SELECT * FROM expense_entries`);
+      const existing = rows.map((r) => this.toExpenseRecord(r));
+      const createdAtById = new Map(existing.map((e) => [e.id, e.created_at || ""]));
+      const { loans } = buildLoans(existing);
+      const targets = loans
+        .filter((l) => idSet.has(l.id) && l.remaining > 0.0001)
+        .sort(
+          (a, b) =>
+            (a.date + " " + a.time).localeCompare(b.date + " " + b.time) ||
+            (createdAtById.get(a.id) || "").localeCompare(createdAtById.get(b.id) || "") ||
+            a.id.localeCompare(b.id)
+        );
+      const totalRem = round2(targets.reduce((s, l) => s + l.remaining, 0));
+      if (targets.length === 0 || amt > totalRem + 0.0001) return null;
+
+      const today = this.getTodayDateString();
+      const timeStr = this.getTodayTimeString();
+      const created: ExpenseRecord[] = [];
+      const statements: DbTransactionStatement[] = [];
+      let left = amt;
+      for (const t of targets) {
+        if (left <= 0.0001) break;
+        const pay = round2(Math.min(left, t.remaining));
+        if (pay <= 0) continue;
+        const desc = cleanExpenseText(t.name || t.detail, MAX_EXPENSE_DESC_LENGTH);
+        if (!desc) continue;
+        const nowIso = this.nextTimestamp();
+        const rec: ExpenseRecord = {
+          id: repaymentId(t.id, crypto.randomUUID()),
+          description: desc,
+          amount: pay,
+          date: today,
+          time: timeStr,
+          operator,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        created.push(rec);
+        statements.push(
+          { sql: this.expenseUpsertSql, params: this.expenseParams(rec) },
+          {
+            sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+            params: [crypto.randomUUID(), rec.id, "INSERT", JSON.stringify({ kind: "EXPENSE", ...rec })],
+          }
+        );
+        left = round2(left - pay);
+      }
+      if (created.length === 0) return null;
+      await this.executeTransaction(statements);
+      return created;
+    });
+  }
+
+  // শুরুর পাওনা: money someone owes the shop at the start (e.g. "মাসুদ সাহেব [#1001]" 50,000).
+  async addReceivable(name: string, amount: number, operator: string = "ম্যানেজার", explicitCode?: string): Promise<ExpenseRecord | null> {
     const who = cleanExpenseText(name).replace(/‖/g, " ").trim().slice(0, 40);
-    if (!who) return null;
-    return this.addCashEntry("RECV", who, amount, operator);
+    const amt = round2(Number(amount));
+    if (!who || !Number.isFinite(amt) || amt <= 0) return null;
+    return this.serialize(async () => {
+      await this.init();
+      const rows = await this.query<any>(`SELECT * FROM expense_entries`);
+      const existing = rows.map((r) => this.toExpenseRecord(r));
+      const code = resolveCashPersonCode(buildReceivables(existing), who, explicitCode);
+      const desc = cleanExpenseText(formatCashPersonLabel(who, code), MAX_EXPENSE_DESC_LENGTH);
+      if (!desc) return null;
+      const nowIso = this.nextTimestamp();
+      const rec: ExpenseRecord = {
+        id: `${KIND_PREFIX.RECV}${crypto.randomUUID()}`,
+        description: desc,
+        amount: amt,
+        date: this.getTodayDateString(),
+        time: this.getTodayTimeString(),
+        operator,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      await this.executeTransaction([
+        { sql: this.expenseUpsertSql, params: this.expenseParams(rec) },
+        {
+          sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+          params: [crypto.randomUUID(), rec.id, "INSERT", JSON.stringify({ kind: "EXPENSE", ...rec })],
+        },
+      ]);
+      return rec;
+    });
   }
 
   // "টাকা পাইছি" against one শুরুর পাওনা: a (possibly partial) payment dated today; never above what is left.
   async addReceivablePayment(rcvId: string, amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord | null> {
-    const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
+    const amt = round2(Number(amount));
     if (!Number.isFinite(amt) || amt <= 0) return null;
     const item = buildReceivables(await this.getExpenseEntries()).find((r) => r.id === rcvId);
     if (!item || amt > item.remaining + 0.0001) return null;
     return this.addCashEntry("RECV_PAY", item.name, amt, operator, recvPaymentId(rcvId, crypto.randomUUID()));
+  }
+
+  // Atomic FIFO lump-sum repayment across a person's open RCV entries (oldest entry settled first).
+  async addPersonReceivablePayment(rcvIds: string[], amount: number, operator: string = "ম্যানেজার"): Promise<ExpenseRecord[] | null> {
+    const amt = round2(Number(amount));
+    if (!Number.isFinite(amt) || amt <= 0 || rcvIds.length === 0) return null;
+    const idSet = new Set(rcvIds);
+    return this.serialize(async () => {
+      await this.init();
+      const rows = await this.query<any>(`SELECT * FROM expense_entries`);
+      const existing = rows.map((r) => this.toExpenseRecord(r));
+      const createdAtById = new Map(existing.map((e) => [e.id, e.created_at || ""]));
+      const receivables = buildReceivables(existing);
+      const targets = receivables
+        .filter((r) => idSet.has(r.id) && r.remaining > 0.0001)
+        .sort(
+          (a, b) =>
+            (a.date + " " + a.time).localeCompare(b.date + " " + b.time) ||
+            (createdAtById.get(a.id) || "").localeCompare(createdAtById.get(b.id) || "") ||
+            a.id.localeCompare(b.id)
+        );
+      const totalRem = round2(targets.reduce((s, r) => s + r.remaining, 0));
+      if (targets.length === 0 || amt > totalRem + 0.0001) return null;
+
+      const today = this.getTodayDateString();
+      const timeStr = this.getTodayTimeString();
+      const created: ExpenseRecord[] = [];
+      const statements: DbTransactionStatement[] = [];
+      let left = amt;
+      for (const t of targets) {
+        if (left <= 0.0001) break;
+        const pay = round2(Math.min(left, t.remaining));
+        if (pay <= 0) continue;
+        const desc = cleanExpenseText(t.name, MAX_EXPENSE_DESC_LENGTH);
+        if (!desc) continue;
+        const nowIso = this.nextTimestamp();
+        const rec: ExpenseRecord = {
+          id: recvPaymentId(t.id, crypto.randomUUID()),
+          description: desc,
+          amount: pay,
+          date: today,
+          time: timeStr,
+          operator,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        created.push(rec);
+        statements.push(
+          { sql: this.expenseUpsertSql, params: this.expenseParams(rec) },
+          {
+            sql: `INSERT INTO sync_outbox (mutation_id, record_id, action, payload) VALUES (?, ?, ?, ?)`,
+            params: [crypto.randomUUID(), rec.id, "INSERT", JSON.stringify({ kind: "EXPENSE", ...rec })],
+          }
+        );
+        left = round2(left - pay);
+      }
+      if (created.length === 0) return null;
+      await this.executeTransaction(statements);
+      return created;
+    });
   }
 
   // Sets the opening cash (শুরুর ক্যাশ). There is only ever one; setting it again replaces it.

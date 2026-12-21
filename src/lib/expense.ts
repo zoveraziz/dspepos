@@ -145,22 +145,61 @@ export function handCashFromData(i: {
 // carries the OUT entry it belongs to ("RET-<outUuid>.<uuid>"). Older standalone RET entries
 // (no "." in the id) are kept as "legacy returns".
 export const OUT_SEP = " ‖ ";
-export const MAX_OUT_NAME = 30;
-export const MAX_OUT_DETAIL = 80;
+export const MAX_OUT_NAME = 40;
+export const MAX_OUT_DETAIL = 65;
 
-export function makeOutText(name: unknown, detail: unknown): string {
-  const clean = (v: unknown, max: number) => cleanExpenseText(v).replace(/‖/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim();
-  const n = clean(name, MAX_OUT_NAME);
-  const d = clean(detail, MAX_OUT_DETAIL);
+const bnToEnDigits = (s: string) => s.replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d)));
+
+export function cleanCashPersonCode(code: unknown): string {
+  const digits = bnToEnDigits(String(code ?? "")).replace(/\D/g, "");
+  return /^\d{4,}$/.test(digits) ? digits : "";
+}
+
+export function extractCashPerson(raw: unknown): { name: string; code: string } {
+  const s = String(raw ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+  const m = s.match(/^(.*?)\s*\[#([0-9০-৯]{4,})\]\s*$/);
+  if (!m) return { name: s, code: "" };
+  return { name: m[1].trim(), code: cleanCashPersonCode(m[2]) };
+}
+
+export function formatCashPersonLabel(name: string, code?: string): string {
+  const base = extractCashPerson(name).name.replace(/‖/g, " ").replace(/\s+/g, " ").trim();
+  if (!base) return "";
+  const c = cleanCashPersonCode(code);
+  return c ? `${base} [#${c}]` : base;
+}
+
+export function nextCashPersonCode(codes: Iterable<string>): string {
+  let max = 1000;
+  for (const raw of codes) {
+    const c = cleanCashPersonCode(raw);
+    if (!c) continue;
+    const n = parseInt(c, 10);
+    if (Number.isFinite(n) && n > max) max = n;
+  }
+  return String(max + 1);
+}
+
+export function makeOutText(name: unknown, detail: unknown, code?: string): string {
+  const cleanDetail = (v: unknown, max: number) =>
+    cleanExpenseText(v).replace(/‖/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim();
+  const baseName = extractCashPerson(name).name.replace(/‖/g, " ").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_OUT_NAME).trim();
+  const c = cleanCashPersonCode(code);
+  const n = baseName ? (c ? `${baseName} [#${c}]` : baseName) : "";
+  const d = cleanDetail(detail, MAX_OUT_DETAIL);
   if (!n) return d;
   return d ? `${n}${OUT_SEP}${d}` : n;
 }
 
-export function parseOutText(desc: unknown): { name: string; detail: string } {
+export function parseOutText(desc: unknown): { name: string; detail: string; code: string } {
   const s = String(desc ?? "");
   const i = s.indexOf("‖");
-  if (i < 0) return { name: "", detail: s.trim() };
-  return { name: s.slice(0, i).trim(), detail: s.slice(i + 1).trim() };
+  if (i < 0) {
+    const p = extractCashPerson(s.trim());
+    return { name: "", detail: p.name, code: p.code };
+  }
+  const p = extractCashPerson(s.slice(0, i).trim());
+  return { name: p.name, detail: s.slice(i + 1).trim(), code: p.code };
 }
 
 /** "RET-<outUuid>.<uuid>" → "OUT-<outUuid>"; null for a standalone / legacy return. */
@@ -177,7 +216,7 @@ export const repaymentId = (outId: string, uuid: string) => `${KIND_PREFIX.RETUR
 interface CashRowLike { id: string; description: string; amount: number; date: string; time: string }
 export interface LoanPayment { id: string; amount: number; date: string; time: string }
 export interface LoanRow {
-  id: string; date: string; time: string; name: string; detail: string; amount: number;
+  id: string; date: string; time: string; name: string; detail: string; code: string; amount: number;
   payments: LoanPayment[]; paid: number; remaining: number;
 }
 
@@ -186,13 +225,13 @@ function buildLinked(
   outKind: CashEntryKind,
   retKind: CashEntryKind,
   linkOf: (id: string) => string | null,
-  parse: (desc: string) => { name: string; detail: string }
+  parse: (desc: string) => { name: string; detail: string; code: string }
 ): { loans: LoanRow[]; legacyReturns: CashRowLike[] } {
   const loans = new Map<string, LoanRow>();
   for (const r of rows) {
     if (entryKind(r.id) !== outKind) continue;
-    const { name, detail } = parse(r.description);
-    loans.set(r.id, { id: r.id, date: r.date, time: r.time, name, detail, amount: r.amount, payments: [], paid: 0, remaining: r.amount });
+    const { name, detail, code } = parse(r.description);
+    loans.set(r.id, { id: r.id, date: r.date, time: r.time, name, detail, code, amount: r.amount, payments: [], paid: 0, remaining: r.amount });
   }
   const legacyReturns: CashRowLike[] = [];
   for (const r of rows) {
@@ -225,7 +264,167 @@ export const recvPaymentId = (rcvId: string, uuid: string) => `${KIND_PREFIX.REC
 
 /** The opening receivables ("শুরুর পাওনা"): who owes how much, what was paid back, what is left. */
 export function buildReceivables(rows: CashRowLike[]): LoanRow[] {
-  return buildLinked(rows, "RECV", "RECV_PAY", recvIdOfPayment, (d) => ({ name: String(d ?? "").trim(), detail: "" })).loans;
+  return buildLinked(rows, "RECV", "RECV_PAY", recvIdOfPayment, (d) => {
+    const p = extractCashPerson(d);
+    return { name: p.name, detail: "", code: p.code };
+  }).loans;
+}
+
+export interface CashPersonTimelineItem {
+  kind: "TAKEN" | "PAYMENT";
+  entryId: string;
+  paymentId?: string;
+  date: string;
+  time: string;
+  amount: number;
+  detail?: string;
+}
+
+export interface CashPersonSummary {
+  kind: "out" | "receivable";
+  code: string;
+  name: string;
+  totalTaken: number;
+  totalPaid: number;
+  remaining: number;
+  entryCount: number;
+  lastDate: string;
+  entries: LoanRow[];
+  timeline: CashPersonTimelineItem[];
+}
+
+export function buildCashPeople(
+  loans: LoanRow[],
+  kind: "out" | "receivable"
+): { people: CashPersonSummary[]; codeByEntryId: Map<string, string> } {
+  const sorted = [...loans].sort(
+    (a, b) => (a.date + " " + a.time).localeCompare(b.date + " " + b.time) || a.id.localeCompare(b.id)
+  );
+  const groups = new Map<
+    string,
+    {
+      code: string;
+      name: string;
+      totalTaken: number;
+      totalPaid: number;
+      lastDate: string;
+      entries: LoanRow[];
+      timeline: CashPersonTimelineItem[];
+    }
+  >();
+  const nameToCode = new Map<string, string>();
+  const usedCodes = new Set<string>();
+  const codeByEntryId = new Map<string, string>();
+
+  for (const l of sorted) {
+    const personName = (l.name || l.detail || "—").normalize("NFC").trim();
+    const nameKey = personName.toLowerCase();
+    const explicit = cleanCashPersonCode(l.code);
+    let code: string;
+    if (explicit) {
+      code = explicit;
+    } else if (nameToCode.has(nameKey)) {
+      code = nameToCode.get(nameKey)!;
+    } else {
+      code = nextCashPersonCode(usedCodes);
+    }
+    usedCodes.add(code);
+    codeByEntryId.set(l.id, code);
+    if (!nameToCode.has(nameKey)) {
+      nameToCode.set(nameKey, code);
+    }
+
+    let g = groups.get(code);
+    if (!g) {
+      g = {
+        code,
+        name: personName,
+        totalTaken: 0,
+        totalPaid: 0,
+        lastDate: l.date || "",
+        entries: [],
+        timeline: [],
+      };
+      groups.set(code, g);
+    }
+    if (personName && personName !== "—" && (g.name === "—" || !g.name)) {
+      g.name = personName;
+    }
+    g.entries.push(l);
+    g.totalTaken = round2(g.totalTaken + l.amount);
+    g.totalPaid = round2(g.totalPaid + l.paid);
+    if (l.date && l.date > g.lastDate) g.lastDate = l.date;
+
+    g.timeline.push({
+      kind: "TAKEN",
+      entryId: l.id,
+      date: l.date,
+      time: l.time,
+      amount: l.amount,
+      detail: l.name && l.detail ? l.detail : undefined,
+    });
+    for (const p of l.payments) {
+      if (p.date && p.date > g.lastDate) g.lastDate = p.date;
+      g.timeline.push({
+        kind: "PAYMENT",
+        entryId: l.id,
+        paymentId: p.id,
+        date: p.date,
+        time: p.time,
+        amount: p.amount,
+      });
+    }
+  }
+
+  const people: CashPersonSummary[] = [...groups.values()].map((g) => {
+    const remaining = Math.max(0, round2(g.totalTaken - g.totalPaid));
+    g.timeline.sort((a, b) => {
+      const cmp = (b.date + " " + b.time).localeCompare(a.date + " " + a.time);
+      if (cmp !== 0) return cmp;
+      if (a.kind !== b.kind) return a.kind === "PAYMENT" ? -1 : 1;
+      return (b.paymentId || b.entryId).localeCompare(a.paymentId || a.entryId);
+    });
+    return {
+      kind,
+      code: g.code,
+      name: g.name,
+      totalTaken: g.totalTaken,
+      totalPaid: g.totalPaid,
+      remaining,
+      entryCount: g.entries.length,
+      lastDate: g.lastDate,
+      entries: g.entries,
+      timeline: g.timeline,
+    };
+  });
+
+  people.sort((a, b) => {
+    const aOpen = a.remaining > 0 ? 1 : 0;
+    const bOpen = b.remaining > 0 ? 1 : 0;
+    if (aOpen !== bOpen) return bOpen - aOpen;
+    if (aOpen && a.remaining !== b.remaining) return b.remaining - a.remaining;
+    const dCmp = b.lastDate.localeCompare(a.lastDate);
+    if (dCmp !== 0) return dCmp;
+    return a.code.localeCompare(b.code);
+  });
+
+  return { people, codeByEntryId };
+}
+
+export function resolveCashPersonCode(
+  existingLoans: LoanRow[],
+  name: string,
+  explicitCode?: string
+): string {
+  const c = cleanCashPersonCode(explicitCode);
+  if (c) return c;
+  const { people } = buildCashPeople(existingLoans, "out");
+  const key = String(name ?? "").normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+  if (key) {
+    const match = people.find((p) => p.name.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase() === key);
+    if (match) return match.code;
+  }
+  return nextCashPersonCode(people.map((p) => p.code));
 }
 
 /** Calendar day before `todayIso` ("YYYY-MM-DD") computed strictly in UTC so Asia/Dhaka midnight never drifts. */

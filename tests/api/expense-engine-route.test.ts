@@ -110,7 +110,7 @@ describe("ক্যাশ সামারী: cash-out + repayments through the 
     expect(rows.length).toBe(3);
     const kinds = rows.map((r) => r[7]).sort();
     expect(kinds).toEqual(["ড্রয়ারে ফেরত", "ড্রয়ারে ফেরত", "ড্রয়ারের বাইরে"]);
-    expect(rows.find((r) => r[7] === "ড্রয়ারের বাইরে")![2]).toBe("মালিক ‖ বিকাশে নিলেন");
+    expect(rows.find((r) => r[7] === "ড্রয়ারের বাইরে")![2]).toBe("মালিক [#1001] ‖ বিকাশে নিলেন");
 
     // a brand-new phone rebuilds the same ledger from the Sheet
     await dbManager.clearEverything();
@@ -141,7 +141,7 @@ describe("ক্যাশ সামারী: cash-out + repayments through the 
     expect(await syncEngine.triggerSync()).toBe(true);
     const rows = cashTab();
     expect(rows.map((r) => r[7]).sort()).toEqual(["পাওনা আদায়", "পাওনা আদায়", "শুরুর পাওনা", "শুরুর ক্যাশ"].sort());
-    expect(rows.find((r) => r[7] === "শুরুর পাওনা")![2]).toBe("মাসুদ সাহেব");
+    expect(rows.find((r) => r[7] === "শুরুর পাওনা")![2]).toBe("মাসুদ সাহেব [#1001]");
     expect(tab().length).toBe(0);
 
     // "সব ডাটা মুছে নতুন করে শুরু": sales / expenses go, the cash summary stays (app AND Sheet)
