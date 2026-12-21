@@ -667,9 +667,7 @@ describe("ওপেনিং নগদ ক্যাশ = শুরুর নগ�
     let root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(550000));
-    const calc = q('[data-testid="opening-cash-calc"]')!.textContent || "";
-    expect(calc).toContain(money(500000));
-    expect(calc).toContain(money(50000));
+    expect(q('[data-testid="opening-cash-calc"]')).toBeNull();
     expect(q('[data-testid="receivable-cash-value"]')!.textContent).toContain(money(50000));
     expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(606700)); // 550000 + 50000 (recv) + 7000 - 300
     expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(556700)); // 606700 - 50000 (unpaid recv)
@@ -880,8 +878,8 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
 
     const box3 = q('[data-testid="closing-opening-cash-box"]')!;
     const box4 = q('[data-testid="closing-opening-hand-cash-box"]')!;
-    expect(box3.textContent).toContain("ক্লোজিং / ওপেনিং ক্যাশ");
-    expect(box4.textContent).toContain("ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ");
+    expect(box3.textContent).toContain("গতদিনের ক্যাশ");
+    expect(box4.textContent).toContain("গতদিনের হ্যান্ড ক্যাশ");
     expect(q('[data-testid="closing-opening-date"]')).toBeNull();
     expect(q('[data-testid="closing-opening-hand-date"]')).toBeNull();
     expect(q('[data-testid="closing-cash-value"]')!.textContent).toContain(money(1400));

@@ -4332,6 +4332,42 @@ span.mobile-only {
   background: var(--bg-primary);
 }
 
+@media (max-width: 768px) {
+  .cash-today-grid .kpi-label {
+    white-space: nowrap;
+    font-size: 0.78rem;
+  }
+
+  .cash-summary-meta-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+
+  .cash-summary-meta-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0.15rem;
+    padding: 0.48rem 0.65rem;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .cash-summary-meta-item .text-sm {
+    font-size: 0.75rem;
+    line-height: 1.25;
+  }
+
+  .cash-summary-meta-item:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
 /* Tabular Numbers + Mobile Card-Table Layout for Sales & Purchase Tables */
 .data-table td {
   font-variant-numeric: tabular-nums;

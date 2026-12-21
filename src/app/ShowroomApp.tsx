@@ -4870,13 +4870,13 @@ export default function ShowroomApp() {
                   </div>
                 </div>
                 <div className="kpi-card kpi-card-purple cash-closing-card-accent" data-testid="closing-opening-cash-box">
-                  <div className="kpi-label">{uiLang === "en" ? "Closing / Opening Cash" : "ক্লোজিং / ওপেনিং ক্যাশ"}</div>
+                  <div className="kpi-label">{uiLang === "en" ? "Prev. Day Cash" : "গতদিনের ক্যাশ"}</div>
                   <div className="kpi-value kpi-value-teal" data-testid="closing-cash-value">
                     {formatCurrency(prevDaySummary.cash, digitMode)}
                   </div>
                 </div>
                 <div className="kpi-card kpi-card-purple cash-closing-card-accent" data-testid="closing-opening-hand-cash-box">
-                  <div className="kpi-label">{uiLang === "en" ? "Closing / Opening Hand Cash" : "ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ"}</div>
+                  <div className="kpi-label">{uiLang === "en" ? "Prev. Hand Cash" : "গতদিনের হ্যান্ড ক্যাশ"}</div>
                   <div className="kpi-value kpi-value-amber" data-testid="closing-hand-cash-value">
                     {formatCurrency(prevDaySummary.handCash, digitMode)}
                   </div>
@@ -4887,62 +4887,48 @@ export default function ShowroomApp() {
                 <div className="kpi-card kpi-card-amber" data-testid="opening-cash-input">
                   <div className="kpi-label">🏦 {uiLang === "en" ? "Opening Cash" : "ওপেনিং নগদ ক্যাশ"}</div>
                   {!openingId && userRole !== "guest" ? (
-                    <>
-                      <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="cash-opening-form">
-                        <input
-                          ref={openingInputRef}
-                          type="number"
-                          step="any"
-                          min="0.01"
-                          placeholder={uiLang === "en" ? "Enter amount" : "টাকা লিখুন"}
-                          className="form-input cash-opening-input"
-                          autoComplete="off"
-                        />
-                        <button type="submit" className="btn-table-action cursor-pointer cash-opening-save-btn">
-                          {uiLang === "en" ? "Save" : "সেট করুন"}
-                        </button>
-                      </form>
-                      {receivablePaid > 0 && (
-                        <div className="kpi-sub kpi-sub-teal" data-testid="opening-cash-calc">
-                          + {uiLang === "en" ? "Receivable collected" : "পাওনা উত্তোলন"} {formatCurrency(receivablePaid, digitMode)}
-                        </div>
-                      )}
-                    </>
+                    <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="cash-opening-form">
+                      <input
+                        ref={openingInputRef}
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        placeholder={uiLang === "en" ? "Enter amount" : "টাকা লিখুন"}
+                        className="form-input cash-opening-input"
+                        autoComplete="off"
+                      />
+                      <button type="submit" className="btn-table-action cursor-pointer cash-opening-save-btn">
+                        {uiLang === "en" ? "Save" : "সেট করুন"}
+                      </button>
+                    </form>
                   ) : (
-                    <>
-                      <div className="flex items-center justify-between gap-2 flex-nowrap" data-testid="opening-cash-row" style={{ flexWrap: "nowrap" }}>
-                        <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view" style={{ whiteSpace: "nowrap", minWidth: 0 }}>
-                          {formatCurrency(effectiveOpeningCash, digitMode)}
-                        </div>
-                        {userRole === "admin" && openingId && (
-                          <button
-                            type="button"
-                            data-testid="opening-delete"
-                            onClick={() => {
-                              setDeletePinInput("");
-                              setDeletePinError("");
-                              setPendingDeleteAction({
-                                type: "expense",
-                                recordId: openingId,
-                                summary:
-                                  uiLang === "en"
-                                    ? `Delete the opening cash (${formatCurrency(openingAmount, digitModeRef.current)}).`
-                                    : `ওপেনিং নগদ ক্যাশ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন।`,
-                              });
-                            }}
-                            className="btn-table-danger"
-                            title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
-                          >
-                            🗑️
-                          </button>
-                        )}
+                    <div className="flex items-center justify-between gap-2 flex-nowrap" data-testid="opening-cash-row" style={{ flexWrap: "nowrap" }}>
+                      <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view" style={{ whiteSpace: "nowrap", minWidth: 0 }}>
+                        {formatCurrency(effectiveOpeningCash, digitMode)}
                       </div>
-                      {openingId && receivablePaid > 0 && (
-                        <div className="kpi-sub kpi-sub-teal" data-testid="opening-cash-calc">
-                          {uiLang === "en" ? "Opening" : "শুরুর"} {formatCurrency(openingAmount, digitMode)} + {uiLang === "en" ? "Collected" : "উত্তোলন"} {formatCurrency(receivablePaid, digitMode)}
-                        </div>
+                      {userRole === "admin" && openingId && (
+                        <button
+                          type="button"
+                          data-testid="opening-delete"
+                          onClick={() => {
+                            setDeletePinInput("");
+                            setDeletePinError("");
+                            setPendingDeleteAction({
+                              type: "expense",
+                              recordId: openingId,
+                              summary:
+                                uiLang === "en"
+                                  ? `Delete the opening cash (${formatCurrency(openingAmount, digitModeRef.current)}).`
+                                  : `ওপেনিং নগদ ক্যাশ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন।`,
+                            });
+                          }}
+                          className="btn-table-danger"
+                          title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                        >
+                          🗑️
+                        </button>
                       )}
-                    </>
+                    </div>
                   )}
                 </div>
 
