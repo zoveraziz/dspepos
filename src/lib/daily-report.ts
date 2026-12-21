@@ -2,7 +2,7 @@
 // Pure function (no DB / DOM) so it can be unit-tested. Add-on sections (baki khata,
 // daily expense / cash drawer) appear only when that add-on is ON for the shop.
 import { formatCurrency, formatCustomerCount, type DigitMode, type UiLang } from "@/lib/i18n";
-import { handCashFromData, entryKind, parseOutText } from "@/lib/expense";
+import { handCashFromData, dayCashSummary, entryKind, parseOutText } from "@/lib/expense";
 import { remainingOf, normalizePaymentAt } from "@/lib/due-ledger";
 
 const round2 = (n: number) => {
@@ -82,18 +82,23 @@ export function buildDailyReport(i: DailyReportInput): string {
       sum(i.expenses.filter((x) => entryKind(x.id) === "OUT")) - sum(i.expenses.filter((x) => entryKind(x.id) === "RETURN"))
     );
 
-    // দোকান শুরুর হ্যান্ড ক্যাশ = নগদ ক্যাশ + পাওনা থেকে পরিশোধ হওয়া টাকা (never reset); আজকের ক্যাশ /
-    // আজকের হ্যান্ড ক্যাশ are today only — the same rules as the ক্যাশ সামারী page
-    const { openingCash, totalOpening, receivableTotal, receivableRemaining, receivablePaid } = handCashFromData({
+    const { receivableRemaining } = handCashFromData({
       entries: i.expenses,
       salesByDate: i.salesByDate ?? [{ date: i.today, total: totalSale }],
       dues: i.dueOn ? i.dues : [],
       dueOn: i.dueOn,
     });
-
-    const shopHandCash = Math.round((openingCash + receivablePaid + Number.EPSILON) * 100) / 100;
-    const todayCash = Math.round((totalSale - totalExpense + Number.EPSILON) * 100) / 100;
-    const todayHandCash = Math.round((todayCash - dueSalesToday + collectedToday - outToday + returned + Number.EPSILON) * 100) / 100;
+    const daySum = dayCashSummary({
+      date: i.today,
+      entries: i.expenses,
+      salesByDate: i.salesByDate ?? [{ date: i.today, total: totalSale }],
+      dues: i.dueOn ? i.dues : [],
+      dueOn: i.dueOn,
+    });
+    const openingCash = daySum.openingCash;
+    const receivableCollected = daySum.receivableCollected;
+    const todayCash = daySum.cash;
+    const todayHandCash = daySum.handCash;
 
     // cash-out rows read "নাম ‖ বিবরণ" → show "নাম — বিবরণ"
     const label = (x: ExpenseLike) => {
@@ -110,10 +115,13 @@ export function buildDailyReport(i: DailyReportInput): string {
 
     lines.push(
       bar,
-      `🏦 *${L("দোকান শুরুর ক্যাশ", "Shop Opening Cash")}:* ${m(totalOpening)}`,
-      ...(receivableTotal > 0 ? [`   ${L("এখনো পাওনা (শুরুর)", "Opening receivables still due")}: ${m(receivableRemaining)}`] : []),
-      `🗄️ *${L("দোকান শুরুর হ্যান্ড ক্যাশ", "Shop Opening Hand Cash")}:* ${m(shopHandCash)}`,
-      `   ${L("নগদ", "Cash")} ${m(openingCash)} + ${L("পরিশোধিত পাওনা", "receivable paid")} ${m(receivablePaid)}`,
+      `🏦 *${L("ওপেনিং নগদ ক্যাশ", "Opening Cash")}:* ${m(openingCash)}`,
+      ...(receivableRemaining > 0 || receivableCollected > 0
+        ? [`💰 *${L("পাওনা ক্যাশ", "Receivable Cash")}:* ${m(receivableRemaining)}`]
+        : []),
+      ...(receivableCollected > 0
+        ? [`✅ *${L("পাওনা ক্যাশ উত্তোলন", "Receivable Collected Today")}:* ${m(receivableCollected)}`]
+        : []),
       `🧾 *${L("আজকের মোট খরচ", "Total Expenses")}:* ${m(totalExpense)}`,
       ...listBlock(`${L("খরচের বিবরণ", "Expense details")}:`, expenseList),
       bar,

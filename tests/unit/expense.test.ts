@@ -394,7 +394,7 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
     expect(previousDateString("")).toBe("");
   });
 
-  it("dayCashSummary computes strictly for the requested date and ignores other days, OPENING, and RECV_PAY", () => {
+  it("dayCashSummary includes permanent OPENING + cumulative RCP- in cash/handCash and keeps other days' expenses/sales separate", () => {
     const res = dayCashSummary({
       date: "2026-12-12",
       entries: [
@@ -402,7 +402,8 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
         { id: "OUT-1", amount: 200, date: "2026-12-12", created_at: "2026-12-12T11:00:00Z" },
         { id: "RET-1", amount: 50, date: "2026-12-12", created_at: "2026-12-12T12:00:00Z" },
         { id: "OPN-1", amount: 50000, date: "2026-12-12", created_at: "2026-12-12T08:00:00Z" },
-        { id: "RCP-1", amount: 9000, date: "2026-12-12", created_at: "2026-12-12T09:00:00Z" },
+        { id: "RCV-1", amount: 10000, date: "2026-12-12", created_at: "2026-12-12T08:30:00Z" },
+        { id: "RCP-1.1", amount: 9000, date: "2026-12-12", created_at: "2026-12-12T09:00:00Z" },
         { id: "EXP-prev", amount: 400, date: "2026-12-11", created_at: "2026-12-11T10:00:00Z" },
         { id: "EXP-today", amount: 300, date: "2026-12-13", created_at: "2026-12-13T10:00:00Z" },
       ],
@@ -416,9 +417,12 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
       ],
       dueOn: true,
     });
-    // dueOn (Option ক): cash = 1500 - 100 = 1400; handCash = 1400 - 200 (due) + 50 (collected) - 200 (out) + 50 (ret) = 1100
-    expect(res.cash).toBe(1400);
-    expect(res.handCash).toBe(1100);
+    // openingCash = 50000 + 9000 = 59000; cash = 59000 + 1500 - 100 = 60400
+    // handCash = 60400 - 200 (due) + 50 (collected) - 200 (out) + 50 (ret) = 60100
+    expect(res.openingCash).toBe(59000);
+    expect(res.receivableCollected).toBe(9000);
+    expect(res.cash).toBe(60400);
+    expect(res.handCash).toBe(60100);
     expect(res.creditSales).toBe(200);
     expect(res.collected).toBe(50);
     expect(res.date).toBe("2026-12-12");
@@ -437,6 +441,40 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
     });
     expect(resNoDue.cash).toBe(1400);
     expect(resNoDue.handCash).toBe(1250);
+  });
+
+  it("owner example: opening 50000, sale 1000, receivable paid 1000, out 1000, expense 500 -> cash 51500, handCash 50500; persists to next day", () => {
+    const entries = [
+      { id: "OPN-1", description: "শুরুর ক্যাশ", amount: 50000, date: "2026-12-21", time: "09:00:00", created_at: "2026-12-21T09:00:00Z" },
+      { id: "RCV-k", description: "করিম উদ্দিন", amount: 1000, date: "2026-12-21", time: "09:10:00", created_at: "2026-12-21T09:10:00Z" },
+      { id: "RCP-k.1", description: "করিম উদ্দিন", amount: 1000, date: "2026-12-21", time: "11:00:00", created_at: "2026-12-21T11:00:00Z" },
+      { id: "OUT-1", description: "মালিক", amount: 1000, date: "2026-12-21", time: "12:00:00", created_at: "2026-12-21T12:00:00Z" },
+      { id: "EXP-1", description: "খরচ", amount: 500, date: "2026-12-21", time: "13:00:00", created_at: "2026-12-21T13:00:00Z" },
+    ];
+    const d1 = dayCashSummary({
+      date: "2026-12-21",
+      entries,
+      salesByDate: [{ date: "2026-12-21", total: 1000 }],
+      dues: [],
+      dueOn: false,
+    });
+    expect(d1.openingCash).toBe(51000);
+    expect(d1.receivableCollected).toBe(1000);
+    expect(d1.cash).toBe(51500);
+    expect(d1.handCash).toBe(50500);
+
+    // Next day: OPN (50000) + RCP from yesterday (1000) = 51000 still carries forward permanently!
+    const d2 = dayCashSummary({
+      date: "2026-12-22",
+      entries,
+      salesByDate: [{ date: "2026-12-21", total: 1000 }, { date: "2026-12-22", total: 2000 }],
+      dues: [],
+      dueOn: false,
+    });
+    expect(d2.openingCash).toBe(51000);
+    expect(d2.receivableCollected).toBe(0);
+    expect(d2.cash).toBe(53000);
+    expect(d2.handCash).toBe(53000);
   });
 
   it("owner example: sales 100, expense 20, credit sales 10 -> cash 80, handCash 70; +50 collected -> cash 80, handCash 120", () => {

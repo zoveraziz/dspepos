@@ -236,7 +236,7 @@ export function previousDateString(todayIso: string): string {
   return prev.toISOString().slice(0, 10);
 }
 
-/** Strict single-day Cash & Hand Cash breakdown (used for today's boxes and previous day's closing/opening box). */
+/** Single-day Cash & Hand Cash breakdown (permanent opening cash + receivable collections carry forward). */
 export function dayCashSummary(opts: {
   date: string;
   entries: HandCashEntry[];
@@ -248,6 +248,8 @@ export function dayCashSummary(opts: {
   cash: number;
   handCash: number;
   salesPart: number;
+  openingCash: number;
+  receivableCollected: number;
   expenses: number;
   out: number;
   returned: number;
@@ -265,10 +267,36 @@ export function dayCashSummary(opts: {
   const expenses = sumKind("EXPENSE");
   const out = sumKind("OUT");
   const returned = sumKind("RETURN");
-  // Option ক: আজকের ক্যাশ = বিক্রি − খরচ; আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − বাকি বিক্রি + বাকি আদায় − বের হওয়া + ফেরত
-  const cash = computeHandCash({ openingCash: 0, sales, creditSales: 0, collected: 0, expenses, out: 0, returned: 0 });
+
+  // Permanent opening cash (OPN-) + cumulative receivable repayments (RCP-) up to date `d`
+  const openingEntry = opts.entries
+    .filter((x) => entryKind(x.id) === "OPENING")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const baseOpening = d && openingEntry && openingEntry.date <= d ? openingEntry.amount : 0;
+  const receivables = buildReceivables(opts.entries as unknown as CashRowLike[]);
+  const receivablePaidUpTo = d
+    ? round2(
+        receivables.reduce(
+          (s, r) => s + r.payments.filter((p) => p.date <= d).reduce((a, p) => a + p.amount, 0),
+          0
+        )
+      )
+    : 0;
+  const receivableCollected = d
+    ? round2(
+        receivables.reduce(
+          (s, r) => s + r.payments.filter((p) => p.date === d).reduce((a, p) => a + p.amount, 0),
+          0
+        )
+      )
+    : 0;
+  const openingCash = round2(baseOpening + receivablePaidUpTo);
+
+  // আজকের ক্যাশ = ওপেনিং নগদ ক্যাশ (পাওনা উত্তোলনসহ) + আজকের বিক্রি − আজকের খরচ
+  // আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − বাকি বিক্রি + বাকি উত্তোলন − আজ বের হওয়া + আজ ফেরত এসেছে
+  const cash = computeHandCash({ openingCash, sales, creditSales: 0, collected: 0, expenses, out: 0, returned: 0 });
   const handCash = computeHandCash({ openingCash: 0, sales: cash, creditSales, collected, expenses: 0, out, returned });
-  const salesPart = Math.round((cash + expenses + Number.EPSILON) * 100) / 100;
-  return { date: d, cash, handCash, salesPart, expenses, out, returned, creditSales, collected };
+  const salesPart = round2(sales);
+  return { date: d, cash, handCash, salesPart, openingCash, receivableCollected, expenses, out, returned, creditSales, collected };
 }
 
