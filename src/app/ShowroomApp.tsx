@@ -4847,7 +4847,10 @@ export default function ShowroomApp() {
                 </div>
                 {dueOn && (
                   <div className="kpi-card kpi-card-amber" data-testid="kpi-today-due-sales">
-                    <div className="kpi-label">{uiLang === "en" ? "Today's Due Sales" : "আজকের বাকি বিক্রি"}</div>
+                    <div className="kpi-label">
+                      <span className="desktop-only">{uiLang === "en" ? "Today's Due Sales" : "আজকের বাকি বিক্রি"}</span>
+                      <span className="mobile-only">{uiLang === "en" ? "Due Sales" : "আজকের বাকি"}</span>
+                    </div>
                     <div className="kpi-value kpi-value-amber" data-testid="today-due-sales-value">
                       {formatCurrency(todaySummary.creditSales, digitMode)}
                     </div>
@@ -4885,7 +4888,11 @@ export default function ShowroomApp() {
               {/* Row 3: 2 Equal Cards — Opening Cash (Permanent) | Receivable Cash (Permanent) */}
               <div className="kpi-grid cash-opening-grid mb-4" data-testid="opening-receivable-boxes">
                 <div className="kpi-card kpi-card-amber" data-testid="opening-cash-input">
-                  <div className="kpi-label">🏦 {uiLang === "en" ? "Opening Cash" : "ওপেনিং নগদ ক্যাশ"}</div>
+                  <div className="kpi-label">
+                    🏦{" "}
+                    <span className="desktop-only">{uiLang === "en" ? "Opening Cash" : "ওপেনিং নগদ ক্যাশ"}</span>
+                    <span className="mobile-only">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</span>
+                  </div>
                   {!openingId && userRole !== "guest" ? (
                     <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="cash-opening-form">
                       <input
@@ -4933,7 +4940,11 @@ export default function ShowroomApp() {
                 </div>
 
                 <div className="kpi-card kpi-card-rose" data-testid="receivable-cash-box">
-                  <div className="kpi-label">💰 {uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}</div>
+                  <div className="kpi-label">
+                    💰{" "}
+                    <span className="desktop-only">{uiLang === "en" ? "Receivable Cash" : "পাওনা ক্যাশ"}</span>
+                    <span className="mobile-only">{uiLang === "en" ? "Receivable" : "শুরুর পাওনা"}</span>
+                  </div>
                   <div className="kpi-value kpi-value-rose" data-testid="receivable-cash-value">
                     {formatCurrency(receivableRemaining, digitMode)}
                   </div>
@@ -4943,7 +4954,13 @@ export default function ShowroomApp() {
               <div className="cash-summary-meta-strip" data-testid="cash-move-totals">
                 <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Out today" : "আজ বের হয়েছে"}: </span><b className="text-teal-300">{formatCurrency(outToday, digitMode)}</b></span>
                 <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Received back today" : "আজ ফেরত এসেছে"}: </span><b className="text-teal-300">{formatCurrency(returnedToday, digitMode)}</b></span>
-                <span className="cash-summary-meta-item"><span className="text-slate-400 text-sm">{uiLang === "en" ? "Still to receive (all days)" : "এখনো পাওনা (সব দিনের)"}: </span><b className="text-amber-300">{formatCurrency(stillOutside, digitMode)}</b></span>
+                <span className="cash-summary-meta-item">
+                  <span className="text-slate-400 text-sm">
+                    <span className="desktop-only">{uiLang === "en" ? "Still to receive (all days)" : "এখনো পাওনা (সব দিনের)"}</span>
+                    <span className="mobile-only">{uiLang === "en" ? "Still outside" : "বাইরে পাওনা"}</span>:{" "}
+                  </span>
+                  <b className="text-amber-300">{formatCurrency(stillOutside, digitMode)}</b>
+                </span>
                 {dueOn && (
                   <span className="cash-summary-meta-item" data-testid="today-due-collected-item">
                     <span className="text-slate-400 text-sm">{uiLang === "en" ? "Due collected today" : "বাকি উত্তোলন"}: </span>
@@ -4951,7 +4968,10 @@ export default function ShowroomApp() {
                   </span>
                 )}
                 <span className="cash-summary-meta-item" data-testid="today-receivable-collected-item">
-                  <span className="text-slate-400 text-sm">{uiLang === "en" ? "Receivable collected" : "পাওনা ক্যাশ উত্তোলন"}: </span>
+                  <span className="text-slate-400 text-sm">
+                    <span className="desktop-only">{uiLang === "en" ? "Receivable collected" : "পাওনা ক্যাশ উত্তোলন"}</span>
+                    <span className="mobile-only">{uiLang === "en" ? "Recv. collected" : "পাওনা উত্তোলন"}</span>:{" "}
+                  </span>
                   <b className="text-emerald-300" data-testid="today-receivable-collected-value">{formatCurrency(todayReceivableCollected, digitMode)}</b>
                 </span>
               </div>

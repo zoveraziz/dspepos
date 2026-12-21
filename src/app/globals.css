@@ -4333,7 +4333,9 @@ span.mobile-only {
 }
 
 @media (max-width: 768px) {
-  .cash-today-grid .kpi-label {
+  .cash-overview-grid .kpi-label,
+  .cash-today-grid .kpi-label,
+  .cash-opening-grid .kpi-label {
     white-space: nowrap;
     font-size: 0.78rem;
   }
