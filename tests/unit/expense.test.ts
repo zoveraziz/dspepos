@@ -435,7 +435,7 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
     expect(previousDateString("")).toBe("");
   });
 
-  it("dayCashSummary includes permanent OPENING + cumulative RCP- in cash/handCash and keeps other days' expenses/sales separate", () => {
+  it("dayCashSummary carries forward Cash & Hand Cash cumulatively from OPN date; keeps single-day fields separate", () => {
     const res = dayCashSummary({
       date: "2026-12-12",
       entries: [
@@ -445,7 +445,9 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
         { id: "OPN-1", amount: 50000, date: "2026-12-12", created_at: "2026-12-12T08:00:00Z" },
         { id: "RCV-1", amount: 10000, date: "2026-12-12", created_at: "2026-12-12T08:30:00Z" },
         { id: "RCP-1.1", amount: 9000, date: "2026-12-12", created_at: "2026-12-12T09:00:00Z" },
+        // Before OPN-1 date (2026-12-12) -> excluded once Opening Cash is set so no double counting
         { id: "EXP-prev", amount: 400, date: "2026-12-11", created_at: "2026-12-11T10:00:00Z" },
+        // Future date (2026-12-13) -> excluded from 2026-12-12
         { id: "EXP-today", amount: 300, date: "2026-12-13", created_at: "2026-12-13T10:00:00Z" },
       ],
       salesByDate: [
@@ -486,7 +488,43 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
     expect(resNoDue.handCash).toBe(1250);
   });
 
-  it("owner example: opening 50000, sale 1000, receivable paid 1000, out 1000, expense 500 -> cash 51500, handCash 50500; persists to next day", () => {
+  it("owner example: 22nd closing cash 58000 / handCash 54000 carries straight into 23rd at 12:01 AM; repaying prior due & out brings handCash up to 58000", () => {
+    const entriesDay22 = [
+      { id: "OPN-1", description: "শুরুর ক্যাশ", amount: 50000, date: "2026-12-22", time: "09:00:00", created_at: "2026-12-22T09:00:00Z" },
+      { id: "EXP-1", description: "খরচ", amount: 2000, date: "2026-12-22", time: "12:00:00", created_at: "2026-12-22T12:00:00Z" },
+      { id: "OUT-1", description: "মালিক", amount: 1000, date: "2026-12-22", time: "15:00:00", created_at: "2026-12-22T15:00:00Z" },
+    ];
+    const salesDay22 = [{ date: "2026-12-22", total: 10000 }];
+    const duesDay22 = [{ amount: 3000, date: "2026-12-22", payments: [] as { amount: number; at: string }[] }];
+
+    const d22 = dayCashSummary({ date: "2026-12-22", entries: entriesDay22, salesByDate: salesDay22, dues: duesDay22, dueOn: true });
+    expect(d22.cash).toBe(58000);
+    expect(d22.handCash).toBe(54000);
+
+    // 12:01 AM on 23rd (zero new entries): Cash & Hand Cash start at 58000 & 54000; single-day metrics reset to 0
+    const d23Start = dayCashSummary({ date: "2026-12-23", entries: entriesDay22, salesByDate: salesDay22, dues: duesDay22, dueOn: true });
+    expect(d23Start.cash).toBe(58000);
+    expect(d23Start.handCash).toBe(54000);
+    expect(d23Start.salesPart).toBe(0);
+    expect(d23Start.expenses).toBe(0);
+    expect(d23Start.creditSales).toBe(0);
+    expect(d23Start.out).toBe(0);
+
+    // On 23rd, customer pays back 3000 due and owner returns 1000 cash-out -> handCash climbs to 58000 matching cash!
+    const d23Settled = dayCashSummary({
+      date: "2026-12-23",
+      entries: [...entriesDay22, { id: "RET-1.1", description: "মালিক", amount: 1000, date: "2026-12-23", time: "10:00:00", created_at: "2026-12-23T10:00:00Z" }],
+      salesByDate: salesDay22,
+      dues: [{ amount: 3000, date: "2026-12-22", payments: [{ amount: 3000, at: "2026-12-23 11:00:00" }] }],
+      dueOn: true,
+    });
+    expect(d23Settled.cash).toBe(58000);
+    expect(d23Settled.handCash).toBe(58000);
+    expect(d23Settled.collected).toBe(3000);
+    expect(d23Settled.returned).toBe(1000);
+  });
+
+  it("owner example: opening 50000, sale 1000, receivable paid 1000, out 1000, expense 500 -> cash 51500, handCash 50500; carries forward to next day", () => {
     const entries = [
       { id: "OPN-1", description: "শুরুর ক্যাশ", amount: 50000, date: "2026-12-21", time: "09:00:00", created_at: "2026-12-21T09:00:00Z" },
       { id: "RCV-k", description: "করিম উদ্দিন", amount: 1000, date: "2026-12-21", time: "09:10:00", created_at: "2026-12-21T09:10:00Z" },
@@ -506,7 +544,7 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
     expect(d1.cash).toBe(51500);
     expect(d1.handCash).toBe(50500);
 
-    // Next day: OPN (50000) + RCP from yesterday (1000) = 51000 still carries forward permanently!
+    // Next day (+2000 sale): cash = 51500 + 2000 = 53500; handCash = 50500 + 2000 = 52500
     const d2 = dayCashSummary({
       date: "2026-12-22",
       entries,
@@ -516,8 +554,9 @@ describe("previousDateString and dayCashSummary (ক্লোজিং ক্য
     });
     expect(d2.openingCash).toBe(51000);
     expect(d2.receivableCollected).toBe(0);
-    expect(d2.cash).toBe(53000);
-    expect(d2.handCash).toBe(53000);
+    expect(d2.salesPart).toBe(2000);
+    expect(d2.cash).toBe(53500);
+    expect(d2.handCash).toBe(52500);
   });
 
   it("owner example: sales 100, expense 20, credit sales 10 -> cash 80, handCash 70; +50 collected -> cash 80, handCash 120", () => {

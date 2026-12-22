@@ -72,7 +72,8 @@ describe("buildDailyReport", () => {
       ],
     });
     expect(r).toContain("ওপেনিং নগদ ক্যাশ:* ৳2,000");
-    expect(r).toContain("আজকের হ্যান্ড ক্যাশ:* ৳3,400"); // opening 2000 + sale 1000 + 400 returned
+    expect(r).toContain("আজকের ক্যাশ:* ৳9,500"); // opening 2000 + (4000+3000+1000 sales) - 500 expense
+    expect(r).toContain("আজকের হ্যান্ড ক্যাশ:* ৳8,400"); // 9500 - 1500 out + 400 returned
     expect(r).toContain("আজ ফেরত এসেছে:* ৳400");
     expect(r).toContain("শুরুর স্টক MRP:* ৳5,000");
   });

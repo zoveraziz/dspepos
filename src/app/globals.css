@@ -5367,3 +5367,25 @@ span.mobile-only {
     width: 100%;
   }
 }
+
+.permanent-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 0.85rem;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-muted);
+  box-shadow: none !important;
+  cursor: default;
+}
+
+[data-theme="light"] .permanent-lock-badge {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}

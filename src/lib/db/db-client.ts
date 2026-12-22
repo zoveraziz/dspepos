@@ -824,18 +824,15 @@ class DatabaseManager {
     return this.addCashEntry("OPENING", "শুরুর ক্যাশ", amt, operator);
   }
 
-  // শুরুর স্টক MRP (opening stock): one persistent value, stored with the other Sheet-synced entries
-  // so every phone sees the same number. Setting it again replaces it; 0 clears it.
+  // ওপেনিং স্টক (opening stock): one permanent value, stored with the other Sheet-synced entries
+  // so every phone sees the same number. Never resets at month end; only cleared on full system reset.
   async setOpeningStock(amount: number, operator: string = "অ্যাডমিন"): Promise<ExpenseRecord | null> {
     const amt = Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
     if (!Number.isFinite(amt) || amt < 0) return null;
-    const currentMonth = this.getTodayDateString().slice(0, 7);
-    const old = (await this.getExpenseEntries()).filter(
-      (x) => x.id.startsWith(KIND_PREFIX.STOCK) && String(x.date || "").startsWith(currentMonth)
-    );
+    const old = (await this.getExpenseEntries()).filter((x) => x.id.startsWith(KIND_PREFIX.STOCK));
     for (const o of old) await this.deleteExpense(o.id);
     if (amt === 0) return null;
-    return this.addCashEntry("STOCK", "শুরুর স্টক MRP", amt, operator);
+    return this.addCashEntry("STOCK", "ওপেনিং স্টক", amt, operator);
   }
 
   async addOpeningStockItem(description: string, totalCost: number, operator: string = "অ্যাডমিন"): Promise<ExpenseRecord | null> {
@@ -1400,27 +1397,15 @@ class DatabaseManager {
       dateMap.set(todayStr, { purchase: 0, purchaseMrp: 0, sale: 0, saleCost: 0, count: 0, profit: 0, profitCount: 0 });
     }
 
-    // Sort Dates Ascending to calculate running cumulative stock starting from Month's Opening Stock
+    // Sort Dates Ascending to calculate continuous running cumulative stock from permanent Opening Stock
+    // (never resets at month or year boundaries).
     const sortedDates = Array.from(dateMap.keys()).sort();
-    const todayMonth = todayStr.slice(0, 7);
-    const hasMonthlyMap = Boolean(monthlyOpeningMap && Object.keys(monthlyOpeningMap).length > 0);
-    let lastMonth = "";
     let cumulativeStock = Math.max(0, Number(openingStock) || 0);
     let cumulativeMrp = Math.max(0, Number(openingStock) || 0);
     let cumulativeCost = Math.max(0, Number(openingStockCost) || 0);
     const result: DailySummaryRow[] = [];
 
     sortedDates.forEach((date) => {
-      const month = date.slice(0, 7);
-      if (hasMonthlyMap && month !== lastMonth) {
-        const entry = monthlyOpeningMap![month];
-        const fallbackMrp = month === todayMonth ? Number(openingStock) || 0 : 0;
-        const fallbackCost = month === todayMonth ? Number(openingStockCost) || 0 : 0;
-        cumulativeStock = Math.max(0, Number(entry ? entry.mrp : fallbackMrp) || 0);
-        cumulativeMrp = cumulativeStock;
-        cumulativeCost = Math.max(0, Number(entry ? entry.cost : fallbackCost) || 0);
-        lastMonth = month;
-      }
       const data = dateMap.get(date)!;
       const dayOpening = round2(cumulativeStock);
       const dayTotalStock = round2(dayOpening + data.purchase);

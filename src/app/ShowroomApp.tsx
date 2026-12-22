@@ -297,6 +297,13 @@ export default function ShowroomApp() {
   const stockMigratingRef = useRef(false);
   const openingStockInputRef = useRef<HTMLInputElement>(null);
   const [openingStockSaved, setOpeningStockSaved] = useState(false);
+  const [hasOpeningStockLocked, setHasOpeningStockLocked] = useState(false);
+  // Option 1: strict permanent lock + confirmation popup before saving Opening Cash / Opening Stock
+  const [pendingPermanentLock, setPendingPermanentLock] = useState<{
+    kind: "opening_cash" | "opening_stock";
+    amount: number;
+  } | null>(null);
+  const [isConfirmingPermanentLock, setIsConfirmingPermanentLock] = useState(false);
 
   // Monthly Table Footer Grand Totals
   const monthlyGrandTotalOpeningRef = useRef<HTMLTableCellElement>(null);
@@ -591,6 +598,7 @@ export default function ShowroomApp() {
     setUserRole("guest");
     userRoleRef.current = "guest";
     setPendingDeleteAction(null);
+    setPendingPermanentLock(null);
     setDeletePinInput("");
     setDeletePinError("");
     setShowOpeningStockModal(false);
@@ -933,11 +941,9 @@ export default function ShowroomApp() {
       const allTx = await dbManager.getAllActiveTransactions();
       const dues = await dbManager.getDueEntries();
       let expenseRows = await dbManager.getExpenseEntries();
-      const todayMonth = dbManager.getTodayDateString().slice(0, 7);
-      // শুরুর স্টক MRP comes from the Sheet-synced entries for the current month (auto-resets at month end).
-      // A value saved the old way (only on this phone) is moved into the Sheet once, then the old copy is removed.
+      // ওপেনিং স্টক (Opening Stock) is permanent across months/years; only cleared on full system reset.
       let stockRow = expenseRows
-        .filter((x) => entryKind(x.id) === "STOCK" && String(x.date || "").startsWith(todayMonth))
+        .filter((x) => entryKind(x.id) === "STOCK")
         .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
       if (!stockRow) {
         let legacy = 0;
@@ -954,7 +960,7 @@ export default function ShowroomApp() {
             } catch {}
             expenseRows = await dbManager.getExpenseEntries();
             stockRow = expenseRows
-              .filter((x) => entryKind(x.id) === "STOCK" && String(x.date || "").startsWith(todayMonth))
+              .filter((x) => entryKind(x.id) === "STOCK")
               .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
             syncEngine.triggerSync();
             // newer refreshes that started while we were moving the value saw "no stock yet": run one more
@@ -967,45 +973,18 @@ export default function ShowroomApp() {
       const allStockItems = expenseRows
         .filter((x) => entryKind(x.id) === "STOCK_ITEM")
         .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-      const stockItems = allStockItems.filter((x) => String(x.date || "").startsWith(todayMonth));
+      const stockItems = allStockItems;
       const osSummary = summarizeOpeningStockItems(stockItems);
       const useItemizedOpening = Boolean(featureFlagsRef.current.opening_stock_itemized);
       const stockValue = useItemizedOpening ? osSummary.totalMrp : (stockRow ? stockRow.amount : 0);
       const stockCostValue = useItemizedOpening ? osSummary.totalCost : 0;
 
-      // Build per-month opening stock checkpoints so cross-month ledgers reset cleanly at month ends.
-      const monthlyOpeningMap: Record<string, { mrp: number; cost: number }> = {};
-      if (useItemizedOpening) {
-        const itemsByMonth = new Map<string, ExpenseRecord[]>();
-        for (const item of allStockItems) {
-          const m = String(item.date || "").slice(0, 7);
-          if (!/^\d{4}-\d{2}$/.test(m)) continue;
-          if (!itemsByMonth.has(m)) itemsByMonth.set(m, []);
-          itemsByMonth.get(m)!.push(item);
-        }
-        for (const [m, items] of itemsByMonth) {
-          const sumM = summarizeOpeningStockItems(items);
-          monthlyOpeningMap[m] = { mrp: sumM.totalMrp, cost: sumM.totalCost };
-        }
-      } else {
-        const latestStockByMonth = new Map<string, ExpenseRecord>();
-        for (const r of expenseRows) {
-          if (entryKind(r.id) !== "STOCK") continue;
-          const m = String(r.date || "").slice(0, 7);
-          if (!/^\d{4}-\d{2}$/.test(m)) continue;
-          const prev = latestStockByMonth.get(m);
-          if (!prev || r.created_at.localeCompare(prev.created_at) > 0) {
-            latestStockByMonth.set(m, r);
-          }
-        }
-        for (const [m, r] of latestStockByMonth) {
-          monthlyOpeningMap[m] = { mrp: r.amount, cost: 0 };
-        }
-      }
-      monthlyOpeningMap[todayMonth] = { mrp: stockValue, cost: stockCostValue };
-      monthlyOpeningMapRef.current = monthlyOpeningMap;
+      const todayMonth = dbManager.getTodayDateString().slice(0, 7);
+      monthlyOpeningMapRef.current = {
+        [todayMonth]: { mrp: stockValue, cost: stockCostValue },
+      };
 
-      const summaries = await dbManager.getDailySummaries(stockValue, stockCostValue, monthlyOpeningMap);
+      const summaries = await dbManager.getDailySummaries(stockValue, stockCostValue);
 
       // a newer refresh has started meanwhile: its result is fresher, drop this one
       if (seq !== refreshSeqRef.current) return;
@@ -1017,6 +996,7 @@ export default function ShowroomApp() {
       setOpeningStock(stockValue);
       setOpeningStockCost(stockCostValue);
       setOpeningStockItems(stockItems);
+      setHasOpeningStockLocked(Boolean(stockRow && stockRow.amount > 0));
       setDueEntries(dues);
       setExpenseEntries(expenseRows);
 
@@ -1048,14 +1028,12 @@ export default function ShowroomApp() {
       }
       for (const [d] of expenseByDay) {
         if (!summaries.some((r) => r.date === d)) {
-          const dMonth = d.slice(0, 7);
-          const mOpen = monthlyOpeningMap[dMonth];
           const earlier = summaries
-            .filter((r) => r.date < d && r.date.slice(0, 7) === dMonth)
+            .filter((r) => r.date < d)
             .sort((a, b) => b.date.localeCompare(a.date))[0];
-          const carry = earlier ? earlier.remaining_stock : (mOpen ? mOpen.mrp : (dMonth === todayMonth ? stockValue : 0));
-          const carryMrp = earlier ? (earlier.remaining_stock_mrp ?? earlier.remaining_stock) : (mOpen ? mOpen.mrp : (dMonth === todayMonth ? stockValue : 0));
-          const carryCost = earlier ? (earlier.remaining_stock_cost ?? 0) : (mOpen ? mOpen.cost : (dMonth === todayMonth ? stockCostValue : 0));
+          const carry = earlier ? earlier.remaining_stock : stockValue;
+          const carryMrp = earlier ? (earlier.remaining_stock_mrp ?? earlier.remaining_stock) : stockValue;
+          const carryCost = earlier ? (earlier.remaining_stock_cost ?? 0) : stockCostValue;
           summaries.push({
             date: d,
             opening_stock: carry,
@@ -1494,21 +1472,75 @@ export default function ShowroomApp() {
     if (monthlyGrandTotalProfitRef.current) monthlyGrandTotalProfitRef.current.textContent = formatCurrency(totalFilteredProfit, curDigits);
   };
 
-  // Save Month's Opening Stock (মাসের শুরুর স্টক — Admin only)
+  // Save Opening Stock (ওপেনিং স্টক — Admin only, strictly locked once saved via confirmation modal)
   const handleSaveOpeningStock = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (userRoleRef.current !== "admin" || isSavingOpeningStockRef.current) return;
-    isSavingOpeningStockRef.current = true;
+    if (hasOpeningStockLocked || openingStockRef.current > 0) {
+      showToast(
+        uiLangRef.current === "en"
+          ? "Opening Stock is permanently locked. Use Full Reset to clear all data."
+          : "ওপেনিং স্টক স্থায়ীভাবে লক করা। বদলাতে 'সমস্ত ডাটা মুছে নতুন করে শুরু করুন' ব্যবহার করুন।",
+        "error"
+      );
+      return;
+    }
+    const raw = openingStockInputRef.current?.value ?? "0";
+    const parsed = parseFloat(toEnglishDigits(raw));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      showToast(
+        uiLangRef.current === "en"
+          ? "Please enter a valid Opening Stock amount."
+          : "সঠিক ওপেনিং স্টকের পরিমাণ লিখুন।",
+        "error"
+      );
+      openingStockInputRef.current?.focus();
+      return;
+    }
+    setPendingPermanentLock({ kind: "opening_stock", amount: round2State(parsed) });
+  };
+
+  const handleConfirmPermanentLock = async () => {
+    if (!pendingPermanentLock || isConfirmingPermanentLock) return;
+    const { kind, amount } = pendingPermanentLock;
+    setIsConfirmingPermanentLock(true);
     try {
-      const raw = openingStockInputRef.current?.value ?? "0";
-      const parsed = Math.max(0, parseFloat(toEnglishDigits(raw)) || 0);
-      await dbManager.setOpeningStock(parsed, "অ্যাডমিন");
-      await refreshAllData();
-      syncEngine.triggerSync();
-      setOpeningStockSaved(true);
-      setTimeout(() => setOpeningStockSaved(false), 2500);
+      if (kind === "opening_cash") {
+        if (userRoleRef.current !== "admin" && !isDemoModeRef.current) return;
+        const rec = await dbManager.setOpeningCash(amount, currentOperatorLabel());
+        if (!rec) return;
+        markDemoDataIfActive();
+        if (openingInputRef.current) openingInputRef.current.value = "";
+        setPendingPermanentLock(null);
+        await refreshAllData();
+        showToast(
+          uiLangRef.current === "en"
+            ? `Opening cash locked: ${amount}`
+            : `ওপেনিং নগদ ক্যাশ লক হয়েছে: ${amount} টাকা`,
+          "success"
+        );
+        syncEngine.triggerSync();
+      } else {
+        if (userRoleRef.current !== "admin") return;
+        const rec = await dbManager.setOpeningStock(amount, "অ্যাডমিন");
+        if (!rec) return;
+        if (openingStockInputRef.current) openingStockInputRef.current.value = "";
+        setPendingPermanentLock(null);
+        await refreshAllData();
+        syncEngine.triggerSync();
+        setOpeningStockSaved(true);
+        setTimeout(() => setOpeningStockSaved(false), 2500);
+        showToast(
+          uiLangRef.current === "en"
+            ? `Opening stock locked: ${amount}`
+            : `ওপেনিং স্টক লক হয়েছে: ${amount} টাকা`,
+          "success"
+        );
+      }
+    } catch (err: any) {
+      showToast("সেভ করতে সমস্যা হয়েছে: " + (err?.message || err), "error");
     } finally {
-      isSavingOpeningStockRef.current = false;
+      setIsConfirmingPermanentLock(false);
     }
   };
 
@@ -2154,13 +2186,26 @@ export default function ShowroomApp() {
   const handleOpeningSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isEntryLockedRef.current) {
-      openLoginModal("manager");
+      openLoginModal("admin");
+      return;
+    }
+    if (userRoleRef.current !== "admin" && !isDemoModeRef.current) {
+      showToast(
+        uiLangRef.current === "en"
+          ? "Only Admin can set Opening Cash."
+          : "ওপেনিং নগদ ক্যাশ শুধুমাত্র অ্যাডমিন সেট করতে পারবেন।",
+        "error"
+      );
       return;
     }
     if (!featureFlags.addon_expense || !openingInputRef.current || isSavingCashRef.current) return;
     if (openingId) {
-      // already set: only an admin can delete it (🗑️) and start again
-      showToast(uiLang === "en" ? "Opening cash is already set. Only the Admin can delete it." : "ওপেনিং নগদ ক্যাশ দেওয়া আছে। বদলাতে অ্যাডমিনকে মুছতে হবে।", "error");
+      showToast(
+        uiLangRef.current === "en"
+          ? "Opening Cash is permanently locked. Use Full Reset to clear all data."
+          : "ওপেনিং নগদ ক্যাশ স্থায়ীভাবে লক করা। বদলাতে 'সমস্ত ডাটা মুছে নতুন করে শুরু করুন' ব্যবহার করুন।",
+        "error"
+      );
       return;
     }
     const val = parseFloat(toEnglishDigits(openingInputRef.current.value));
@@ -2169,20 +2214,7 @@ export default function ShowroomApp() {
       openingInputRef.current.focus();
       return;
     }
-    isSavingCashRef.current = true;
-    try {
-      const rec = await dbManager.setOpeningCash(val, currentOperatorLabel());
-      if (!rec) return;
-      markDemoDataIfActive();
-      openingInputRef.current.value = "";
-      await refreshAllData();
-      showToast(uiLang === "en" ? `Opening cash set: ${val}` : `ওপেনিং নগদ ক্যাশ: ${val} টাকা`, "success");
-      syncEngine.triggerSync();
-    } catch (err: any) {
-      showToast("সেভ করতে সমস্যা হয়েছে: " + err.message, "error");
-    } finally {
-      isSavingCashRef.current = false;
-    }
+    setPendingPermanentLock({ kind: "opening_cash", amount: round2State(val) });
   };
 
   // Standalone due entry (বাকি খাতা): creates a Due Ledger record with a 4-digit ID and
@@ -2675,6 +2707,7 @@ export default function ShowroomApp() {
 
     const actionToRun = pendingDeleteAction;
     setPendingDeleteAction(null);
+    setPendingPermanentLock(null);
     setDeletePinInput("");
     setDeletePinError("");
 
@@ -2696,6 +2729,8 @@ export default function ShowroomApp() {
         setOpeningStock(0);
         setOpeningStockCost(0);
         setOpeningStockItems([]);
+        setHasOpeningStockLocked(false);
+        setPendingPermanentLock(null);
         setShowOpeningStockModal(false);
         openingStockRef.current = 0;
         openingStockCostRef.current = 0;
@@ -2711,6 +2746,16 @@ export default function ShowroomApp() {
           "success"
         );
       } else if (actionToRun.type === "expense" && actionToRun.recordId) {
+        const k = entryKind(actionToRun.recordId);
+        if (k === "OPENING" || k === "STOCK") {
+          showToast(
+            uiLang === "en"
+              ? "Opening Cash & Opening Stock are permanently locked. Use Full Reset to clear all data."
+              : "ওপেনিং নগদ ক্যাশ ও ওপেনিং স্টক স্থায়ীভাবে লক করা। শুধুমাত্র সম্পূর্ণ রিসেটে মুছে ফেলা যাবে।",
+            "error"
+          );
+          return;
+        }
         await dbManager.deleteExpense(actionToRun.recordId);
         await refreshAllData();
         syncEngine.triggerSync();
@@ -2874,6 +2919,8 @@ export default function ShowroomApp() {
       setActiveCashPerson(null);
       setRepayLoanId(null);
       setDueSlipId(null);
+      setPendingPermanentLock(null);
+      setHasOpeningStockLocked(false);
       setSelectedDueCustomerCode("");
       setSelectedCashPersonCode("");
       await refreshAllData();
@@ -4283,36 +4330,42 @@ export default function ShowroomApp() {
                       {formatCurrency(openingStock, digitMode)}
                     </div>
                   )
-                ) : userRole === "admin" ? (
-                  <>
-                    <form onSubmit={handleSaveOpeningStock} className="opening-stock-inline-form">
-                      <div className="opening-stock-inline-wrap">
-                        <span className="opening-stock-currency">৳</span>
-                        <input
-                          ref={openingStockInputRef}
-                          type="number"
-                          step="any"
-                          min="0"
-                          defaultValue={openingStock > 0 ? openingStock : ""}
-                          key={`opening-${openingStock}`}
-                          placeholder="0"
-                          className="opening-stock-input"
-                          aria-label={t.openingStockTitle}
-                        />
-                      </div>
-                      <button type="submit" className="btn-opening-inline-save cursor-pointer">
-                        {uiLang === "en" ? "Save" : "সেভ"}
-                      </button>
-                    </form>
-                    {openingStockSaved && (
-                      <div className="opening-stock-saved-msg">
-                        ✓ {uiLang === "en" ? "Saved!" : "সেভ হয়েছে!"}
-                      </div>
-                    )}
-                  </>
+                ) : userRole === "admin" && !hasOpeningStockLocked && openingStock <= 0 ? (
+                  <form onSubmit={handleSaveOpeningStock} className="opening-stock-inline-form">
+                    <div className="opening-stock-inline-wrap">
+                      <span className="opening-stock-currency">৳</span>
+                      <input
+                        ref={openingStockInputRef}
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        placeholder="0"
+                        className="opening-stock-input"
+                        aria-label={t.openingStockTitle}
+                      />
+                    </div>
+                    <button type="submit" className="btn-opening-inline-save cursor-pointer">
+                      {uiLang === "en" ? "Save" : "সেভ"}
+                    </button>
+                  </form>
                 ) : (
-                  <div className="monthly-kpi-val monthly-kpi-val-indigo" data-testid="monthly-opening-stock-value">
-                    {formatCurrency(openingStock, digitMode)}
+                  <div className="flex items-center justify-between gap-2 flex-nowrap" data-testid="opening-stock-row" style={{ flexWrap: "nowrap" }}>
+                    <div className="monthly-kpi-val monthly-kpi-val-indigo" data-testid="monthly-opening-stock-value" style={{ whiteSpace: "nowrap", minWidth: 0 }}>
+                      {formatCurrency(openingStock, digitMode)}
+                    </div>
+                    {(hasOpeningStockLocked || openingStock > 0) && (
+                      <span
+                        data-testid="opening-stock-locked-badge"
+                        className="permanent-lock-badge"
+                        title={
+                          uiLang === "en"
+                            ? "Permanently locked (only cleared on full reset)"
+                            : "স্থায়ীভাবে লক করা (শুধু সম্পূর্ণ রিসেটে মুছবে)"
+                        }
+                      >
+                        🔒
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -4990,7 +5043,7 @@ export default function ShowroomApp() {
                     <span className="desktop-only">{uiLang === "en" ? "Opening Cash" : "ওপেনিং নগদ ক্যাশ"}</span>
                     <span className="mobile-only">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</span>
                   </div>
-                  {!openingId && !isEntryLocked ? (
+                  {!openingId && (userRole === "admin" || isDemoMode) ? (
                     <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="cash-opening-form">
                       <input
                         ref={openingInputRef}
@@ -5010,27 +5063,18 @@ export default function ShowroomApp() {
                       <div className="kpi-value kpi-value-amber" data-testid="opening-cash-view" style={{ whiteSpace: "nowrap", minWidth: 0 }}>
                         {formatCurrency(effectiveOpeningCash, digitMode)}
                       </div>
-                      {userRole === "admin" && openingId && (
-                        <button
-                          type="button"
-                          data-testid="opening-delete"
-                          onClick={() => {
-                            setDeletePinInput("");
-                            setDeletePinError("");
-                            setPendingDeleteAction({
-                              type: "expense",
-                              recordId: openingId,
-                              summary:
-                                uiLang === "en"
-                                  ? `Delete the opening cash (${formatCurrency(openingAmount, digitModeRef.current)}).`
-                                  : `ওপেনিং নগদ ক্যাশ (${formatCurrency(openingAmount, digitModeRef.current)}) মুছুন।`,
-                            });
-                          }}
-                          className="btn-table-danger"
-                          title={uiLang === "en" ? "Delete (Admin)" : "মুছুন (অ্যাডমিন)"}
+                      {openingId && (
+                        <span
+                          data-testid="opening-cash-locked-badge"
+                          className="permanent-lock-badge"
+                          title={
+                            uiLang === "en"
+                              ? "Permanently locked (only cleared on full reset)"
+                              : "স্থায়ীভাবে লক করা (শুধু সম্পূর্ণ রিসেটে মুছবে)"
+                          }
                         >
-                          🗑️
-                        </button>
+                          🔒
+                        </span>
                       )}
                     </div>
                   )}
@@ -7139,7 +7183,7 @@ export default function ShowroomApp() {
                   <span style={{ fontSize: "1.45rem" }}>📋</span>
                   <div>
                     <h3 style={{ fontSize: "1.1rem", fontWeight: 700 }}>
-                      {uiLang === "en" ? "Opening Stock Details" : "মাস শুরুর স্টক বিবরণ"}
+                      {uiLang === "en" ? "Opening Stock Details" : "ওপেনিং স্টক বিবরণ"}
                     </h3>
                     <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
                       {uiLang === "en"
@@ -7360,6 +7404,98 @@ export default function ShowroomApp() {
           </div>
         );
       })()}
+
+      {/* PERMANENT LOCK CONFIRMATION MODAL (Opening Cash & Opening Stock) */}
+      {pendingPermanentLock && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!isConfirmingPermanentLock) setPendingPermanentLock(null);
+          }}
+        >
+          <div
+            className="modal-card"
+            data-testid="permanent-lock-confirm-modal"
+            style={{ borderColor: "rgba(245, 158, 11, 0.55)", maxWidth: "440px", width: "94%" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+                <span style={{ fontSize: "1.45rem" }}>🔒</span>
+                <div>
+                  <h3 style={{ fontSize: "1.06rem", fontWeight: 700, color: "#fbbf24" }}>
+                    {uiLang === "en" ? "Confirm Permanent Lock" : "স্থায়ীভাবে লক নিশ্চিত করুন"}
+                  </h3>
+                  <p style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                    {pendingPermanentLock.kind === "opening_cash"
+                      ? (uiLang === "en" ? "Opening Cash" : "ওপেনিং নগদ ক্যাশ")
+                      : (uiLang === "en" ? "Opening Stock" : "ওপেনিং স্টক")}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isConfirmingPermanentLock}
+                onClick={() => setPendingPermanentLock(null)}
+                className="modal-close-btn"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div
+              style={{
+                marginTop: "0.95rem",
+                padding: "0.85rem 1rem",
+                borderRadius: "10px",
+                backgroundColor: "rgba(245, 158, 11, 0.1)",
+                border: "1px solid rgba(245, 158, 11, 0.35)",
+                textAlign: "center",
+              }}
+            >
+              <div style={{ fontSize: "0.82rem", color: "var(--text-muted)", marginBottom: "0.25rem" }}>
+                {pendingPermanentLock.kind === "opening_cash"
+                  ? (uiLang === "en" ? "Amount to lock as Opening Cash:" : "ওপেনিং নগদ ক্যাশ হিসেবে সেভ হচ্ছে:")
+                  : (uiLang === "en" ? "Amount to lock as Opening Stock:" : "ওপেনিং স্টক হিসেবে সেভ হচ্ছে:")}
+              </div>
+              <div style={{ fontSize: "1.5rem", fontWeight: 800, color: "#fbbf24" }}>
+                {formatCurrency(pendingPermanentLock.amount, digitMode)}
+              </div>
+            </div>
+
+            <p style={{ marginTop: "0.85rem", fontSize: "0.86rem", lineHeight: 1.55, color: "var(--text-main)", textAlign: "center" }}>
+              {uiLang === "en"
+                ? "Once saved, neither Admin nor Manager can edit or delete this amount. It can only be cleared by 'Delete all data & start fresh'. Are you sure?"
+                : "একবার সেভ করলে অ্যাডমিন বা ম্যানেজার কেউই আর এটি পরিবর্তন বা ডিলিট করতে পারবেন না। শুধুমাত্র 'সমস্ত ডাটা মুছে নতুন করে শুরু করুন' ক্লিক করলেই রিসেট হবে। আপনি কি নিশ্চিত?"}
+            </p>
+
+            <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.15rem" }}>
+              <button
+                type="button"
+                data-testid="permanent-lock-cancel-btn"
+                disabled={isConfirmingPermanentLock}
+                onClick={() => setPendingPermanentLock(null)}
+                className="btn-secondary"
+                style={{ flex: 1, padding: "0.65rem" }}
+              >
+                {uiLang === "en" ? "Cancel" : "বাতিল"}
+              </button>
+              <button
+                type="button"
+                data-testid="permanent-lock-confirm-btn"
+                disabled={isConfirmingPermanentLock}
+                onClick={handleConfirmPermanentLock}
+                className="btn-primary"
+                style={{ flex: 1, padding: "0.65rem", fontWeight: 700, justifyContent: "center" }}
+              >
+                🔒 {isConfirmingPermanentLock
+                  ? (uiLang === "en" ? "Saving..." : "সেভ হচ্ছে...")
+                  : (uiLang === "en" ? "Confirm & Lock" : "নিশ্চিত ও লক করুন")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* DELETE CONFIRMATION WITH ADMIN PASSWORD MODAL */}
       {pendingDeleteAction && (

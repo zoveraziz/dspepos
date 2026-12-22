@@ -25,6 +25,11 @@ async function submit(form: Element) {
   await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
   await wait(120);
 }
+async function confirmLock() {
+  const btn = q('[data-testid="permanent-lock-confirm-btn"]');
+  expect(btn).not.toBeNull();
+  await click(btn!);
+}
 const money = (n: number, decimals?: number) => formatCurrency(n, "bn", decimals === undefined ? {} : { decimals });
 async function mount() {
   document.body.innerHTML = "";
@@ -170,11 +175,11 @@ describe("Daily Expense UI (real component)", () => {
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 
-  it("শুরুর ক্যাশ: admin deletes it (PIN) and hand cash restarts; a manager cannot; hand cash carries over to the next day", async () => {
+  it("শুরুর ক্যাশ: permanently locked (no delete even for admin); cash & hand cash carry forward cumulatively from OPN date", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.addSale(1000); // today
-    // earlier days (written straight into the table): opening cash + an expense two days ago, a cash-out yesterday
+    // earlier days: opening cash + an expense two days ago, a cash-out yesterday
     const ago = (n: number) => { const d = new Date(Date.now() - n * 86400000); return d.toISOString().slice(0, 10); };
     const put = (id: string, desc: string, amt: number, date: string) =>
       (dbManager as any).executeTransaction([{
@@ -189,29 +194,33 @@ describe("Daily Expense UI (real component)", () => {
     sessionStorage.setItem("dsp_session_role", "manager");
     let root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
-    expect(handCashText()).toContain(money(500)); // ওপেনিং নগদ ক্যাশ = 500 (days passing change nothing)
-    expect(todayCashValue()).toContain(money(1500)); // আজকের ক্যাশ = ওপেনিং 500 + আজকের বিক্রি 1000
-    expect(todayHandText()).toContain(money(1500)); // আজকের হ্যান্ড ক্যাশ: yesterday's cash-out (200) is not in today's boxes
-    expect(q('[data-testid="opening-delete"]')).toBeNull(); // manager: no delete
+    expect(handCashText()).toContain(money(500)); // ওপেনিং নগদ ক্যাশ = 500
+    expect(todayCashValue()).toContain(money(1400)); // 500 opening - 100 exp (ago 2) + 1000 sale (today)
+    expect(todayHandText()).toContain(money(1200)); // 1400 - 200 out (ago 1)
+    expect(q('[data-testid="opening-delete"]')).toBeNull();
+    expect(q('[data-testid="opening-cash-locked-badge"]')).not.toBeNull();
     await act(async () => { root.unmount(); });
 
+    // Even Admin sees NO delete button — only Full Reset clears Opening Cash
     sessionStorage.setItem("dsp_session_role", "admin");
     root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
-    await click(q('[data-testid="opening-delete"]')!);
-    await setValue(q<HTMLInputElement>(".modal-card input")!, "0000");
-    await submit(q(".modal-card form")!);
-    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(1); // wrong PIN refused
-    await setValue(q<HTMLInputElement>(".modal-card input")!, localStorage.getItem("dsp_admin_pin") || "7788");
-    await submit(q(".modal-card form")!);
-    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("OPN-")).length).toBe(0);
-    expect(q('[data-testid="opening-form"]')).not.toBeNull(); // can be set again
-    expect(todayCashValue()).toContain(money(1000)); // no opening cash any more: only today's sale
+    expect(q('[data-testid="opening-delete"]')).toBeNull();
+    expect(q('[data-testid="opening-form"]')).toBeNull();
+    expect(q('[data-testid="opening-cash-locked-badge"]')).not.toBeNull();
+    await act(async () => { root.unmount(); });
+
+    // Full reset unlocks Opening Cash cleanly
+    await dbManager.clearAllData();
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="opening-form"]')).not.toBeNull();
+    expect(todayCashValue()).toContain(money(0));
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
   });
 
-  it("monthly tab: শুরুর স্টক MRP card; remaining stock = opening + purchases − sales, not reset", async () => {
+  it("monthly tab: ওপেনিং স্টক card; remaining stock = opening + purchases − sales, never reset", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_opening_stock", "5000");
@@ -222,7 +231,7 @@ describe("Daily Expense UI (real component)", () => {
     expect(document.querySelector(".kpi-section")).toBeNull();
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
     const grid = q('[data-testid="monthly-kpi-grid"]')!;
-    expect(grid.textContent).toContain("মাস শুরুর স্টক");
+    expect(grid.textContent).toContain("ওপেনিং স্টক");
     expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain(money(5000));
     expect(grid.textContent).toContain(money(5300)); // 5000 + 400 − 100
     await act(async () => { root.unmount(); });
@@ -276,10 +285,18 @@ describe("Daily Expense UI (real component)", () => {
     expect(q('[data-testid="opening-receivable-boxes"]')).not.toBeNull();
     expect(q('[data-testid="opening-cash-input"]')!.textContent).toContain("ওপেনিং নগদ ক্যাশ");
     expect(q('[data-testid="receivable-cash-box"]')!.textContent).toContain("পাওনা ক্যাশ");
-    // opening cash 2000 (can be set once by Manager or Admin; deleted only by Admin)
+    // opening cash 2000 (Admin sets once with confirmation popup; permanently locked after save)
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "2000");
     await submit(q('[data-testid="opening-form"]')!);
+    // Cancel leaves it unsaved
+    await click(q('[data-testid="permanent-lock-cancel-btn"]')!);
+    expect(q('[data-testid="opening-form"]')).not.toBeNull();
+    // Confirm locks permanently
+    await submit(q('[data-testid="opening-form"]')!);
+    await confirmLock();
     expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(2000));
+    expect(q('[data-testid="opening-cash-locked-badge"]')).not.toBeNull();
+    expect(q('[data-testid="opening-delete"]')).toBeNull();
     expect(cash()).toContain(money(82000)); // opening 2000 + 100000 − 20000
     await act(async () => { root.unmount(); });
 
@@ -366,6 +383,7 @@ describe("Daily Expense UI (real component)", () => {
     expect(q('[data-testid="today-cash-box"]')!.textContent).not.toContain("নগদ বিক্রি");
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "3000");
     await submit(q('[data-testid="opening-form"]')!);
+    await confirmLock();
     expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(3000));
     expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(3450)); // 3000 ওপেনিং + 500 বিক্রি − 50 খরচ
     expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(2950)); // 3450 − 500 বাকি বিক্রি
@@ -374,8 +392,8 @@ describe("Daily Expense UI (real component)", () => {
   });
 });
 
-describe("শুরুর স্টক MRP from the Sheet-synced entries (UI)", () => {
-  it("an old phone-only value is moved into the synced entries once; changing it in the monthly tab saves there", async () => {
+describe("ওপেনিং স্টক from the Sheet-synced entries (UI)", () => {
+  it("an old phone-only value is moved into the synced entries once and is permanently locked in classic mode", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_opening_stock", "4000"); // saved the old way (only on this phone)
@@ -386,11 +404,10 @@ describe("শুরুর স্টক MRP from the Sheet-synced entries (UI)", 
     expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-")).map((x) => x.amount)).toEqual([4000]);
 
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    const input = document.querySelector<HTMLInputElement>(".opening-stock-input")!;
-    expect(input.value).toBe("4000");
-    await setValue(input, "6500");
-    await submit(input.closest("form")!);
-    expect((await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-")).map((x) => x.amount)).toEqual([6500]);
+    // Already migrated (> 0) so permanently locked even for Admin
+    expect(document.querySelector<HTMLInputElement>(".opening-stock-input")).toBeNull();
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain(money(4000));
+    expect(q('[data-testid="opening-stock-locked-badge"]')).not.toBeNull();
     expect(localStorage.getItem("dsp_opening_stock")).toBeNull();
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
@@ -480,19 +497,29 @@ describe("pages: দৈনিক খরচ and ক্যাশ সামার�
 });
 
 describe("ক্যাশ সামারী unified: ওপেনিং নগদ ক্যাশ + পাওনা ক্যাশ (মাসুদ সাহেব)", () => {
-  it("Manager can set opening cash & add পাওনা ক্যাশ via tick selector, cannot delete; repayments reduce পাওনা and grow ওপেনিং নগদ ক্যাশ; fresh start keeps it", async () => {
+  it("Admin sets opening cash once (locked permanently); Manager adds পাওনা ক্যাশ via tick selector, cannot set opening cash or delete; repayments reduce পাওনা and grow ওপেনিং নগদ ক্যাশ", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
 
-    // Manager sets opening cash (100000) and adds receivable (Masud 50000) using tick selector
-    sessionStorage.setItem("dsp_session_role", "manager");
+    // Admin sets opening cash (100000) via permanent lock confirmation popup
+    sessionStorage.setItem("dsp_session_role", "admin");
     let root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "100000");
     await submit(q('[data-testid="opening-form"]')!);
-    expect(q('[data-testid="opening-form"]')).toBeNull(); // locked once saved
-    expect(q('[data-testid="opening-delete"]')).toBeNull(); // Manager cannot delete
+    await confirmLock();
+    expect(q('[data-testid="opening-form"]')).toBeNull(); // permanently locked once saved
+    expect(q('[data-testid="opening-delete"]')).toBeNull(); // Admin cannot delete either
+    expect(q('[data-testid="opening-cash-locked-badge"]')).not.toBeNull();
+    await act(async () => { root.unmount(); });
+
+    // Manager adds receivable (Masud 50000) using tick selector
+    sessionStorage.setItem("dsp_session_role", "manager");
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="opening-form"]')).toBeNull();
+    expect(q('[data-testid="opening-delete"]')).toBeNull();
 
     await click(q('[data-testid="cash-type-receivable"]')!);
     const f = q('[data-testid="cash-move-form"]')!;
@@ -572,9 +599,10 @@ describe("Owner exact scenario: ওপেনিং 50000 + পাওনা উ�
     const root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
 
-    // Set opening cash 50000
+    // Set opening cash 50000 (confirm permanent lock)
     await setValue(q<HTMLInputElement>('[data-testid="opening-form"] input')!, "50000");
     await submit(q('[data-testid="opening-form"]')!);
+    await confirmLock();
 
     // Add receivable: Karim Uddin 1000
     await click(q('[data-testid="cash-type-receivable"]')!);
@@ -636,8 +664,8 @@ describe("ক্যাশ সামারী boxes: the owner's example", () => 
   });
 });
 
-describe("নগদ ক্যাশ box: 🗑️ beside the amount", () => {
-  it("for an admin the delete icon sits in the same row, right after the amount (not below it)", async () => {
+describe("নগদ ক্যাশ box: 🔒 locked badge beside the amount", () => {
+  it("for an admin once locked there is NO delete button, only the 🔒 badge sitting right after the amount", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
     await dbManager.setOpeningCash(500000);
@@ -647,8 +675,9 @@ describe("নগদ ক্যাশ box: 🗑️ beside the amount", () => {
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     const row = q('[data-testid="opening-cash-row"]')!;
     const value = row.querySelector('[data-testid="opening-cash-view"]')!;
-    const del = row.querySelector('[data-testid="opening-delete"]')!;
-    expect(value.nextElementSibling).toBe(del); // same row, icon right after the amount
+    const lockBadge = row.querySelector('[data-testid="opening-cash-locked-badge"]')!;
+    expect(row.querySelector('[data-testid="opening-delete"]')).toBeNull();
+    expect(value.nextElementSibling).toBe(lockBadge); // same row, lock icon right after the amount
     expect(row.className).toContain("flex");
     expect(row.className).not.toContain("flex-col");
     expect(row.className).not.toContain("flex-wrap");
@@ -682,11 +711,19 @@ describe("ওপেনিং নগদ ক্যাশ = শুরুর নগ�
     await act(async () => { root.unmount(); });
 
     await dbManager.clearAllData(); // "নতুন করে শুরু": wipes all data including opening cash
+    sessionStorage.setItem("dsp_session_role", "manager");
     root = await mount();
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
-    expect(q('[data-testid="opening-form"]')).not.toBeNull();
+    expect(q('[data-testid="opening-form"]')).toBeNull(); // Manager cannot set Opening Cash
     expect(q('[data-testid="receivable-cash-value"]')!.textContent).toContain(money(0));
     await act(async () => { root.unmount(); });
+
+    sessionStorage.setItem("dsp_session_role", "admin");
+    root = await mount();
+    await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+    expect(q('[data-testid="opening-form"]')).not.toBeNull(); // Admin can set fresh Opening Cash
+    await act(async () => { root.unmount(); });
+    sessionStorage.setItem("dsp_session_role", "manager");
   });
 });
 
@@ -810,17 +847,21 @@ describe("স্টক ও সামারি হিসাব tab: unified 5-box
     const grid = q('[data-testid="monthly-kpi-grid"]')!;
     const cards = Array.from(grid.querySelectorAll(".monthly-kpi-card"));
     expect(cards.length).toBe(6); // includes বাকি খাতা card now that addon_due_ledger defaults to ON
-    expect(cards[0].textContent).toContain("মাস শুরুর স্টক");
+    expect(cards[0].textContent).toContain("ওপেনিং স্টক");
     expect(cards[0].querySelector(".opening-stock-input")).not.toBeNull();
-    expect(cards[1].textContent).toContain("মাসের সর্বমোট পণ্য ক্রয়");
+    expect(cards[1].textContent).toContain("সর্বমোট পণ্য ক্রয়");
     expect(cards[2].textContent).toContain("সর্বমোট স্টক");
-    expect(cards[3].textContent).toContain("মাসের মোট মাল বিক্রি");
+    expect(cards[3].textContent).toContain("সর্বমোট পণ্য বিক্রি");
     expect(cards[4].textContent).toContain("অবশিষ্ট স্টক");
 
     const input = cards[0].querySelector<HTMLInputElement>(".opening-stock-input")!;
     await setValue(input, "10000");
     await submit(input.closest("form")!);
+    await confirmLock();
 
+    expect(cards[0].querySelector(".opening-stock-input")).toBeNull();
+    expect(q('[data-testid="opening-stock-locked-badge"]')).not.toBeNull();
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain(money(10000));
     expect(cards[1].textContent).toContain(money(5000));
     expect(cards[2].textContent).toContain(money(15000));
     expect(cards[3].textContent).toContain(money(2000));
@@ -831,8 +872,8 @@ describe("স্টক ও সামারি হিসাব tab: unified 5-box
   });
 });
 
-describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্যাশ / ওপেনিং ক্যাশ", () => {
-  it("shows strictly the previous day's closing Cash & Hand Cash with yesterday's date alongside today's two boxes", async () => {
+describe("ক্যাশ সামারী: midnight carry-forward + Box 3/4 গতদিনের ক্যাশ ও হ্যান্ড ক্যাশ", () => {
+  it("carries yesterday's closing Cash & Hand Cash straight into today while Box 3/4 show yesterday's snapshot", async () => {
     const { previousDateString } = await import("@/lib/expense");
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
@@ -842,7 +883,7 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
     const twoDaysAgo = previousDateString(yesterday);
 
     // Seed yesterday (1500 sale - 100 expense = 1400 cash; - 200 out + 50 return = 1250 hand cash)
-    // and two days ago (9999 sale — must NOT be included in Box 3)
+    // and two days ago (1000 sale — excluded once OPN-yest starts on yesterday)
     await (dbManager as any).executeTransaction([
       {
         sql: "INSERT INTO transactions (id, date, time, type, amount, serial_no, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -850,7 +891,11 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
       },
       {
         sql: "INSERT INTO transactions (id, date, time, type, amount, serial_no, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        params: ["DSP-OLDER-S1", twoDaysAgo, "12:00:00", "SALE", 9999, 1, "কাস্টমার #1", twoDaysAgo + "T12:00:00.000Z", twoDaysAgo + "T12:00:00.000Z"],
+        params: ["DSP-OLDER-S1", twoDaysAgo, "12:00:00", "SALE", 1000, 1, "কাস্টমার #1", twoDaysAgo + "T12:00:00.000Z", twoDaysAgo + "T12:00:00.000Z"],
+      },
+      {
+        sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params: ["OPN-yest", "শুরুর ক্যাশ", 0, yesterday, "08:00:00", "অ্যাডমিন", yesterday + "T08:00:00.000Z", yesterday + "T08:00:00.000Z"],
       },
       {
         sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -866,7 +911,7 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
       },
     ]);
 
-    // Seed today (500 sale - 50 expense = 450 cash & 450 hand cash)
+    // Seed today (500 sale - 50 expense = +450 net today)
     await dbManager.addSale(500);
     await dbManager.addExpense("নাস্তা", 50);
 
@@ -881,9 +926,11 @@ describe("ক্যাশ সামারী: Box 3 ক্লোজিং ক্
     const grid = q('[data-testid="today-cash-boxes"]')!;
     expect(grid.querySelectorAll(".kpi-card").length).toBe(4);
 
-    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(450));
-    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(450));
+    // Carry-forward from yesterday (1400 cash, 1250 hand cash) + today (+450)
+    expect(q('[data-testid="today-cash-value"]')!.textContent).toContain(money(1850));
+    expect(q('[data-testid="today-hand-cash-value"]')!.textContent).toContain(money(1700));
 
+    // Yesterday's closing snapshot stays unchanged in Boxes 3 & 4
     const box3 = q('[data-testid="closing-opening-cash-box"]')!;
     const box4 = q('[data-testid="closing-opening-hand-cash-box"]')!;
     expect(box3.textContent).toContain("গতদিনের ক্যাশ");
@@ -916,6 +963,10 @@ describe("স্টক ও সামারি হিসাব: Admin sets Openin
     expect(adminCard.querySelector('button[type="submit"]')).not.toBeNull();
     await setValue(input, "25000");
     await submit(input.closest("form")!);
+    await confirmLock();
+    // Admin is now locked too (no input/save button)
+    expect(q('[data-testid="monthly-opening-stock-card"]')!.querySelector("input")).toBeNull();
+    expect(q('[data-testid="opening-stock-locked-badge"]')).not.toBeNull();
     await act(async () => { root.unmount(); });
 
     // 2. Manager logs in, opens স্টক ও সামারি হিসাব, sees read-only ৳25,000 only (no form/input/save button)
@@ -982,13 +1033,13 @@ describe("Manager RBAC: works in counter, expense, cash, purchase & due; zero-cl
     // Seed one receivable before testing Manager permissions in ক্যাশ সামারী
     await dbManager.addReceivable("করিম উদ্দিন", 10000, "অ্যাডমিন");
 
-    // 3. ক্যাশ সামারী (Manager can set opening cash once, choose out/receivable, repay; ZERO delete buttons)
+    // 3. ক্যাশ সামারী (Manager chooses out/receivable, repays; cannot set opening cash; ZERO delete buttons)
     await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
     expect(q('[data-testid="cash-move-form"]')).not.toBeNull();
     expect(q<HTMLInputElement>('[data-testid="cash-move-form"] input')!.disabled).toBe(false);
     expect(q('[data-testid="cash-type-out"]')).not.toBeNull();
     expect(q('[data-testid="cash-type-receivable"]')).not.toBeNull();
-    expect(q('[data-testid="opening-form"]')).not.toBeNull();
+    expect(q('[data-testid="opening-form"]')).toBeNull();
     expect(document.querySelector("main .btn-table-danger")).toBeNull();
     await click(q('[data-testid="cash-view-entries"]')!);
     const recvPayBtn = q('[data-testid="recv-repay-btn"]');
@@ -1036,7 +1087,7 @@ describe("Manager RBAC: works in counter, expense, cash, purchase & due; zero-cl
     await act(async () => { root.unmount(); });
   });
 
-  it("মাস শুরুর স্টক resets automatically at month end while keeping previous months archived", async () => {
+  it("ওপেনিং স্টক NEVER resets across months and stays permanently locked until full system reset", async () => {
     await dbManager.clearEverything();
     await dbManager.clearDueEntries();
 
@@ -1048,7 +1099,7 @@ describe("Manager RBAC: works in counter, expense, cash, purchase & due; zero-cl
     await (dbManager as any).executeTransaction([
       {
         sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        params: ["STK-prev-month", "শুরুর স্টক MRP", 50000, prevMonth, "10:00:00", "অ্যাডমিন", `${prevMonth}T10:00:00.000Z`, `${prevMonth}T10:00:00.000Z`],
+        params: ["STK-prev-month", "ওপেনিং স্টক", 50000, prevMonth, "10:00:00", "অ্যাডমিন", `${prevMonth}T10:00:00.000Z`, `${prevMonth}T10:00:00.000Z`],
       },
       {
         sql: "INSERT OR REPLACE INTO expense_entries (id, description, amount, date, time, operator, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1061,24 +1112,26 @@ describe("Manager RBAC: works in counter, expense, cash, purchase & due; zero-cl
     let root = await mount();
 
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    const classicInput = document.querySelector<HTMLInputElement>(".opening-stock-input")!;
-    expect(classicInput.value).toBe(""); // previous month's 50000 did NOT carry over into this month's Opening Stock
-    await setValue(classicInput, "15000");
-    await submit(classicInput.closest("form")!);
-    expect(document.querySelector<HTMLInputElement>(".opening-stock-input")!.value).toBe("15000");
+    // Previous month's 50,000 carries straight into the current month and stays permanently locked
+    expect(document.querySelector<HTMLInputElement>(".opening-stock-input")).toBeNull();
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain(money(50000));
+    expect(q('[data-testid="opening-stock-locked-badge"]')).not.toBeNull();
 
-    // Previous month's STK row remains preserved while current month has its own 15000 STK row
-    const stkRows = (await dbManager.getExpenseEntries()).filter((x) => x.id.startsWith("STK-"));
-    expect(stkRows.some((x) => x.date === prevMonth && x.amount === 50000)).toBe(true);
-    expect(stkRows.some((x) => x.date === today && x.amount === 15000)).toBe(true);
-
-    // Enable itemized opening stock -> previous month's STI does NOT leak into this month's Box 1
-    await click(byText("button.tab-btn", "সিঙ্ক")!);
-    await click(q('[data-testid="toggle-opening-stock-itemized"]')!);
+    // Itemized opening stock also persists across months (never auto-resets)
+    await act(async () => { root.unmount(); });
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, opening_stock_itemized: true }));
+    root = await mount();
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toBe("৳০");
-    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toBe("৳০");
+    expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain(money(3000));
+    expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain(money(2000));
 
+    // Full reset unlocks Opening Stock cleanly
+    await act(async () => { root.unmount(); });
+    await dbManager.clearAllData();
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, opening_stock_itemized: false }));
+    root = await mount();
+    await click(byText("button.tab-btn", "স্টক ও সামারি")!);
+    expect(document.querySelector<HTMLInputElement>(".opening-stock-input")).not.toBeNull();
     await act(async () => { root.unmount(); });
   });
 });
@@ -1253,6 +1306,7 @@ describe("ক্যাশ সামারী ব্যক্তিভিত্�
       expect(opnInput.disabled).toBe(false);
       await setValue(opnInput, "1000");
       await submit(q('[data-testid="opening-form"]')!);
+      await confirmLock();
       expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(1000));
       expect(q('[data-testid="opening-delete"]')).toBeNull();
 

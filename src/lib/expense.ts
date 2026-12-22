@@ -435,7 +435,14 @@ export function previousDateString(todayIso: string): string {
   return prev.toISOString().slice(0, 10);
 }
 
-/** Single-day Cash & Hand Cash breakdown (permanent opening cash + receivable collections carry forward). */
+/**
+ * Cumulative Cash & Hand Cash summary as of date `d`:
+ * - Single-day fields (`salesPart`, `expenses`, `out`, `returned`, `creditSales`, `collected`,
+ *   `receivableCollected`) stay strictly for date `d` so daily overview cards & meta strip reset at midnight.
+ * - `cash` (আজকের ক্যাশ) and `handCash` (আজকের হ্যান্ড ক্যাশ) carry forward cumulatively day-over-day
+ *   from the permanent `OPENING` (`OPN-`) date onward (or across all dates up to `d` if no opening cash is set),
+ *   so at 12:01 AM yesterday's closing Cash & Hand Cash seamlessly become today's opening values.
+ */
 export function dayCashSummary(opts: {
   date: string;
   entries: HandCashEntry[];
@@ -472,7 +479,11 @@ export function dayCashSummary(opts: {
   const openingEntry = opts.entries
     .filter((x) => entryKind(x.id) === "OPENING")
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-  const baseOpening = d && openingEntry && openingEntry.date <= d ? openingEntry.amount : 0;
+  const hasOpening = Boolean(d && openingEntry && (!openingEntry.date || openingEntry.date <= d));
+  const startDate = hasOpening && openingEntry!.date ? openingEntry!.date : "";
+  const inRange = (xDate: string) => Boolean(d && xDate && xDate <= d && (!startDate || xDate >= startDate));
+
+  const baseOpening = hasOpening ? openingEntry!.amount : 0;
   const receivables = buildReceivables(opts.entries as unknown as CashRowLike[]);
   const receivablesUpTo = d ? receivables.filter((r) => !r.date || r.date <= d) : [];
   const receivableTotalUpTo = d ? round2(receivablesUpTo.reduce((s, r) => s + r.amount, 0)) : 0;
@@ -495,25 +506,48 @@ export function dayCashSummary(opts: {
     : 0;
   const openingCash = round2(baseOpening + receivablePaidUpTo);
 
-  // আজকের ক্যাশ = ওপেনিং নগদ ক্যাশ + অবশিষ্ট পাওনা ক্যাশ + আজকের বিক্রি − আজকের খরচ
-  // আজকের হ্যান্ড ক্যাশ = আজকের ক্যাশ − অবশিষ্ট পাওনা ক্যাশ − বাকি বিক্রি + বাকি উত্তোলন − আজ বের হওয়া + আজ ফেরত এসেছে
+  // Cumulative figures up to date `d` (starting from OPN- date when set, so pre-opening rows never double-count)
+  const cumSales = round2(opts.salesByDate.filter((x) => inRange(x.date)).reduce((s, x) => s + x.total, 0));
+  const sumKindCum = (kind: CashEntryKind) =>
+    round2(opts.entries.filter((x) => entryKind(x.id) === kind && inRange(x.date)).reduce((s, x) => s + x.amount, 0));
+  const cumExpenses = sumKindCum("EXPENSE");
+  const cumOut = sumKindCum("OUT");
+  const cumReturned = sumKindCum("RETURN");
+  const cumCreditSales = opts.dueOn
+    ? round2(opts.dues.filter((x) => inRange(x.date)).reduce((s, x) => s + x.amount, 0))
+    : 0;
+  const cumCollected = opts.dueOn
+    ? round2(
+        opts.dues.reduce(
+          (s, x) =>
+            s +
+            x.payments
+              .filter((p) => inRange(normalizePaymentAt(p.at).slice(0, 10)))
+              .reduce((a, p) => a + p.amount, 0),
+          0
+        )
+      )
+    : 0;
+
+  // চলমান ক্যাশ = ওপেনিং নগদ ক্যাশ + অবশিষ্ট পাওনা ক্যাশ + মোট বিক্রি − মোট খরচ
+  // চলমান হ্যান্ড ক্যাশ = চলমান ক্যাশ − অবশিষ্ট পাওনা ক্যাশ − মোট বাকি বিক্রি + মোট বাকি উত্তোলন − মোট বের হওয়া + মোট ফেরত এসেছে
   const cash = computeHandCash({
     openingCash: round2(openingCash + receivableRemaining),
-    sales,
+    sales: cumSales,
     creditSales: 0,
     collected: 0,
-    expenses,
+    expenses: cumExpenses,
     out: 0,
     returned: 0,
   });
   const handCash = computeHandCash({
     openingCash: 0,
     sales: cash,
-    creditSales: round2(creditSales + receivableRemaining),
-    collected,
+    creditSales: round2(cumCreditSales + receivableRemaining),
+    collected: cumCollected,
     expenses: 0,
-    out,
-    returned,
+    out: cumOut,
+    returned: cumReturned,
   });
   const salesPart = round2(sales);
   return { date: d, cash, handCash, salesPart, openingCash, receivableCollected, receivableRemaining, expenses, out, returned, creditSales, collected };

@@ -473,7 +473,7 @@ describe("Due Ledger (local DB)", () => {
     expect(duesAfter.find((d) => d.id === "DUE-FIFO-1")!.payments.reduce((s, p) => s + p.amount, 0)).toBe(300);
     expect(duesAfter.find((d) => d.id === "DUE-FIFO-2")!.payments.length).toBe(0);
 
-    // Test monthlyOpeningMap resets running balance across month boundary
+    // Running balance carries continuously across month boundaries (NEVER resets at month end)
     await dbManager.reconcileServerSnapshot(
       [
         { id: "NOV-S1", date: "2026-11-15", time: "10:00:00", type: "SALE", amount: 8000, serial_no: 1, notes: "", created_at: "2026-11-15T10:00:00.000Z", updated_at: "2026-11-15T10:00:00.000Z" },
@@ -483,13 +483,11 @@ describe("Due Ledger (local DB)", () => {
       false
     );
     const todayMonth = dbManager.getTodayDateString().slice(0, 7);
-    const summaries = await dbManager.getDailySummaries(7000, 4200, {
-      "2026-11": { mrp: 5000, cost: 3000 },
-      [todayMonth]: { mrp: 7000, cost: 4200 },
-    });
+    const summaries = await dbManager.getDailySummaries(7000, 4200);
     const curRow = summaries.find((r) => r.date.startsWith(todayMonth))!;
-    expect(curRow.opening_stock).toBe(7000);
-    expect(curRow.opening_stock_mrp).toBe(7000);
+    // 7000 opening stock - 8000 prior month sale = -1000 carried into current month without reset
+    expect(curRow.opening_stock).toBe(-1000);
+    expect(curRow.opening_stock_mrp).toBe(-1000);
     expect(curRow.opening_stock_cost).toBe(4200);
   });
 });

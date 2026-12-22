@@ -382,7 +382,7 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     sessionStorage.setItem("dsp_session_role", "admin");
     root = await mount();
     await click(byText("button.tab-btn", "স্টক ও সামারি")!);
-    expect(q('[data-testid="monthly-kpi-grid"]')!.textContent).toContain("মাসের সর্বমোট পণ্য ক্রয়");
+    expect(q('[data-testid="monthly-kpi-grid"]')!.textContent).toContain("সর্বমোট পণ্য ক্রয়");
     expect(q('[data-testid="opening-stock-mrp-value"]')!.textContent).toContain(formatDigitString(500, "bn"));
     expect(q('[data-testid="opening-stock-cost-value"]')!.textContent).toContain(formatDigitString(320, "bn"));
     expect(q('[data-testid="monthly-purchase-mrp-value"]')!.textContent).toContain(formatDigitString(150, "bn"));
@@ -481,7 +481,9 @@ describe("Counter optional Product Name & Cost Price + Admin-only Profit", () =>
     expect(classicInput).not.toBeNull();
     await setValue(classicInput, "1000");
     await submit(classicInput.closest("form")!);
-    expect(classicInput.value).toBe("1000");
+    await click(q('[data-testid="permanent-lock-confirm-btn"]')!);
+    expect(q('[data-testid="opening-stock-locked-badge"]')).not.toBeNull();
+    expect(q('[data-testid="monthly-opening-stock-value"]')!.textContent).toContain(formatDigitString("1,000", "bn"));
 
     await act(async () => { root.unmount(); });
   }, 15000);
