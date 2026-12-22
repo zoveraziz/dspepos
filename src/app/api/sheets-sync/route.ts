@@ -8,6 +8,7 @@ import {
   readFeatureFlags,
   writeFeatureFlags,
   readAuthAndFeatureFlags,
+  safePinEqual,
 } from "@/lib/sheets/settings";
 import { isPermissionError } from "@/lib/sheets/auth";
 import { ensureSheets } from "@/lib/sheets/ensure";
@@ -105,7 +106,7 @@ export async function POST(req: NextRequest) {
       // follow-up, same as the GAS path — not attempted tonight (see report).
       const auth = await readAuthConfig(sheetId);
       const providedAdminPin = String(payload.adminPin || "").trim();
-      if (providedAdminPin !== auth.adminPin) {
+      if (!safePinEqual(providedAdminPin, auth.adminPin)) {
         recordFailedAttempt(sheetId, payload.action);
         return NextResponse.json({ success: false, error: "ভুল অ্যাডমিন পাসওয়ার্ড!" }, { status: 403 });
       }

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { getSheetsClient } from "./auth";
 import { TABS, SETTINGS_CELLS, DEFAULT_MANAGER_PIN, DEFAULT_ADMIN_PIN } from "./schema";
 import {
@@ -6,6 +7,12 @@ import {
   FEATURE_DEFINITIONS,
   COUNTER_OPTION_DEFINITIONS,
 } from "../features";
+
+export function safePinEqual(a: string, b: string): boolean {
+  const hashA = crypto.createHash("sha256").update(String(a ?? "").trim()).digest();
+  const hashB = crypto.createHash("sha256").update(String(b ?? "").trim()).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
 
 export interface AuthConfig {
   managerPin: string;
@@ -35,7 +42,7 @@ export async function writeAuthConfig(
   currentAdminPin: string
 ): Promise<{ ok: boolean; error?: string; authConfig: AuthConfig }> {
   const current = await readAuthConfig(sheetId);
-  if (String(currentAdminPin || "").trim() !== current.adminPin) {
+  if (!safePinEqual(currentAdminPin, current.adminPin)) {
     return { ok: false, error: "ভুল অ্যাডমিন পাসওয়ার্ড! পাসওয়ার্ড পরিবর্তন করা যায়নি।", authConfig: current };
   }
 

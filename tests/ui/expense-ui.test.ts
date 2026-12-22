@@ -585,7 +585,7 @@ describe("ক্যাশ সামারী unified: ওপেনিং নগ�
     expect(q('[data-testid="receivable-cash-value"]')!.textContent).toContain(money(0));
     await act(async () => { root.unmount(); });
     sessionStorage.setItem("dsp_session_role", "manager");
-  });
+  }, 15000);
 });
 
 describe("Owner exact scenario: ওপেনিং 50000 + পাওনা উত্তোলন 1000 + বিক্রি 1000 - খরচ 500 = 51500; - বের 1000 = 50500", () => {

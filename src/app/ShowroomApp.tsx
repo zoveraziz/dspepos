@@ -1160,15 +1160,15 @@ export default function ShowroomApp() {
         <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
           <div class="mobile-cell-actions">
             ${perms.canOpen ? `
-              <button data-action="edit-meta" data-id="${s.id}" class="btn-table-action" title="${curLang === "en" ? "Add/Edit product & cost" : "পণ্যের নাম ও ক্রয়মূল্য লিখুন"}">
+              <button data-action="edit-meta" data-id="${escapeHtml(s.id)}" class="btn-table-action" title="${curLang === "en" ? "Add/Edit product & cost" : "পণ্যের নাম ও ক্রয়মূল্য লিখুন"}">
                 ✏️
               </button>
             ` : ""}
-            <button data-action="print" data-id="${s.id}" class="btn-table-action" title="${tCur.printSlipBtn}">
+            <button data-action="print" data-id="${escapeHtml(s.id)}" class="btn-table-action" title="${tCur.printSlipBtn}">
               🖨️ ${tCur.printSlipBtn}
             </button>
             ${canDelete ? `
-              <button data-action="delete" data-id="${s.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">
+              <button data-action="delete" data-id="${escapeHtml(s.id)}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">
                 🗑️
               </button>
             ` : ""}
@@ -1616,9 +1616,15 @@ export default function ShowroomApp() {
     let totalExp = 0;
     let totalProfit = 0;
 
+    const safeCsvCell = (val: string) => {
+      const s = String(val ?? "");
+      const guarded = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${guarded.replace(/"/g, '""')}"`;
+    };
+
     let csv = curLang === "en"
       ? `Date,Opening Stock (BDT),Purchases (BDT),Total Stock (BDT),Sales (BDT),Remaining Stock (BDT),Customer Count,Expenses (BDT)${includeProfit ? ",Profit (BDT)" : ""}\r\n`
-      : `তারিখ,শুরুর স্টক (টাকা),পণ্য ক্রয় (টাকা),মোট স্টক (টাকা),মাল বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা,খরচ (টাকা)${includeProfit ? ",লাভ (টাকা)" : ""}\r\n`;
+      : `তারিখ,ওপেনিং স্টক (টাকা),পণ্য ক্রয় (টাকা),মোট স্টক (টাকা),পণ্য বিক্রি (টাকা),অবশিষ্ট স্টক (টাকা),মোট কাস্টমার সংখ্যা,খরচ (টাকা)${includeProfit ? ",লাভ (টাকা)" : ""}\r\n`;
 
     rows.forEach((r) => {
       const rOpen = useSplitMrp ? (r.opening_stock_mrp ?? r.opening_stock ?? 0) : (r.opening_stock || 0);
@@ -1630,7 +1636,7 @@ export default function ShowroomApp() {
       totalCust += r.sales_count;
       totalExp += r.total_expense || 0;
       totalProfit += r.total_profit || 0;
-      csv += `"${r.date}",${rOpen.toFixed(2)},${rPurch.toFixed(2)},${rTotStock.toFixed(2)},${r.total_sale.toFixed(2)},${rRem.toFixed(2)},${r.sales_count},${(r.total_expense || 0).toFixed(2)}${includeProfit ? `,${(r.total_profit || 0).toFixed(2)}` : ""}\r\n`;
+      csv += `${safeCsvCell(r.date)},${rOpen.toFixed(2)},${rPurch.toFixed(2)},${rTotStock.toFixed(2)},${r.total_sale.toFixed(2)},${rRem.toFixed(2)},${r.sales_count},${(r.total_expense || 0).toFixed(2)}${includeProfit ? `,${(r.total_profit || 0).toFixed(2)}` : ""}\r\n`;
     });
 
     const lastRow = rows[rows.length - 1];
@@ -1638,7 +1644,7 @@ export default function ShowroomApp() {
     const periodTotStock = periodOpen + totalPurch;
     const netBal = periodTotStock - totalSale;
     const totalLabel = curLang === "en" ? "Grand Total Summary" : "মোট সর্বমোট হিসাব";
-    csv += `"${totalLabel}",${periodOpen.toFixed(2)},${totalPurch.toFixed(2)},${periodTotStock.toFixed(2)},${totalSale.toFixed(2)},${netBal.toFixed(2)},${totalCust},${totalExp.toFixed(2)}${includeProfit ? `,${totalProfit.toFixed(2)}` : ""}\r\n`;
+    csv += `${safeCsvCell(totalLabel)},${periodOpen.toFixed(2)},${totalPurch.toFixed(2)},${periodTotStock.toFixed(2)},${totalSale.toFixed(2)},${netBal.toFixed(2)},${totalCust},${totalExp.toFixed(2)}${includeProfit ? `,${totalProfit.toFixed(2)}` : ""}\r\n`;
 
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -1785,7 +1791,7 @@ export default function ShowroomApp() {
           <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
             <div class="mobile-cell-actions">
               ${canDelete ? `
-                <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
+                <button data-action="delete" data-id="${escapeHtml(p.id)}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
               ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
             </div>
           </td>
@@ -1808,7 +1814,7 @@ export default function ShowroomApp() {
           <td class="text-right" data-label="${escapeHtml(tCur.colAction)}">
             <div class="mobile-cell-actions">
               ${canDelete ? `
-                <button data-action="delete" data-id="${p.id}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
+                <button data-action="delete" data-id="${escapeHtml(p.id)}" class="btn-table-danger" title="${curLang === "en" ? "Delete" : "মুছুন"}">🗑️</button>
               ` : `<span style="font-size: 0.78rem; color: var(--text-muted); opacity: 0.7;" title="${curLang === "en" ? "Only Admin can delete" : "কেবল অ্যাডমিন মুছতে পারবেন"}">🔒</span>`}
             </div>
           </td>
@@ -1863,8 +1869,7 @@ export default function ShowroomApp() {
       const todayPurchases = await dbManager.getTodayPurchases();
       const summaries = await dbManager.getDailySummaries(
         openingStockRef.current,
-        openingStockCostRef.current,
-        monthlyOpeningMapRef.current
+        openingStockCostRef.current
       );
       const useSplitMrp = Boolean(featureFlagsRef.current.opening_stock_itemized || featureFlagsRef.current.purchase_itemized);
       const remainingStock =
@@ -2742,7 +2747,7 @@ export default function ShowroomApp() {
         showToast(
           uiLang === "en"
             ? "All sales, purchases, expenses & Sheet data cleared! System reset cleanly."
-            : "✓ সমস্ত ডাটা ও মাসের শুরুর স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।",
+            : "✓ সমস্ত ডাটা ও ওপেনিং স্টক সফলভাবে মুছে ফেলা হয়েছে! সিস্টেম এখন একদম নতুন ও ফ্রেশ।",
           "success"
         );
       } else if (actionToRun.type === "expense" && actionToRun.recordId) {
@@ -2768,16 +2773,26 @@ export default function ShowroomApp() {
       } else if (actionToRun.type === "due_paid_all") {
         const todayD = dbManager.getTodayDateString();
         const yesterdayD = previousDateString(todayD);
+        const openingRows = await dbManager.getExpenseEntries();
+        const activeOpening = openingRows
+          .filter((x) => entryKind(x.id) === "OPENING")
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+        const openingSinceDate = activeOpening?.date || "";
         const allPaid = (await dbManager.getDueEntries()).filter((d) => remainingOf(d.amount, d.payments) <= 0);
-        // Protect dues with payments from today or yesterday so Cash Summary's আজকের হ্যান্ড ক্যাশ
-        // / বাকি উত্তোলন and ক্লোজিং / ওপেনিং হ্যান্ড ক্যাশ remain accurate.
-        const safeToDelete = allPaid.filter(
-          (d) =>
-            !d.payments.some((p) => {
-              const pd = normalizePaymentAt(p.at).slice(0, 10);
-              return pd === todayD || pd === yesterdayD;
-            })
-        );
+        // Protect dues with payments from today/yesterday AND any earlier-date due paid on/after
+        // the active Opening Cash date so cumulative handCash never shifts when clearing settled dues.
+        const safeToDelete = allPaid.filter((d) => {
+          const touchesRecent = d.payments.some((p) => {
+            const pd = normalizePaymentAt(p.at).slice(0, 10);
+            return pd === todayD || pd === yesterdayD;
+          });
+          if (touchesRecent) return false;
+          if (openingSinceDate && d.date < openingSinceDate) {
+            const paidAfterOpening = d.payments.some((p) => normalizePaymentAt(p.at).slice(0, 10) >= openingSinceDate);
+            if (paidAfterOpening) return false;
+          }
+          return true;
+        });
         for (const d of safeToDelete) await dbManager.deleteDue(d.id);
         await refreshAllData();
         syncEngine.triggerSync();
@@ -3118,7 +3133,7 @@ export default function ShowroomApp() {
       type: "clear_all",
       summary: uiLang === "en"
         ? "ALL sales, purchases, expenses, Due Ledger, Cash Summary (opening cash, receivables, cash out), opening stock & Google Sheet data will be permanently deleted. (Shop info, passwords & settings stay safe.)"
-        : "সমস্ত বিক্রি, পণ্য ক্রয়, দৈনিক খরচ, বাকি খাতা, ক্যাশ সামারী (ওপেনিং ক্যাশ, পাওনা, বের হওয়া টাকা), শুরুর স্টক ও গুগল শিটের সব ডাটা স্থায়ীভাবে মুছে যাবে। (দোকানের নাম, পাসওয়ার্ড ও সেটিংস সুরক্ষিত থাকবে।)",
+        : "সমস্ত বিক্রি, পণ্য ক্রয়, দৈনিক খরচ, বাকি খাতা, ক্যাশ সামারী (ওপেনিং ক্যাশ, পাওনা, বের হওয়া টাকা), ওপেনিং স্টক ও গুগল শিটের সব ডাটা স্থায়ীভাবে মুছে যাবে। (দোকানের নাম, পাসওয়ার্ড ও সেটিংস সুরক্ষিত থাকবে।)",
     });
   };
 

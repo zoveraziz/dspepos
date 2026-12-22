@@ -1,19 +1,25 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type { NextRequest } from "next/server";
 import { POST } from "@/app/api/super-admin/route";
+import { _resetRateLimitForTests } from "@/lib/sheets/rate-limit";
 
 const ENV_KEY = "SUPER_ADMIN_PASSWORD";
 const original = process.env[ENV_KEY];
 
+beforeEach(() => {
+  _resetRateLimitForTests();
+});
+
 afterEach(() => {
+  _resetRateLimitForTests();
   if (original === undefined) delete process.env[ENV_KEY];
   else process.env[ENV_KEY] = original;
 });
 
-function postWith(password: unknown) {
+function postWith(password: unknown, ip = "127.0.0.1") {
   const req = new Request("http://localhost/api/super-admin", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-forwarded-for": ip },
     body: JSON.stringify({ password }),
   });
   return POST(req as unknown as NextRequest);
@@ -63,5 +69,20 @@ describe("POST /api/super-admin", () => {
     const far = await postWith("zzzzzzzzzzzzzzzzzzzzzzzzzzzz");
     expect(close.status).toBe(401);
     expect(far.status).toBe(401);
+  });
+
+  it("rate-limits repeated failed password guesses (returns 429 with Retry-After after 5 failures)", async () => {
+    process.env[ENV_KEY] = "correct-horse-battery-staple";
+    for (let i = 0; i < 5; i++) {
+      const res = await postWith(`bad-guess-${i}`, "203.0.113.10");
+      expect(res.status).toBe(401);
+    }
+    const blocked = await postWith("correct-horse-battery-staple", "203.0.113.10");
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // Different client IP is not locked out
+    const otherIp = await postWith("correct-horse-battery-staple", "203.0.113.20");
+    expect(otherIp.status).toBe(200);
   });
 });

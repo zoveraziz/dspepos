@@ -1,5 +1,5 @@
 import { getSheetsClient } from "./auth";
-import { readAuthConfig } from "./settings";
+import { readAuthConfig, safePinEqual } from "./settings";
 import { clearExpenseRows } from "./expense-sync";
 import { clearDueRows } from "./due-sync";
 import { TABS, LOG_COLUMNS, TYPE_LABEL, SUMMARY_HEADER_ROW } from "./schema";
@@ -347,7 +347,7 @@ export async function clearAllData(
   suppliedAdminPin: string
 ): Promise<{ ok: boolean; error?: string }> {
   const auth = await readAuthConfig(sheetId);
-  if (String(suppliedAdminPin || "").trim() !== auth.adminPin) {
+  if (!safePinEqual(suppliedAdminPin, auth.adminPin)) {
     return { ok: false, error: "ভুল অ্যাডমিন পাসওয়ার্ড! ডাটা মোছা বাতিল করা হয়েছে।" };
   }
   const sheets = await getSheetsClient();
