@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import ShowroomApp from "@/app/ShowroomApp";
 import { dbManager } from "@/lib/db/db-client";
+import { syncEngine } from "@/lib/sync/sync-engine";
 import { formatCurrency } from "@/lib/i18n";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -228,16 +229,23 @@ describe("Daily Expense UI (real component)", () => {
     localStorage.removeItem("dsp_opening_stock");
   });
 
-  it("guest cannot add expenses (locked form)", async () => {
+  it("guest cannot add expenses (locked form) when a Google Sheet is connected", async () => {
     await dbManager.clearEverything();
     localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true }));
     sessionStorage.setItem("dsp_session_role", "guest");
-    const root = await mount();
-    await click(byText("button.tab-btn", "দৈনিক খরচ")!);
-    expect(document.body.textContent).toContain("খরচের ঘর লক করা");
-    expect(document.querySelector<HTMLInputElement>('[data-testid="expense-form"] input')!.disabled).toBe(true);
-    await act(async () => { root.unmount(); });
-    sessionStorage.setItem("dsp_session_role", "manager");
+    syncEngine.setEndpointUrl("a".repeat(44));
+    let root: ReturnType<typeof createRoot> | null = null;
+    try {
+      root = await mount();
+      expect(q('[data-testid="demo-mode-banner"]')).toBeNull();
+      await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+      expect(document.body.textContent).toContain("খরচের ঘর লক করা");
+      expect(document.querySelector<HTMLInputElement>('[data-testid="expense-form"] input')!.disabled).toBe(true);
+    } finally {
+      if (root) await act(async () => { root!.unmount(); });
+      syncEngine.setEndpointUrl("");
+      sessionStorage.setItem("dsp_session_role", "manager");
+    }
   });
 
   it("drawer: opening cash, cash taken out today (not an expense), earlier-day outflow stays in the list, return counted on its day", async () => {
@@ -1183,5 +1191,108 @@ describe("ক্যাশ সামারী ব্যক্তিভিত্�
     await submit(q('input[placeholder="অ্যাডমিন পাসওয়ার্ড"]')!.closest("form")!);
     expect(q('[data-testid="cash-person-modal"]')!.textContent).toContain(money(15000)); // 25000 - 10000 deleted entry
     await act(async () => { root.unmount(); });
+  });
+
+  it("Smart Auto-Demo Mode: local-only entries & reset without Sheet; strictly locked with Sheet", async () => {
+    await dbManager.clearEverything();
+    localStorage.removeItem("dsp_demo_data_dirty");
+    localStorage.setItem("dsp_feature_flags", JSON.stringify({ addon_expense: true, addon_due_ledger: true, monthly_tab: true }));
+    syncEngine.setEndpointUrl("");
+    sessionStorage.setItem("dsp_session_role", "guest");
+    let root: ReturnType<typeof createRoot> | null = null;
+    try {
+      // 1. Unconnected guest -> Auto-Demo Mode enabled
+      root = await mount();
+      expect(q('[data-testid="demo-mode-banner"]')).not.toBeNull();
+      expect(q('[data-testid="demo-reset-btn"]')).not.toBeNull();
+
+      // Restricted tabs stay locked (🔒) even in Demo Mode
+      expect(byText("button.tab-btn", "স্টক ও সামারি")?.textContent).toContain("🔒");
+      expect(byText("button.tab-btn", "সিঙ্ক")?.textContent).toContain("🔒");
+
+      // Sales Counter entry (500)
+      const saleInput = q<HTMLInputElement>('input.pos-amount-input')!;
+      expect(saleInput.disabled).toBe(false);
+      await setValue(saleInput, "500");
+      await submit(saleInput.closest("form")!);
+      expect((await dbManager.getTodaySales()).reduce((s, r) => s + r.amount, 0)).toBe(500);
+      expect(document.querySelectorAll(".btn-table-danger").length).toBe(0);
+
+      // Daily Expense entry (100)
+      await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+      const expInputs = Array.from(document.querySelectorAll<HTMLInputElement>('[data-testid="expense-form"] input'));
+      expect(expInputs[0].disabled).toBe(false);
+      await setValue(expInputs[0], "চা-নাস্তা");
+      await setValue(expInputs[1], "100");
+      await submit(q('[data-testid="expense-form"]')!);
+      expect((await dbManager.getExpenseEntries()).filter((x) => !x.id.startsWith("OPN-") && !x.id.startsWith("OUT-")).length).toBe(1);
+      expect(document.querySelectorAll(".btn-table-danger").length).toBe(0);
+
+      // Product Purchase entry (300)
+      await click(byText("button.tab-btn", "পণ্য ক্রয়")!);
+      const purchaseAmt = q<HTMLInputElement>('input.text-blue-400')!;
+      expect(purchaseAmt.disabled).toBe(false);
+      await setValue(purchaseAmt, "300");
+      await submit(purchaseAmt.closest("form")!);
+      expect((await dbManager.getTodayPurchases()).reduce((s, r) => s + r.amount, 0)).toBe(300);
+      expect(document.querySelectorAll(".btn-table-danger").length).toBe(0);
+
+      // Due Ledger entry (200)
+      await click(byText("button.tab-btn", "বাকি খাতা")!);
+      const dueName = q<HTMLInputElement>('[data-testid="due-name-input"]')!;
+      expect(dueName.disabled).toBe(false);
+      await setValue(dueName, "ডেমো ক্রেতা");
+      await setValue(q<HTMLInputElement>('[data-testid="due-amount-input"]')!, "200");
+      await submit(dueName.closest("form")!);
+      expect((await dbManager.getDueEntries()).reduce((s, r) => s + r.amount, 0)).toBe(200);
+      expect(document.querySelectorAll(".btn-table-danger").length).toBe(0);
+
+      // Cash Summary: Opening Cash (1000) & Cash Out (50)
+      await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+      const opnInput = q<HTMLInputElement>('[data-testid="opening-form"] input')!;
+      expect(opnInput.disabled).toBe(false);
+      await setValue(opnInput, "1000");
+      await submit(q('[data-testid="opening-form"]')!);
+      expect(q('[data-testid="opening-cash-view"]')!.textContent).toContain(money(1000));
+      expect(q('[data-testid="opening-delete"]')).toBeNull();
+
+      const outName = q<HTMLInputElement>('[data-testid="cash-name-input"]')!;
+      const outAmt = q<HTMLInputElement>('[data-testid="cash-move-form"] input[type="number"]')!;
+      await setValue(outName, "ডেমো মালিক");
+      await setValue(outAmt, "50");
+      await submit(q('[data-testid="cash-move-form"]')!);
+      expect(q('[data-testid="cash-move-totals"]')!.textContent).toContain(money(50));
+      expect(document.querySelectorAll(".btn-table-danger").length).toBe(0);
+      expect(localStorage.getItem("dsp_demo_data_dirty")).toBe("1");
+
+      // One-click Demo Reset clears all local demo entries & dirty flag
+      await click(q('[data-testid="demo-reset-btn"]')!);
+      expect(localStorage.getItem("dsp_demo_data_dirty")).toBeNull();
+      expect((await dbManager.getTodaySales()).length).toBe(0);
+      expect((await dbManager.getTodayPurchases()).length).toBe(0);
+      expect((await dbManager.getDueEntries()).length).toBe(0);
+      expect((await dbManager.getExpenseEntries()).length).toBe(0);
+      await act(async () => { root!.unmount(); root = null; });
+
+      // 2. Connected shop (with Sheet endpoint) -> guest stays 100% locked across all forms
+      syncEngine.setEndpointUrl("b".repeat(44));
+      root = await mount();
+      expect(q('[data-testid="demo-mode-banner"]')).toBeNull();
+      expect(q<HTMLInputElement>('input.pos-amount-input')!.disabled).toBe(true);
+      await click(byText("button.tab-btn", "দৈনিক খরচ")!);
+      expect(q<HTMLInputElement>('[data-testid="expense-form"] input')!.disabled).toBe(true);
+      await click(byText("button.tab-btn", "পণ্য ক্রয়")!);
+      expect(q<HTMLInputElement>('input.text-blue-400')!.disabled).toBe(true);
+      await click(byText("button.tab-btn", "বাকি খাতা")!);
+      expect(q<HTMLInputElement>('[data-testid="due-name-input"]')!.disabled).toBe(true);
+      await click(byText("button.tab-btn", "ক্যাশ সামারী")!);
+      expect(q('[data-testid="opening-form"]')).toBeNull();
+      expect(q<HTMLInputElement>('[data-testid="cash-name-input"]')!.disabled).toBe(true);
+    } finally {
+      if (root) await act(async () => { root!.unmount(); });
+      syncEngine.setEndpointUrl("");
+      localStorage.removeItem("dsp_demo_data_dirty");
+      sessionStorage.setItem("dsp_session_role", "manager");
+    }
   });
 });

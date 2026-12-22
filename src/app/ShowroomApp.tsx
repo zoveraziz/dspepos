@@ -129,6 +129,27 @@ export default function ShowroomApp() {
   const [deletePinError, setDeletePinError] = useState<string>("");
   const userRoleRef = useRef<"guest" | "manager" | "admin">(userRole);
   userRoleRef.current = userRole;
+  // Smart Auto-Demo Mode: connected shops (with a Google Sheet endpoint) stay 100% locked
+  // for guests; unconnected links automatically run a local-only, resettable Demo Mode.
+  const [hasSheetEndpoint, setHasSheetEndpoint] = useState<boolean>(true);
+  const isDemoMode = userRole === "guest" && !hasSheetEndpoint;
+  const isEntryLocked = userRole === "guest" && hasSheetEndpoint;
+  const isDemoModeRef = useRef<boolean>(isDemoMode);
+  isDemoModeRef.current = isDemoMode;
+  const isEntryLockedRef = useRef<boolean>(isEntryLocked);
+  isEntryLockedRef.current = isEntryLocked;
+  const currentOperatorLabel = () =>
+    isDemoModeRef.current
+      ? (uiLangRef.current === "en" ? "Demo" : "ডেমো")
+      : userRoleRef.current === "admin"
+        ? "অ্যাডমিন"
+        : "ম্যানেজার";
+  const markDemoDataIfActive = () => {
+    if (!isDemoModeRef.current) return;
+    try {
+      localStorage.setItem("dsp_demo_data_dirty", "1");
+    } catch {}
+  };
   const pendingTabRef = useRef<"counter" | "due" | "expense" | "cash" | "monthly" | "purchase" | "sync" | null>(null);
   const managerPinInputRef = useRef<HTMLInputElement>(null);
   const adminPinInputRef = useRef<HTMLInputElement>(null);
@@ -384,6 +405,7 @@ export default function ShowroomApp() {
         setUserRole(savedSessionRole);
         userRoleRef.current = savedSessionRole;
       }
+      setHasSheetEndpoint(syncEngine.hasEndpoint());
       const savedManagerPin = localStorage.getItem("dsp_manager_pin");
       if (savedManagerPin) {
         setManagerPin(savedManagerPin);
@@ -1844,10 +1866,10 @@ export default function ShowroomApp() {
     }
   };
 
-  // Handle Quick Sale Entry (Requires Manager or Admin login)
+  // Handle Quick Sale Entry (Requires Manager or Admin login on connected shops; allowed in local Demo Mode)
   const handleQuickSaleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -1873,10 +1895,11 @@ export default function ShowroomApp() {
     try {
       const record = await dbManager.addSale(
         val,
-        userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার",
+        currentOperatorLabel(),
         undefined,
         { productName, costPrice, quantity: qty }
       );
+      markDemoDataIfActive();
       lastAddedSaleIdRef.current = record.id;
       playCashChime();
 
@@ -1916,7 +1939,7 @@ export default function ShowroomApp() {
   // Daily expense (দৈনিক খরচ): description + amount. Never touches sales, purchases or stock.
   const handleExpenseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -1939,11 +1962,12 @@ export default function ShowroomApp() {
 
     isSavingExpenseRef.current = true;
     try {
-      const rec = await dbManager.addExpense(desc, val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      const rec = await dbManager.addExpense(desc, val, currentOperatorLabel());
       if (!rec) {
         showToast(uiLang === "en" ? "Could not save the expense." : "খরচ সেভ করা যায়নি।", "error");
         return;
       }
+      markDemoDataIfActive();
       expenseDescInputRef.current.value = "";
       expenseAmountInputRef.current.value = "";
       expenseDescInputRef.current.focus();
@@ -1961,7 +1985,7 @@ export default function ShowroomApp() {
   // Both Manager and Admin can add; only Admin can delete once saved.
   const handleCashMoveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -1982,7 +2006,7 @@ export default function ShowroomApp() {
     }
     isSavingCashRef.current = true;
     try {
-      const by = userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার";
+      const by = currentOperatorLabel();
       const rec =
         cashEntryType === "receivable"
           ? await dbManager.addReceivable(who, val, by, selectedCashPersonCode)
@@ -1991,6 +2015,7 @@ export default function ShowroomApp() {
         showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
         return;
       }
+      markDemoDataIfActive();
       outNameInputRef.current.value = "";
       outAmountInputRef.current.value = "";
       setCashNameQuery("");
@@ -2026,7 +2051,7 @@ export default function ShowroomApp() {
 
   const handleCashPersonPaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2047,7 +2072,7 @@ export default function ShowroomApp() {
     }
     setCashPersonPaySaving(true);
     try {
-      const by = userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার";
+      const by = currentOperatorLabel();
       const ids = activeCashPersonSummary.entries.map((x) => x.id);
       const updated =
         activeCashPersonSummary.kind === "receivable"
@@ -2057,6 +2082,7 @@ export default function ShowroomApp() {
         showToast(uiLang === "en" ? "Could not save payment." : "পেমেন্ট সেভ করা যায়নি।", "error");
         return;
       }
+      markDemoDataIfActive();
       playCashChime();
       await refreshAllData();
       const newRem = Math.max(0, round2State(activeCashPersonSummary.remaining - amt));
@@ -2078,7 +2104,7 @@ export default function ShowroomApp() {
   // "টাকা পাইছি": money given back against one cash-out entry (partial is fine, never above what is owed).
   const handleRepaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2107,12 +2133,13 @@ export default function ShowroomApp() {
     }
     isSavingCashRef.current = true;
     try {
-      const by = userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার";
+      const by = currentOperatorLabel();
       const rec = isRecv ? await dbManager.addReceivablePayment(loan.id, val, by) : await dbManager.addRepayment(loan.id, val, by);
       if (!rec) {
         showToast(uiLang === "en" ? "Could not save." : "সেভ করা যায়নি।", "error");
         return;
       }
+      markDemoDataIfActive();
       setRepayLoanId(null);
       await refreshAllData();
       showToast(uiLang === "en" ? `Received ${val} from ${loan.name || loan.detail}.` : `${loan.name || loan.detail}-এর কাছ থেকে ${val} টাকা পাওয়া গেছে।`, "success");
@@ -2126,7 +2153,7 @@ export default function ShowroomApp() {
 
   const handleOpeningSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2144,8 +2171,9 @@ export default function ShowroomApp() {
     }
     isSavingCashRef.current = true;
     try {
-      const rec = await dbManager.setOpeningCash(val, userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার");
+      const rec = await dbManager.setOpeningCash(val, currentOperatorLabel());
       if (!rec) return;
+      markDemoDataIfActive();
       openingInputRef.current.value = "";
       await refreshAllData();
       showToast(uiLang === "en" ? `Opening cash set: ${val}` : `ওপেনিং নগদ ক্যাশ: ${val} টাকা`, "success");
@@ -2161,7 +2189,7 @@ export default function ShowroomApp() {
   // optional mobile number WITHOUT adding a duplicate sale to সেলস কাউন্টার.
   const handleDueSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2187,7 +2215,7 @@ export default function ShowroomApp() {
       const dueRec = await dbManager.addDue(
         name,
         val,
-        userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার",
+        currentOperatorLabel(),
         phone,
         selectedDueCustomerCode
       );
@@ -2195,6 +2223,7 @@ export default function ShowroomApp() {
         showToast(uiLang === "en" ? "Could not save due." : "বাকি সেভ করা যায়নি।", "error");
         return;
       }
+      markDemoDataIfActive();
       playCashChime();
       dueNameInputRef.current.value = "";
       if (duePhoneInputRef.current) duePhoneInputRef.current.value = "";
@@ -2220,7 +2249,7 @@ export default function ShowroomApp() {
   };
 
   const openDueSlip = (d: DueRecord, view: { kind: "pay" } | { kind: "receipt"; idx: number }) => {
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2232,7 +2261,7 @@ export default function ShowroomApp() {
 
   // Manager or Admin confirms the customer paid (part of) the due: records a payment (NOT a new sale).
   const handleConfirmDuePaid = async () => {
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2257,6 +2286,7 @@ export default function ShowroomApp() {
         showToast(uiLang === "en" ? "Could not save the payment." : "পেমেন্ট সেভ করা যায়নি।", "error");
         return;
       }
+      markDemoDataIfActive();
       await refreshAllData();
       setDueSlipView({ kind: "receipt", idx: updated.payments.length - 1 });
       syncEngine.triggerSync();
@@ -2317,7 +2347,7 @@ export default function ShowroomApp() {
   };
 
   const openDueCustomerModal = (c: DueCustomerSummary, focusPay = false) => {
-    if (focusPay && userRoleRef.current === "guest") {
+    if (focusPay && isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2358,7 +2388,7 @@ export default function ShowroomApp() {
 
   const handleCustomerPhoneSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2373,6 +2403,7 @@ export default function ShowroomApp() {
         showToast(uiLang === "en" ? "Could not save mobile number." : "মোবাইল নাম্বার সেভ করা যায়নি।", "error");
         return;
       }
+      markDemoDataIfActive();
       await refreshAllData();
       setCustomerMsgPhone(updated[0]?.phone || "");
       syncEngine.triggerSync();
@@ -2399,7 +2430,7 @@ export default function ShowroomApp() {
 
   const handleCustomerPaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2428,6 +2459,7 @@ export default function ShowroomApp() {
         showToast(uiLang === "en" ? "Could not save payment." : "পেমেন্ট সেভ করা যায়নি।", "error");
         return;
       }
+      markDemoDataIfActive();
       playCashChime();
       await refreshAllData();
       const newRem = Math.max(0, Math.round((activeDueCustomer.remaining - amt) * 100) / 100);
@@ -2474,10 +2506,10 @@ export default function ShowroomApp() {
     }
   };
 
-  // Handle Quick Purchase Entry (Requires Manager or Admin login)
+  // Handle Quick Purchase Entry (Requires Manager or Admin login on connected shops; allowed in local Demo Mode)
   const handlePurchaseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2516,8 +2548,9 @@ export default function ShowroomApp() {
       await dbManager.addPurchase(
         amt,
         finalNotes,
-        userRoleRef.current === "admin" ? "অ্যাডমিন" : "ম্যানেজার"
+        currentOperatorLabel()
       );
+      markDemoDataIfActive();
       if (purchaseAmountInputRef.current) purchaseAmountInputRef.current.value = "";
       if (purchaseNotesInputRef.current) purchaseNotesInputRef.current.value = "";
       if (purchaseProductNameInputRef.current) purchaseProductNameInputRef.current.value = "";
@@ -2540,7 +2573,7 @@ export default function ShowroomApp() {
   };
 
   const addQuickAmount = (amt: number) => {
-    if (userRoleRef.current === "guest") {
+    if (isEntryLockedRef.current) {
       openLoginModal("manager");
       return;
     }
@@ -2830,6 +2863,31 @@ export default function ShowroomApp() {
     }
   };
 
+  const handleDemoReset = async () => {
+    if (!isDemoModeRef.current) return;
+    try {
+      await dbManager.clearAllData();
+      try {
+        localStorage.removeItem("dsp_demo_data_dirty");
+      } catch {}
+      setActiveDueCustomerCode(null);
+      setActiveCashPerson(null);
+      setRepayLoanId(null);
+      setDueSlipId(null);
+      setSelectedDueCustomerCode("");
+      setSelectedCashPersonCode("");
+      await refreshAllData();
+      showToast(
+        uiLangRef.current === "en"
+          ? "Demo data cleared! You can try fresh entries."
+          : "ডেমো ডাটা রিসেট হয়েছে! এখন নতুন করে চেষ্টা করতে পারেন।",
+        "success"
+      );
+    } catch (err: any) {
+      showToast("ডেমো রিসেট করতে সমস্যা হয়েছে: " + (err?.message || err), "error");
+    }
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!superAdminUnlocked) {
@@ -2838,7 +2896,22 @@ export default function ShowroomApp() {
     }
     if (gasUrlInputRef.current) {
       const url = gasUrlInputRef.current.value.trim();
+      // Wipe any local Demo Mode entries before connecting a real shop Google Sheet
+      if (url) {
+        let hasDirtyDemo = false;
+        try {
+          hasDirtyDemo = localStorage.getItem("dsp_demo_data_dirty") === "1";
+        } catch {}
+        if (hasDirtyDemo) {
+          await dbManager.clearAllData();
+          try {
+            localStorage.removeItem("dsp_demo_data_dirty");
+          } catch {}
+          await refreshAllData();
+        }
+      }
       syncEngine.setEndpointUrl(url);
+      setHasSheetEndpoint(syncEngine.hasEndpoint());
     }
     showToast(uiLang === "en" ? "Link saved, testing connection..." : "লিংক সেভ হয়েছে, সংযোগ পরীক্ষা করা হচ্ছে...", "info");
     syncEngine.triggerSync().then((ok) => {
@@ -3297,6 +3370,10 @@ export default function ShowroomApp() {
                         <span>🚪</span>
                         <span>{uiLang === "en" ? "Logout" : "লগআউট"}</span>
                       </button>
+                    ) : isDemoMode ? (
+                      <span className="header-role-status-locked w-full justify-center" data-testid="header-demo-status">
+                        🧪 {uiLang === "en" ? "Demo Mode — login for real shop" : "ডেমো মোড — আসল দোকানের জন্য লগইন করুন"}
+                      </span>
                     ) : (
                       <span className="header-role-status-locked w-full justify-center">
                         🔒 {uiLang === "en" ? "Locked — login to enter data" : "লক — এন্ট্রি করতে লগইন করুন"}
@@ -3536,6 +3613,26 @@ export default function ShowroomApp() {
 
       {/* TAB CONTENT PANELS */}
       <main className="app-main-content">
+        {isDemoMode && (
+          <div className="demo-mode-banner" data-testid="demo-mode-banner" role="status">
+            <div className="demo-mode-banner-text">
+              <span>🧪</span>
+              <span>
+                {uiLang === "en"
+                  ? "Demo Mode — All entries stay only on this device and are never uploaded anywhere."
+                  : "ডেমো মোড — আপনার সব এন্ট্রি শুধু এই ডিভাইসেই থাকবে, কোথাও সেভ বা সিঙ্ক হবে না।"}
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="demo-reset-btn"
+              onClick={handleDemoReset}
+              className="demo-reset-btn"
+            >
+              🔄 {uiLang === "en" ? "Demo Reset" : "ডেমো রিসেট"}
+            </button>
+          </div>
+        )}
         {/* TAB 1: MANAGER RAPID SALES COUNTER */}
         {activeTab === "counter" && (
           <div className="space-y-6 w-full">
@@ -3549,13 +3646,13 @@ export default function ShowroomApp() {
                   <input
                     ref={autoPrintCheckboxRef}
                     type="checkbox"
-                    disabled={userRole === "guest"}
+                    disabled={isEntryLocked}
                   />
                   <span>{t.counterAutoPrint}</span>
                 </label>
               </div>
 
-              {userRole === "guest" && (
+              {isEntryLocked && (
                 <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.85rem" }}>
                   <div className="login-lock-text">
                     <span>🔒</span>
@@ -3577,12 +3674,12 @@ export default function ShowroomApp() {
                       type="number"
                       step="any"
                       min="0.01"
-                      disabled={userRole === "guest"}
-                      readOnly={userRole === "guest"}
+                      disabled={isEntryLocked}
+                      readOnly={isEntryLocked}
                       onChange={(e) => {
                         saleAmountManualRef.current = Boolean(e.target.value);
                       }}
-                      placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.counterPlaceholder}
+                      placeholder={isEntryLocked ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.counterPlaceholder}
                       className="pos-amount-input"
                       required
                       autoComplete="off"
@@ -3597,8 +3694,8 @@ export default function ShowroomApp() {
                           type="text"
                           maxLength={80}
                           list="dsp-product-catalog-list"
-                          disabled={userRole === "guest"}
-                          readOnly={userRole === "guest"}
+                          disabled={isEntryLocked}
+                          readOnly={isEntryLocked}
                           onChange={() => {
                             saleCostManualRef.current = false;
                             saleAmountManualRef.current = false;
@@ -3617,8 +3714,8 @@ export default function ShowroomApp() {
                           step="any"
                           min="1"
                           defaultValue="1"
-                          disabled={userRole === "guest"}
-                          readOnly={userRole === "guest"}
+                          disabled={isEntryLocked}
+                          readOnly={isEntryLocked}
                           onChange={() => autoFillCounterCost(true)}
                           placeholder={uiLang === "en" ? "Qty" : "পিস"}
                           title={uiLang === "en" ? "Quantity (pieces)" : "পরিমাণ (পিস)"}
@@ -3633,8 +3730,8 @@ export default function ShowroomApp() {
                           type="number"
                           step="any"
                           min="0"
-                          disabled={userRole === "guest"}
-                          readOnly={userRole === "guest"}
+                          disabled={isEntryLocked}
+                          readOnly={isEntryLocked}
                           onChange={() => {
                             saleCostManualRef.current = true;
                           }}
@@ -3647,10 +3744,10 @@ export default function ShowroomApp() {
                   )}
                   <button
                     type="submit"
-                    disabled={userRole === "guest"}
+                    disabled={isEntryLocked}
                     className="pos-submit-button"
                   >
-                    <span>{userRole === "guest" ? "🔒" : "✓"} {t.counterAddBtn}</span>
+                    <span>{isEntryLocked ? "🔒" : "✓"} {t.counterAddBtn}</span>
                     <kbd className="pos-key-badge">Enter ↵</kbd>
                   </button>
                 </div>
@@ -3743,7 +3840,7 @@ export default function ShowroomApp() {
             <div className="table-card p-6 border-2 border-amber-500/40">
               <h2 className="table-title mb-3">📒 {uiLang === "en" ? "Due Ledger (Credit Sale)" : "বাকি খাতা (বাকিতে বিক্রি)"}</h2>
 
-              {userRole === "guest" && (
+              {isEntryLocked && (
                 <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
                   <div className="login-lock-text">
                     <span>🔒</span>
@@ -3762,8 +3859,8 @@ export default function ShowroomApp() {
                   <input
                     ref={dueNameInputRef}
                     data-testid="due-name-input"
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
+                    disabled={isEntryLocked}
+                    readOnly={isEntryLocked}
                     maxLength={60}
                     placeholder={uiLang === "en" ? "e.g. Mr. Karim (or pick existing customer)" : "যেমন: করিম সাহেব (আগের ক্রেতা হলে নাম লিখলেই আসবে)"}
                     className="form-input"
@@ -3839,8 +3936,8 @@ export default function ShowroomApp() {
                     data-testid="due-phone-input"
                     type="tel"
                     maxLength={20}
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
+                    disabled={isEntryLocked}
+                    readOnly={isEntryLocked}
                     placeholder={uiLang === "en" ? "e.g. 017XXXXXXXX" : "যেমন: 017XXXXXXXX"}
                     className="form-input"
                     autoComplete="off"
@@ -3854,8 +3951,8 @@ export default function ShowroomApp() {
                     type="number"
                     step="any"
                     min="0.01"
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
+                    disabled={isEntryLocked}
+                    readOnly={isEntryLocked}
                     placeholder="500"
                     className="form-input text-lg font-bold text-amber-400"
                     required
@@ -3864,10 +3961,10 @@ export default function ShowroomApp() {
                 </div>
                 <button
                   type="submit"
-                  disabled={userRole === "guest"}
+                  disabled={isEntryLocked}
                   className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
                 >
-                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "Save Due" : "বাকি সেভ করুন"}
+                  {isEntryLocked ? "🔒 " : ""}{uiLang === "en" ? "Save Due" : "বাকি সেভ করুন"}
                 </button>
               </form>
             </div>
@@ -4465,7 +4562,7 @@ export default function ShowroomApp() {
             <div className="table-card p-6 border-2 border-blue-500/40">
               <h2 className="table-title mb-3">📦 {t.purchaseCardTitle}</h2>
 
-              {userRole === "guest" && (
+              {isEntryLocked && (
                 <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
                   <div className="login-lock-text">
                     <span>🔒</span>
@@ -4490,8 +4587,8 @@ export default function ShowroomApp() {
                           type="text"
                           maxLength={80}
                           list="dsp-product-catalog-list"
-                          disabled={userRole === "guest"}
-                          readOnly={userRole === "guest"}
+                          disabled={isEntryLocked}
+                          readOnly={isEntryLocked}
                           placeholder={uiLang === "en" ? "e.g. Bombay Chips" : "যেমন: বোম্বে চিপস"}
                           className="form-input"
                           autoComplete="off"
@@ -4505,8 +4602,8 @@ export default function ShowroomApp() {
                           type="number"
                           step="any"
                           min="0"
-                          disabled={userRole === "guest"}
-                          readOnly={userRole === "guest"}
+                          disabled={isEntryLocked}
+                          readOnly={isEntryLocked}
                           onChange={recalcPurchaseDerivedFields}
                           placeholder={uiLang === "en" ? "e.g. 48" : "যেমন: ৪৮"}
                           className="form-input"
@@ -4523,10 +4620,10 @@ export default function ShowroomApp() {
                           type="number"
                           step="any"
                           min="0.01"
-                          disabled={userRole === "guest"}
-                          readOnly={userRole === "guest"}
+                          disabled={isEntryLocked}
+                          readOnly={isEntryLocked}
                           onChange={recalcPurchaseDerivedFields}
-                          placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
+                          placeholder={isEntryLocked ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
                           className="form-input text-lg font-bold text-blue-400"
                           required
                         />
@@ -4555,8 +4652,8 @@ export default function ShowroomApp() {
                           type="number"
                           step="any"
                           min="0"
-                          disabled={userRole === "guest"}
-                          readOnly={userRole === "guest"}
+                          disabled={isEntryLocked}
+                          readOnly={isEntryLocked}
                           onChange={recalcPurchaseDerivedFields}
                           placeholder={uiLang === "en" ? "e.g. 15" : "যেমন: ১৫"}
                           className="form-input text-emerald-300 font-bold"
@@ -4582,9 +4679,9 @@ export default function ShowroomApp() {
                       <label>{uiLang === "en" ? "Company / Supplier Name (Optional)" : "কোম্পানি বা সাপ্লায়ারের নাম (ঐচ্ছিক)"}</label>
                       <input
                         ref={purchaseNotesInputRef}
-                        disabled={userRole === "guest"}
-                        readOnly={userRole === "guest"}
-                        placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "e.g. Bombay Sweets Co." : "যেমন: বোম্বে সুইটস কোম্পানি")}
+                        disabled={isEntryLocked}
+                        readOnly={isEntryLocked}
+                        placeholder={isEntryLocked ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "e.g. Bombay Sweets Co." : "যেমন: বোম্বে সুইটস কোম্পানি")}
                         className="form-input"
                       />
                     </div>
@@ -4598,9 +4695,9 @@ export default function ShowroomApp() {
                         type="number"
                         step="any"
                         min="0.01"
-                        disabled={userRole === "guest"}
-                        readOnly={userRole === "guest"}
-                        placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
+                        disabled={isEntryLocked}
+                        readOnly={isEntryLocked}
+                        placeholder={isEntryLocked ? (uiLang === "en" ? "🔒 Login required to enter amount" : "🔒 ডিজিট বসাতে আগে লগইন করুন") : t.purchaseAmountPlaceholder}
                         className="form-input text-lg font-bold text-blue-400"
                         required
                       />
@@ -4610,9 +4707,9 @@ export default function ShowroomApp() {
                       <label>{t.purchaseNotesLabel}</label>
                       <input
                         ref={purchaseNotesInputRef}
-                        disabled={userRole === "guest"}
-                        readOnly={userRole === "guest"}
-                        placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : t.purchaseNotesPlaceholder}
+                        disabled={isEntryLocked}
+                        readOnly={isEntryLocked}
+                        placeholder={isEntryLocked ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : t.purchaseNotesPlaceholder}
                         className="form-input"
                       />
                     </div>
@@ -4621,10 +4718,10 @@ export default function ShowroomApp() {
 
                 <button
                   type="submit"
-                  disabled={userRole === "guest"}
+                  disabled={isEntryLocked}
                   className="btn-primary w-full justify-center py-3 text-base cursor-pointer"
                 >
-                  {userRole === "guest" ? "🔒 " : ""}{t.purchaseAddBtn}
+                  {isEntryLocked ? "🔒 " : ""}{t.purchaseAddBtn}
                 </button>
               </form>
             </div>
@@ -4698,7 +4795,7 @@ export default function ShowroomApp() {
                 <span className="text-2xl font-bold text-orange-400">{formatCurrency(todayExpenseTotal, digitMode)}</span>
               </div>
 
-              {userRole === "guest" && (
+              {isEntryLocked && (
                 <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
                   <div className="login-lock-text">
                     <span>🔒</span>
@@ -4717,9 +4814,9 @@ export default function ShowroomApp() {
                   <input
                     ref={expenseDescInputRef}
                     maxLength={120}
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "e.g. Shop rent, tea & snacks" : "যেমন: দোকান ভাড়া, চা-নাস্তা")}
+                    disabled={isEntryLocked}
+                    readOnly={isEntryLocked}
+                    placeholder={isEntryLocked ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "e.g. Shop rent, tea & snacks" : "যেমন: দোকান ভাড়া, চা-নাস্তা")}
                     className="form-input"
                     required
                   />
@@ -4731,15 +4828,15 @@ export default function ShowroomApp() {
                     type="number"
                     step="any"
                     min="0.01"
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
-                    placeholder={userRole === "guest" ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "Amount" : "টাকা")}
+                    disabled={isEntryLocked}
+                    readOnly={isEntryLocked}
+                    placeholder={isEntryLocked ? (uiLang === "en" ? "🔒 Login required" : "🔒 আগে লগইন করুন") : (uiLang === "en" ? "Amount" : "টাকা")}
                     className="form-input text-lg font-bold text-orange-400"
                     required
                   />
                 </div>
-                <button type="submit" disabled={userRole === "guest"} className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
-                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "+ Add expense" : "+ খরচ যুক্ত করুন"}
+                <button type="submit" disabled={isEntryLocked} className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
+                  {isEntryLocked ? "🔒 " : ""}{uiLang === "en" ? "+ Add expense" : "+ খরচ যুক্ত করুন"}
                 </button>
               </form>
             </div>
@@ -4819,7 +4916,7 @@ export default function ShowroomApp() {
             {/* ক্যাশ সামারী — cash that left the drawer (NOT an expense) and what came back */}
             <div className="table-card p-6 border-2 border-teal-500/40">
               <h2 className="table-title mb-3">👛 {uiLang === "en" ? "Cash Summary" : "ক্যাশ সামারী"}</h2>
-              {userRole === "guest" && (
+              {isEntryLocked && (
                 <div className="login-lock-banner" style={{ padding: "0.6rem 0.9rem", marginBottom: "0.9rem" }}>
                   <div className="login-lock-text">
                     <span>🔒</span>
@@ -4893,7 +4990,7 @@ export default function ShowroomApp() {
                     <span className="desktop-only">{uiLang === "en" ? "Opening Cash" : "ওপেনিং নগদ ক্যাশ"}</span>
                     <span className="mobile-only">{uiLang === "en" ? "Opening Cash" : "শুরুর ক্যাশ"}</span>
                   </div>
-                  {!openingId && userRole !== "guest" ? (
+                  {!openingId && !isEntryLocked ? (
                     <form onSubmit={handleOpeningSubmit} data-testid="opening-form" className="cash-opening-form">
                       <input
                         ref={openingInputRef}
@@ -4982,7 +5079,7 @@ export default function ShowroomApp() {
                     role="radio"
                     aria-checked={cashEntryType === "out"}
                     data-testid="cash-type-out"
-                    disabled={userRole === "guest"}
+                    disabled={isEntryLocked}
                     onClick={() => {
                       setCashEntryType("out");
                       setSelectedCashPersonCode("");
@@ -4998,7 +5095,7 @@ export default function ShowroomApp() {
                     role="radio"
                     aria-checked={cashEntryType === "receivable"}
                     data-testid="cash-type-receivable"
-                    disabled={userRole === "guest"}
+                    disabled={isEntryLocked}
                     onClick={() => {
                       setCashEntryType("receivable");
                       setSelectedCashPersonCode("");
@@ -5016,8 +5113,8 @@ export default function ShowroomApp() {
                     ref={outNameInputRef}
                     data-testid="cash-name-input"
                     maxLength={40}
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
+                    disabled={isEntryLocked}
+                    readOnly={isEntryLocked}
                     placeholder={
                       cashEntryType === "receivable"
                         ? (uiLang === "en" ? "e.g. Karim Uddin (or pick existing)" : "যেমন: করিম উদ্দিন (আগের নাম লিখলেই আসবে)")
@@ -5095,13 +5192,13 @@ export default function ShowroomApp() {
                     type="number"
                     step="any"
                     min="0.01"
-                    disabled={userRole === "guest"}
-                    readOnly={userRole === "guest"}
+                    disabled={isEntryLocked}
+                    readOnly={isEntryLocked}
                     className={`form-input text-lg font-bold ${cashEntryType === "receivable" ? "text-amber-400" : "text-teal-400"}`}
                   />
                 </div>
-                <button type="submit" disabled={userRole === "guest"} className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
-                  {userRole === "guest" ? "🔒 " : ""}{uiLang === "en" ? "+ Save" : "+ সেভ করুন"}
+                <button type="submit" disabled={isEntryLocked} className="btn-primary w-full justify-center py-3 text-base cursor-pointer">
+                  {isEntryLocked ? "🔒 " : ""}{uiLang === "en" ? "+ Save" : "+ সেভ করুন"}
                 </button>
               </form>
             </div>
@@ -5219,7 +5316,7 @@ export default function ShowroomApp() {
                                       type="button"
                                       data-testid="cash-person-pay-btn"
                                       onClick={() => {
-                                        if (userRole === "guest") {
+                                        if (isEntryLocked) {
                                           openLoginModal("manager");
                                           return;
                                         }
@@ -5300,7 +5397,7 @@ export default function ShowroomApp() {
                                         type="button"
                                         data-testid={isRecv ? "recv-repay-btn" : "repay-btn"}
                                         onClick={() => {
-                                          if (userRole === "guest") {
+                                          if (isEntryLocked) {
                                             openLoginModal("manager");
                                             return;
                                           }
@@ -6552,7 +6649,7 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
-              {cust.remaining > 0 && userRole !== "guest" && (
+              {cust.remaining > 0 && !isEntryLocked && (
                 <form onSubmit={handleCustomerPaySubmit} data-testid="customer-due-pay-form" className="due-statement-pay-form">
                   <label style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--text-main)" }}>
                     💵 {uiLang === "en" ? "Receive payment (৳)" : "টাকা জমা নিন (৳)"}
@@ -6649,14 +6746,14 @@ export default function ShowroomApp() {
                       inputMode="numeric"
                       data-testid="customer-statement-phone"
                       value={customerMsgPhone}
-                      disabled={userRole === "guest"}
-                      readOnly={userRole === "guest"}
+                      disabled={isEntryLocked}
+                      readOnly={isEntryLocked}
                       onChange={(e) => setCustomerMsgPhone(e.target.value)}
                       placeholder="017XXXXXXXX"
                       className="form-input"
                       autoComplete="off"
                     />
-                    {userRole !== "guest" && (
+                    {!isEntryLocked && (
                       <button
                         type="submit"
                         data-testid="customer-phone-save-btn"
@@ -6754,7 +6851,7 @@ export default function ShowroomApp() {
                 </div>
               </div>
 
-              {person.remaining > 0 && userRole !== "guest" && (
+              {person.remaining > 0 && !isEntryLocked && (
                 <form onSubmit={handleCashPersonPaySubmit} data-testid="cash-person-pay-form" className="due-statement-pay-form">
                   <label style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--text-main)" }}>
                     💵 {uiLang === "en" ? "Received money (৳)" : "টাকা পাইছি / জমা নিন (৳)"}
